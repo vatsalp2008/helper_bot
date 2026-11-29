@@ -37,7 +37,8 @@ _NEXT_RE = re.compile(r"(?i)^\s*(next|continue|save (and|&) (continue|next)|proc
                       # the email step's only button on Schwab's site (2026-11-24): a privacy notice, not an agreement
                       r"i acknowledge (the )?privacy (notice|policy|statement))\b")
 _SUBMIT_RE = re.compile(r"(?i)\bsubmit\b|\bfinish\b|complete (my |your )?application|send (my )?application")
-_USERNAME_RE = re.compile(r"(?i)\buser ?name\b|\blogin (id|name)\b|\buser id\b")
+# Lifeway's new-candidate page (2026-11-28) labels its username box just "Login", under "Create a login"
+_USERNAME_RE = re.compile(r"(?i)\buser ?name\b|\blogin (id|name)\b|\buser id\b|^\W*login\W*$")
 _EMAIL_LABEL_RE = re.compile(r"(?i)e-?mail")
 _STOP_WORDS = ("Paused", "yourself")
 
@@ -54,6 +55,18 @@ class IcimsRef:
     @property
     def apply_url(self) -> str:
         return f"https://{self.host}/jobs/{self.job_id}/login"
+
+    @property
+    def posting_url(self) -> str:  # the posting in the company's careers page, where its Apply button is
+        return f"https://{self.host}/jobs/{self.job_id}/job"
+
+
+def start_url(job: Job) -> Optional[str]:
+    """Where a fill starts: the posting, whose "Apply for this job online" goes on as a new application (Vatsal,
+    2026-11-28). Opening /login directly is the returning-candidate path, which sent Garmin, Medpace, Schwab and
+    Kimley-Horn to iCIMS's central sign-in (login.icims.com) and stopped there (2026-11-25)."""
+    ref = parse_ref(job.apply_url or "") or parse_ref(job.url or "")
+    return ref.posting_url if ref else None
 
     @property
     def account_key(self) -> str:
@@ -293,6 +306,7 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
         ctx.say("helper couldn't find iCIMS's application frame on this page, so it typed nothing. Continue in the "
                 "window yourself; helper still watches for the confirmation.")
         return out
+    frame = _start_application(page, frame)
     refilled: set[str] = set()
     reloads = 0
     for _ in range(MAX_PAGES):
@@ -309,6 +323,23 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
             return out
     ctx.say(f"helper stopped after {MAX_PAGES} pages; finish the application in the window.")
     return out
+
+
+_APPLY_LINK = "a.iCIMS_ApplyOnlineButton, a[href*='mode=apply']"
+
+
+def _start_application(page: Any, frame: Any) -> Any:
+    """On the posting, click its "Apply for this job online" (Vatsal, 2026-11-28); elsewhere nothing to do."""
+    try:
+        links = _visible(frame, _APPLY_LINK)
+        if not links:
+            return frame
+        before = signature(frame)
+        links[0].click(timeout=15000)
+    except Exception:  # the frame reloaded, or no posting here: the page loop takes it from wherever it is
+        return _wait_frame(page, 5) or frame
+    _moved(page, before, seconds=15)
+    return _wait_frame(page) or frame
 
 
 def _frame_replaced(exc: Exception) -> bool:
@@ -334,9 +365,9 @@ def _one_page(page: Any, frame: Any, ctx: FlowContext, out: FlowResult, refilled
     return not _form_page(page, frame, ctx, out, before, refilled)
 
 
-# the consent text beside a box on the email step: a privacy notice is ticked, never anything binding
-_PRIVACY_CONSENT_RE = re.compile(r"(?i)privacy|personal data|data protection|\bgdpr\b")
-_BINDING_RE = re.compile(r"(?i)arbitrat|class action|waive|jury")
+# the consent text beside a box on the email step: a privacy notice is ticked, and an arbitration acknowledgment too
+# (Vatsal, 2026-11-28: helper ticks acknowledgments itself, "u dont need me to do that")
+_PRIVACY_CONSENT_RE = re.compile(r"(?i)privacy|personal data|data protection|\bgdpr\b|arbitrat")
 _CONSENT_TEXT_JS = r"""b => {
   const ids = (b.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
   const described = ids.map(id => (document.getElementById(id) || {}).innerText || '').join(' ');
@@ -362,9 +393,9 @@ def _email_step_extras(frame: Any, ctx: FlowContext) -> list[FieldResult]:
             words = str(box.evaluate(_CONSENT_TEXT_JS))
         except Exception:
             continue
-        if _PRIVACY_CONSENT_RE.search(words) and not _BINDING_RE.search(words):
+        if _PRIVACY_CONSENT_RE.search(words):
             results.append(FieldResult("icims:privacy_consent", "Privacy notice consent", common.tick(box), "ticked",
-                                       "the email step's privacy consent"))
+                                       "the email step's consent"))
     questions = [q for q in generic.discover(frame) if q.type in ("text", "select") and not _EMAIL_LABEL_RE.search(q.label)]
     # Schwab labels its phone box just "Number", beside "Phone Country Code": its name (css_phoneNumber) says phone
     questions = [q.model_copy(update={"label": "Phone Number"})
@@ -396,11 +427,16 @@ def _account_step(page: Any, frame: Any, stage: str, ctx: FlowContext, out: Flow
         questions = [q for q in generic.discover(frame)]
         answers = ctx.plan(questions)
         for a in answers:
-            if _USERNAME_RE.search(a.label) and creds.username:
-                a.value, a.kind, a.status, a.source = creds.username, "auto", "ready", "ICIMS_USERNAME"
+            if _USERNAME_RE.search(a.label) and (creds.username or re.fullmatch(r"(?i)\W*login\W*", a.label)):
+                a.value, a.kind, a.status = creds.username or creds.email, "auto", "ready"
+                a.source = "ICIMS_USERNAME" if creds.username else "ICIMS_EMAIL"
             elif _EMAIL_LABEL_RE.search(a.label) and a.type in ("text", "email"):
                 a.value, a.kind, a.status, a.source = creds.email, "auto", "ready", "ICIMS_EMAIL"
+        # the account page can be the whole candidate profile (Lifeway: resume, names, address): what the rules can't
+        # answer comes to Claude, as on any other page
+        ctx.ask_claude(answers, lambda: signature(app_frame(page) or frame) != before)
         out.results += generic.fill_form(frame, answers, ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
+        out.answers += answers
         for box in _visible(frame, "input[type=password]"):
             _type_secret(frame, box, creds.password)
         out.account = "created"

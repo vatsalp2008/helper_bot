@@ -700,7 +700,8 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
     with browser_session(paths, cfg, headless=headless) as context:
         page = context.pages[0] if context.pages else context.new_page()
         page.on("request", _submit_watcher(adapter, submit_seen, folder))
-        page.goto(job.apply_url or job.url, wait_until="domcontentloaded")
+        start = getattr(adapter, "start_url", None)  # iCIMS: the posting, then its Apply button (2026-11-28)
+        page.goto((start(job) if start else None) or job.apply_url or job.url, wait_until="domcontentloaded")
         if job.ats == "workday":
             from .adapters import workday_page
 

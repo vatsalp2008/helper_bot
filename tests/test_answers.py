@@ -887,6 +887,14 @@ def test_a_box_saying_he_has_read_the_privacy_information_is_ticked() -> None:  
     assert one(q("I have read the job description and meet its requirements", "boolean", ["Yes"])).key != "terms_consent"
 
 
+def test_arbitration_and_gdpr_acknowledgments_are_accepted() -> None:  # Illumio's Ashby form, Vatsal 2026-11-28
+    for label in ("Arbitration Acknowledgment:", "GDPR Acknowledgement"):
+        a = one(q(label, "radio", ["I Acknowledge/Accept this Statement"]))
+        assert (a.key, a.kind, a.value) == ("terms_consent", "auto", "I Acknowledge/Accept this Statement"), label
+    box = one(q("I acknowledge and agree to the Arbitration Agreement", "boolean", ["Yes"]))
+    assert (box.key, box.value) == ("terms_consent", "Yes")
+
+
 def test_statements_that_his_rules_answer_no_to_get_the_none_choice() -> None:  # Honeywell, 2026-11-20
     statements = ["You are a current or former government official including US military service member or civilian "
                   "employee of the US government",

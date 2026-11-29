@@ -149,7 +149,12 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                       r"agree|consent)\b|\bconfirm\b.{0,40}\b(read|agree)\b.{0,60}\b(privacy|notice|nda|"
                       r"non-?disclosure|terms|policy)\b"  # Shopify: "confirm you've read our applicant privacy notice"
                       # Honeywell Aerospace's Oracle box, 2026-11-20: "I have read the Important Privacy Information"
-                      r"|\bI have read\b.{0,60}\b(privacy|terms|notice|policy|disclaimer)\b", 0.9),
+                      r"|\bI have read\b.{0,60}\b(privacy|terms|notice|policy|disclaimer)\b"
+                      # Illumio's Ashby form, 2026-11-28: "Arbitration Acknowledgment:" and "GDPR Acknowledgement",
+                      # each with the one choice "I Acknowledge/Accept this Statement". Vatsal: helper ticks these
+                      # acknowledgments itself, arbitration included ("u dont need me to do that")
+                      r"|\b(arbitration|gdpr|privacy)\b.{0,40}\b(acknowledg\w*|agreement)\b"
+                      r"|\b(acknowledge|accept|agree to)\b.{0,60}\barbitration\b", 0.9),
     ("relatives_at_company", r"\b(relatives?|family members?|immediate family|related to|close personal relationship)\b"
                              r".{0,120}\b(employ\w*|work\w*|board|trustee)\b", 0.95),
     ("employment_restrictions", r"\bnon-?compete\b|\bemployment restrictions?\b|\brestrictive covenants?\b|"

@@ -62,7 +62,12 @@ def test_links() -> None:
     assert lever.is_submit_request("https://jobs.lever.co/zoox/85c6aec7-8da2-445d-9c4d-812365dbce97/apply", "POST")
     assert ashby.is_submit_request("https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiSubmitSingleApplicationFormAction",
                                    "POST")
+    assert ashby.is_submit_request("https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiSubmitMultipleFormsAction",
+                                   "POST")
     assert not ashby.is_submit_request("https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting", "POST")
+    # ticking the text-message consent isn't the application's submit (Illumio, 2026-11-28)
+    assert not ashby.is_submit_request(
+        "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiSubmitCandidateTextingConsent", "POST")
     assert ashby.date_text("May 2027") == "05/01/2027"
 
 

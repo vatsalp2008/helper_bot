@@ -80,6 +80,14 @@ def test_a_company_page_that_applies_on_icims_becomes_an_icims_run(monkeypatch: 
 playwright_api = pytest.importorskip("playwright.sync_api")
 
 
+POSTING_PAGE = """<!doctype html><html><head><title>Data Intern</title></head><body>
+<h1>Data Intern</h1><p>Returning Candidate? <a href="/jobs/77/data-intern/login?loginOnly=1&in_iframe=1">Log back in!</a></p>
+<a href="https://careers-mockco.icims.com/jobs/77/data-intern/job?mode=apply&apply=yes&in_iframe=1"
+   class="iCIMS_Anchor iCIMS_Action_Button iCIMS_ApplyOnlineButton iCIMS_PrimaryButton"
+   title="Apply for this job online">Apply for this job online</a>
+<p>Build data pipelines.</p></body></html>"""
+
+
 @pytest.fixture
 def page() -> Iterator[Any]:
     with playwright_api.sync_playwright() as pw:
@@ -90,8 +98,15 @@ def page() -> Iterator[Any]:
         context = browser.new_context()
 
         def serve(route: Any) -> None:  # the stand-in site at a real-looking icims.com address
-            name = "icims_app.html" if "in_iframe=1" in route.request.url else "icims_outer.html"
-            route.fulfill(status=200, content_type="text/html", body=(FIXTURES / name).read_text(encoding="utf-8"))
+            url = route.request.url
+            if "/job?" in url and "in_iframe=1" in url and "mode=apply" not in url:
+                body = POSTING_PAGE  # the posting itself, with its Apply button
+            else:
+                name = "icims_app.html" if "in_iframe=1" in url else "icims_outer.html"
+                body = (FIXTURES / name).read_text(encoding="utf-8")
+                if name == "icims_outer.html" and url.rstrip("/").endswith("/job"):  # the posting's careers page
+                    body = body.replace("/jobs/77/login?in_iframe=1", "/jobs/77/job?in_iframe=1")
+            route.fulfill(status=200, content_type="text/html", body=body)
 
         context.route("https://careers-mockco.icims.com/**", serve)
         yield context.new_page()
@@ -121,9 +136,10 @@ def test_a_new_account_is_created_and_every_page_filled_up_to_submit(page: Any, 
     result = icims.run_flow(page, flow(LOGIN, said, pdf))
     rec = page.evaluate("() => window.recorded")
     assert (rec["email"], rec["username"], rec["password"]) == (LOGIN.email, LOGIN.username, LOGIN.password)
-    # the email step's phone, its country code and the privacy consent (Schwab, Medpace, 2026-11-24); never arbitration
+    # the email step's phone, its country code and the privacy consent (Schwab, Medpace, 2026-11-24); the arbitration
+    # acknowledgment too (Vatsal, 2026-11-28: helper ticks acknowledgments itself)
     assert rec["phone"] == "555-010-0000" and rec["countryCode"] == "United States of America (+1)"
-    assert rec["arbitration"] is False
+    assert rec["arbitration"] is True
     assert (rec["first"], rec["last"]) == (PROFILE.tier1.first_name, PROFILE.tier1.last_name)
     assert (rec["resume"], rec["auth"]) == (pdf.name, "Yes") and rec["why"].startswith("Mockco's data tools")
     assert result.account == "created" and result.reached_review
@@ -131,6 +147,29 @@ def test_a_new_account_is_created_and_every_page_filled_up_to_submit(page: Any, 
     assert any("click 'Submit Application' yourself" in s for s in said), said
     # the company's own banking sign-in around the frame was never touched
     assert page.input_value("#userid") == "" and page.input_value("#db-password") == ""
+
+
+def test_the_fill_starts_on_the_posting_and_clicks_apply_for_this_job_online(page: Any, tmp_path: Path) -> None:
+    # Vatsal, 2026-11-28: opening /login is the returning-candidate path (central sign-in at login.icims.com); the
+    # posting's own Apply button starts a new application
+    job = Job(url="https://careers-mockco.icims.com/jobs/77/data-intern/job", ats="icims", company="Mockco",
+              role_title="Data Intern", description_text="x", source="icims_page", fetched_at="now",
+              apply_url="https://careers-mockco.icims.com/jobs/77/login")
+    assert icims.start_url(job) == "https://careers-mockco.icims.com/jobs/77/job"
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    page.goto(icims.start_url(job))
+    result = icims.run_flow(page, flow(LOGIN, said, pdf))
+    assert "mode=apply" in icims.app_frame(page).url  # it went through the Apply button, not Log back in
+    rec = page.evaluate("() => window.recorded")  # the recorder lives in the application frame
+    assert result.account == "created" and result.reached_review, said
+    assert rec is None or rec["submitted"] is False
+
+
+def test_a_box_labelled_login_gets_the_username_or_the_email() -> None:  # Lifeway's "Create a login", 2026-11-28
+    assert icims._USERNAME_RE.search("Login") and icims._USERNAME_RE.search("Login*")
+    assert not icims._USERNAME_RE.search("Login with LinkedIn to fill your profile")
 
 
 def test_a_known_account_signs_in(page: Any, tmp_path: Path) -> None:

@@ -218,4 +218,8 @@ def submit_buttons(form: Any) -> list[Any]:
 
 
 def is_submit_request(url: str, method: str) -> bool:
-    return method == "POST" and bool(re.search(r"ashbyhq\.com/api/non-user-graphql\?op=\w*Submit", url))
+    """The application's own submit (ApiSubmitSingleApplicationFormAction, ApiSubmitMultipleFormsAction). Not every
+    'Submit' op is one: ApiSubmitCandidateTextingConsent goes out when the text-message consent is ticked, and it
+    had three Illumio forms logged as submitted while their acknowledgments were still blank (2026-11-23, 11-28)."""
+    return method == "POST" and bool(
+        re.search(r"ashbyhq\.com/api/non-user-graphql\?op=ApiSubmit\w*Forms?Action\b", url))
