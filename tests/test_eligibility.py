@@ -139,6 +139,9 @@ def test_a_us_person_requirement_blocks_a_visa_holder() -> None:  # Anduril, 202
     # a mention without a requirement stays a warning
     assert levels(check("This role involves export-controlled data; deemed export rules may apply."))["export_control"] \
         == "warning"
+    rtx = check("Citizen, U.S. Person, or Immigration Status Requirements: This job requires a U.S. Person. A U.S. Person "
+                "is a lawful permanent resident as defined in 8 U.S.C. 1101(a)(20).")  # RTX, 2026-11-30
+    assert rtx.blocked and levels(rtx)["us_person_required"] == "blocker"
 
 
 def test_spelled_out_us_person_statuses_block_a_visa_holder() -> None:  # Atlantic Health, 2026-11-19
@@ -499,6 +502,9 @@ def test_a_phd_only_posting_pauses() -> None:  # ASML, 2026-11-16
     both = check("Currently pursuing a Master's or PhD degree in Computer Science.", title="ML Intern")
     assert "phd_only" not in levels(both)
     assert levels(check("Join our team.", title="[2027] Data Scientist - PhD Intern"))["phd_only"] == "blocker"
+    studying = check("Studying towards a PhD degree in Physics, Engineering, Scientific computing or a related technical "
+                     "discipline.", title="Internship: AI & Computational Science")  # ASML, 2026-11-30
+    assert studying.blocked and levels(studying)["phd_only"] == "blocker"
 
 
 def test_graduating_no_sooner_than_is_a_lower_bound() -> None:  # Micron, 2026-11-16
@@ -663,6 +669,26 @@ def test_dated_seasons_joined_by_a_slash_or_after_graduating_make_a_window() -> 
     assert lo == (2027, 12) and hi == (2028, 6)  # December 2027 fits, May 2027 doesn't
 
 
+def test_one_named_graduation_date_is_a_window() -> None:  # LexisNexis, 2026-11-30: built though only May 2028 fit
+    from helper.eligibility import _grad_window
+
+    lexis = ("Eligibility Requirements: Candidates must be currently enrolled undergraduate students with an expected "
+             "graduation date of May 2028")
+    assert _grad_window([lexis])[:2] == ((2028, 5), (2028, 5))
+    assert levels(check(lexis, title="Product Management Intern- Insurance"))["grad_window"] == "blocker"
+    assert _grad_window(["Expected graduation date: December 2027"])[:2] == ((2027, 12), (2027, 12))
+    assert _grad_window(["Expected graduation date of December 2027 or later"])[:2] == ((2027, 12), None)
+    assert _grad_window(["Graduation date of May 2027, December 2027 or May 2028"])[:2] == (None, None)  # a list
+
+
+def test_a_month_or_seasons_list_runs_to_the_last_term() -> None:  # Voya, 2026-11-30: read as December 2026 only
+    from helper.eligibility import _grad_window
+
+    voya = "Applicants should be graduating with an undergraduate degree in December 2026 or spring or summer 2027."
+    assert _grad_window([voya])[:2] == ((2026, 12), (2027, 8))  # May 2027 fits
+    assert "grad_window" not in levels(check(voya, title="IM Entry Level Analyst Program"))
+
+
 def test_a_summer_start_named_only_by_its_date_is_summer() -> None:  # Illumio and ASML, 2026-11-23
     from helper.eligibility import _season
 
@@ -710,3 +736,16 @@ def test_a_june_to_august_program_with_no_year_is_the_coming_summer() -> None:  
     assert _season("Software Engineer Intern (C++)", text, date(2026, 11, 24)) == ("summer", 2027)
     assert _RETURNING_RE.search(text)
     assert _season("Software Engineer", "Our busy season runs from June to August.", date(2026, 11, 24)) == (None, None)
+
+
+def test_internship_experience_asked_for_isnt_an_internship() -> None:  # Meyer Distributing, 2026-11-30
+    from helper.eligibility import _employment
+
+    meyer = "We are hiring immediately! Full-time role.\nPreferred:\n- Internship or project experience with web apps"
+    assert _employment("Junior Full Stack Developer", meyer) == "full_time"
+    assert _employment("Developer", "Prior internship experience preferred.") == "unknown"
+    assert _employment("Junior Developer", "Prior internship experience preferred.") == "full_time"
+    assert _employment("Data Analyst", "This summer internship runs 10 weeks.") == "internship"
+    assert _employment("Deep Learning Software Engineer - New College Grad 2027", "") == "full_time"  # NVIDIA
+    assert _employment("Associate Equipment Software Engineer (Early Career / New Graduate)",
+                       "Whether your experience comes from coursework, internships, personal projects") == "full_time"

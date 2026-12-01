@@ -1070,8 +1070,11 @@ def _has_workday_account(paths: Paths, cfg: Config, state: Any, job: Job) -> boo
         return True
     conn = open_db(paths, cfg)
     try:
-        row = conn.execute("SELECT 1 FROM applications WHERE job_url LIKE ? AND id != ? LIMIT 1",
-                           (f"%{ref.account_key}%", state.application_id or -1)).fetchone()
+        # a drafted application never reached Workday, so it says nothing about an account: both S&T Bank runs (and
+        # both CareSource runs) counted each other, signed in first to an account that didn't exist, and stopped
+        # (2026-11-30)
+        row = conn.execute("SELECT 1 FROM applications WHERE job_url LIKE ? AND id != ? AND status NOT IN ('drafted', "
+                           "'skipped') LIMIT 1", (f"%{ref.account_key}%", state.application_id or -1)).fetchone()
     finally:
         conn.close()
     return row is not None
@@ -1294,7 +1297,10 @@ def _wait_for_submit(page: Any, adapter: Any, submit_seen: dict[str, bool], wait
             if seen is not None:  # Greenhouse's emailed code at Submit: not a problem with the fill (Vatsal, 2026-11-16)
                 seen["at_submit"] = True
             if _enter_emailed_code(page, form, adapter, from_email):
-                if submit_seen["value"] and resubmit is not None and resubmit():
+                # Greenhouse asks for its code only after a Submit click, and that held click sends no request, so
+                # the code box itself is the proof of the first click (SPLC, 2026-11-30: no request was seen and
+                # the second click never came). Still once per run, and only after the code is in (rule 10).
+                if resubmit is not None and resubmit():
                     since_submit = time.monotonic()
                     _say("helper typed in the security code the site emailed you (read from Gmail, never shown) and "
                          "clicked Submit once more, as Greenhouse asks after its code.")

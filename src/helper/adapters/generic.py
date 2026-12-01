@@ -277,6 +277,21 @@ def job_posting_ld(blocks: list[str]) -> Optional[Scan]:
     return None
 
 
+def comeet_title(title: str, company: str) -> tuple[str, str]:
+    """Comeet's pages are titled "Job opportunity: <role> at <employer>", and its site name is Comeet's own."""
+    m = re.match(r"(?i)^\s*job opportunity:\s*(.+?)\s+at\s+([^@]+?)\s*$", title or "")
+    return (" ".join(m.group(1).split()), m.group(2).strip()) if m else (title, company)
+
+
+def shout_to_title(name: str) -> str:
+    """A company name in capitals with two or more long words reads as a name: "MEYER DISTRIBUTING" is "Meyer
+    Distributing"; short acronyms ("IBM", "SAIC") and mixed case stay as they are."""
+    words = (name or "").split()
+    if len(words) >= 2 and name.isupper() and sum(len(re.sub(r"[^A-Z]", "", w)) >= 4 for w in words) >= 2:
+        return " ".join(w.capitalize() if len(w) >= 4 else w for w in words)
+    return name
+
+
 def parse_ref(url: str) -> Optional[str]:
     return url if urlparse(url).scheme in ("http", "https", "file") else None
 
@@ -442,6 +457,9 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
         company = rippling_employer(page.url) or company
     if host.endswith(("ultipro.com", "ukg.net")):  # UKG's own host names no employer (CAS, Melaleuca, 2026-11-20)
         company = ukg_employer(data.get("homepage") or "", data["text"])
+    if host.endswith("comeet.com"):  # Comeet is the hiring site: "Job opportunity: <role> at VAST Data" (2026-11-30)
+        title, company = comeet_title(title, company)
+    company = shout_to_title(company)  # "MEYER DISTRIBUTING" on Paylocity (2026-11-30)
     text = data["text"].strip()
     try:
         ld = job_posting_ld(page.evaluate(_LD_JS))

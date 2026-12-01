@@ -358,6 +358,11 @@ def test_gpa_goes_on_forms_only_from_the_grades_file() -> None:
     low = q("Cumulative GPA", "select", ["3.5-4", "3.0-3.49", "Lower than 2.74"])
     assert one(low, grades={"Example University": "2.5"}).value == "Lower than 2.74"
     assert one(q("Undergraduate GPA"), grades=grades).kind == "unknown"  # no bachelor's entry in the sample profile
+    # a box that asks for the education status as well gets both (S&T Bank, 2026-11-30: it got the GPA alone)
+    both = one(q("Please list the status of your educational background (currently enrolled/graduated/did not complete) "
+                 "as well as your GPA. If this is not applicable to you, please enter N/A.", "textarea"), grades=grades)
+    assert both.value.startswith("Currently enrolled: ") and "Example University" in both.value
+    assert both.value.endswith("GPA: 3.6")
 
 
 def test_choice_answers_are_remembered_for_later_postings(repo: Path) -> None:
@@ -612,6 +617,13 @@ def test_military_service_questions_are_no() -> None:  # Vatsal, 2026-11-16
     assert tmobile.value.startswith("No, I have never served")
     assert one(q("Veteran Status", "select", ["I am not a protected veteran", "I identify as a protected veteran"]),
                ).key == "eeo_veteran"
+    # a box asking for the service itself, with "start date" in its label, isn't a start date (S&T Bank, 2026-11-30)
+    st = one(q("Please provide any military service experience including branch of the military, start date, end date, "
+               "highest rank, and responsiblities. If this is not applicable to you, please enter N/A.", "textarea"))
+    assert (st.key, st.value) == ("military_service", "N/A")
+    lyft = one(q("Please enter your relevant employment and military service above using the + Add Another Employment "
+                 "link.", "select", ["Thank you"]))
+    assert lyft.key != "military_service"  # an instruction with one choice, not a question about service
 
 
 def test_confirm_you_have_read_notices_are_accepted() -> None:  # Shopify, 2026-11-16
@@ -1033,3 +1045,66 @@ def test_drapers_country_list_and_crowes_ai_notice() -> None:  # 2026-11-25
     assert key_for(notice)[0] == "ai_consent"
     profile.tier2.ai_screening_consent.value = "Yes"
     assert one(notice, profile=profile).value == "Opt In"  # always yes to AI screening (Vatsal, 2026-11-17)
+
+
+def test_a_clean_record_is_no(  # Vatsal, 2026-11-30: "the answers were easy" (Fifth Third, RaceTrac, CareSource)
+) -> None:
+    for label in ["Have you been convicted of a felony? Do not answer “Yes” if your conviction record has been "
+                  "discharged, annulled, expunged, sealed, pardoned, erased or impounded.",
+                  "Have you been convicted of any misdemeanors?", "Have you ever been bonded?",
+                  "Have you ever been denied in a surety bond application?",
+                  "Since November 29, 1990, have you ever entered into a pretrial diversion or similar program in "
+                  "connection with a criminal offense involving dishonesty or breach of trust or money laundering?",
+                  "Are you disqualified from working or volunteering in a federally funded program, i.e. Medicaid, "
+                  "Medicare?", "Have you ever been terminated or resigned in lieu of termination?",
+                  "Are you now, or have you ever been known by any other name, or have you changed your name (first or "
+                  "last)?"]:
+        a = one(q(label, "select", ["Yes", "No"]))
+        assert (a.key, a.value) == ("clean_record", "No"), label
+    explain = one(q("If you have been convicted of a crime, please explain.", "textarea"))
+    assert explain.value == "N/A"
+    # a date box about the background disclosure isn't one of these (Fifth Third)
+    when = one(q("Please enter today's date acknowledging your review of the below statement prior to answering the "
+                 "Background Disclosure. Do not disclose convictions where the date of the conviction occurred prior "
+                 "to the last ten (10) years.", "date"))
+    assert when.key != "clean_record"
+
+
+def test_a_numbers_only_salary_box_without_posted_pay_gets_his_number() -> None:  # RaceTrac, 2026-11-30
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.salary_number.value = "80000"
+    profile.tier2.salary_number.auto_answer = True  # as in his profile
+    profile.tier2.salary_expectation.value = "Negotiable"
+    box = one(q("What are your salary requirements? Please enter numbers only; text cannot be accepted in this field."),
+              profile=profile)
+    assert (box.kind, box.value) == ("auto", "80000")
+    text = one(q("What are your salary expectations?"), profile=profile)
+    assert text.value == "Negotiable"  # a text box keeps the profile's words
+    currency = one(q("What is your desired annual salary in the local currency of the job's location?"), profile=profile)
+    assert currency.value == "80000"  # an amount in a currency (Thornton Tomasetti's Workday box dropped the words)
+
+
+def test_a_winter_internship_starts_when_he_is_free() -> None:  # Netic, 2026-11-30: waited for Vatsal
+    a = one(q("What is your earliest internship start date?", "text"), season="winter", season_year=2026,
+            cfg=Config(free_from="January 2027"), today=date(2026, 11, 30))
+    assert a.kind == "auto" and a.value == "January 1, 2027"
+
+
+def test_a_benefit_amount_isnt_the_pay() -> None:  # Voya, 2026-11-30: the tuition benefit became the salary answer
+    from helper.answers import posted_pay
+
+    voya = "Benefits:\n- Tuition reimbursement up to $5,250/year\n\nSalaries are prorated.\n\n$75,000-$90,000 USD"
+    pay = posted_pay(voya)
+    assert pay is not None and (pay.low, pay.high, pay.period) == (75000.0, 90000.0, "year")
+    assert posted_pay("A $2,000 sign-on bonus.") is None
+    real = ("Salaries for part-time roles will be prorated based upon the agreed upon number of hours to be regularly "
+            "worked.\n\n$75,000-$90,000 USD")
+    assert posted_pay(real) is not None and posted_pay(real).period == "year"  # the line says nothing hourly
+    assert posted_pay("Pay: $32-$36 per hour").period == "hour"
+
+
+def test_a_question_that_mentions_a_phone_isnt_the_phone_number() -> None:  # Voya, 2026-11-30
+    wfh = one(q("Do you have the capability to successfully Work From Home if required (i.e. internet access, dedicated "
+                "phone line, secured working area, etc.)", "select", ["Yes", "No"]))
+    assert wfh.key != "phone"
+    assert one(q("Phone Number")).key == "phone" and one(q("Mobile phone")).key == "phone"

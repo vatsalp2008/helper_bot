@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from ..answers import match_option
+from ..answers import _tokens, match_option
 from ..dates import MonthYear, parse_month_year
 from ..models import FormQuestion
 from .common import FieldResult, tick
@@ -706,6 +706,30 @@ SCHOOL_KEYS = ("schoolName", "school")
 _SCHOOL_FILLER = {"university", "of", "the", "college", "institute", "school", "state", "and", "at", "technology"}
 
 
+_INSTITUTION_WORDS = {"institute", "college", "school", "academy", "polytechnic", "faculty", "department", "center",
+                      "centre", "law", "medicine", "medical", "business", "hospital", "seminary", "conservatory"}
+
+
+def school_score(school: str, option: str) -> float:
+    """How well a list entry names his school. Only the school itself counts: the same name, the same words in another
+    order ('University of Mumbai' for 'Mumbai University'), or the name followed by a campus or place ('Northeastern
+    University - Boston'). A longer name that merely contains it is another school: 'Neusoft Institute of Information,
+    Northeastern University' in China was picked for Northeastern University on 16 Workday applications (it holds every
+    word, which scored 0.85; S&T Bank and Fifth Third, 2026-11-30), and so would 'Northeastern Illinois University'."""
+    if any(ch.isalpha() and ord(ch) > 127 for ch in option) and not any(ch.isalpha() and ord(ch) > 127 for ch in school):
+        return 0.0  # a name in another script ("东北大学") is a school abroad, not his
+    s, o = _norm(school), _norm(option)
+    if not s or not o:
+        return 0.0
+    if s == o:
+        return 1.0
+    if _tokens(school) == _tokens(option):
+        return 0.95
+    if o.startswith(s + " "):
+        return 0.5 if set(o[len(s):].split()) & _INSTITUTION_WORDS else 0.9  # "... School of Law" is another school
+    return min(match_option(school, [option])[1], 0.5)
+
+
 def school_search_terms(school: str) -> list[str]:
     """Searches to try, shortest first: 'Northeastern' then 'Northeastern University' (Vatsal, 2026-11-16: typing
     'northeastern' and Enter brings up 'Northeastern University' on Visa)."""
@@ -775,7 +799,7 @@ def fill_education(page: Any, schools: list[SchoolEntry], pause: Callable[[], No
             elif school.locator("[data-automation-id=multiselectInputContainer]").count():
                 # type a short search and press Enter, then pick from the list (Vatsal's way, 2026-11-16)
                 ok, shown, why = choose_prompt(page, school, school_search_terms(s.school),
-                                               lambda t: match_option(s.school, [t])[1], threshold=0.85,
+                                               lambda t: school_score(s.school, t), threshold=0.85,
                                                keep_existing=False)
                 if not ok and re.search(r"(?i)\btype in \W?other\b", _section_text(page)):
                     # the site's own instruction: "If your school is not listed, please type in 'Other'" (Visa)

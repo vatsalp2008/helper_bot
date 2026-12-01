@@ -93,6 +93,21 @@ def test_intake() -> None:
         wd.fetch_job(URL, FakeSession(200, closed))
 
 
+def test_hyphen_host_reads_the_underscore_tenant() -> None:  # 2026-11-30: Sallie Mae's API said 422 to "sallie-mae"
+    data = json.loads((FIXTURES / "workday_adobe_job.json").read_text(encoding="utf-8"))
+
+    class TenantSession(FakeSession):
+        def get(self, url: str, headers: Any = None, timeout: int = 0) -> FakeResponse:
+            self.urls.append(url)
+            return FakeResponse(200, data) if "/cxs/sallie_mae/" in url else FakeResponse(422, {"errorCode": "HTTP_422"})
+
+    session = TenantSession(0, None)
+    url = "https://sallie-mae.wd5.myworkdayjobs.com/Careers/job/Newark-DE/Analytics-Summer-Intern_R26_000738"
+    job = wd.fetch_job(url, session)
+    assert [u.split("/cxs/")[1].split("/")[0] for u in session.urls] == ["sallie-mae", "sallie_mae"]
+    assert job.url == url and job.role_title
+
+
 @pytest.mark.parametrize("name,expected", [
     ("ADUS-Adobe Inc.", "Adobe"), ("100 Salesforce", "Salesforce"), ("ASML US, LLC. (US01)", "ASML"),
     ("Snap Inc.", "Snap"), ("NVIDIA", "NVIDIA"), ("", "Adobe"),
@@ -105,6 +120,9 @@ def test_intake() -> None:
     ("(0207) Sanofi US Services Inc.", "Sanofi US Services"),  # a code in front, in brackets (2026-11-24)
     ("NADQ Nasdaq, Inc.", "Nasdaq"),  # the code abbreviates the next word (2026-11-24)
     ("5674085 Merrill Lynch, Pierce, Fenner & Smith", "Merrill Lynch, Pierce, Fenner & Smith"),  # a 7-digit code
+    ("LexisNexis Risk Solutions Inc. Company", "LexisNexis Risk Solutions"),  # 2026-11-30
+    ("Fifth Third Bank, National Association", "Fifth Third Bank"), ("Ford Motor Company", "Ford Motor Company"),
+    ("USA Thornton Tomasetti, Inc.", "Thornton Tomasetti"), ("USA Truck", "USA Truck"),  # 2026-11-30
 ])
 def test_company_names(name: str, expected: str) -> None:
     ref = wd.parse_ref(URL)
@@ -126,6 +144,33 @@ def test_bank_of_americas_tenant_is_bank_of_america() -> None:  # 2026-11-25: re
     ref = wd.parse_ref("https://ghr.wd1.myworkdayjobs.com/en-US/lateral-us/job/Pennington/Software-Engineer-I--Java_26043787")
     data = {"hiringOrganization": {"name": "5674085 Merrill Lynch, Pierce, Fenner & Smith"}}
     assert wd.company_name(data, ref) == "Bank of America"  # type: ignore[arg-type]
+
+
+def test_rtxs_globalhr_tenant_is_rtx() -> None:  # 2026-11-30: no hiring organization, read as "Globalhr"
+    ref = wd.parse_ref("https://globalhr.wd5.myworkdayjobs.com/rec_rtx_ext_gateway/job/US-IA-CEDAR-RAPIDS-105--400-Collins-"
+                       "Rd-NE--BLDG-105/Software-Engineer-I--Onsite-_01879214")
+    assert wd.company_name({"hiringOrganization": {"name": "", "url": ""}}, ref) == "RTX"
+
+
+def test_northrops_ngc_tenant_is_northrop_grumman() -> None:  # 2026-11-30: read as "CORP-Corporate Office"
+    ref = wd.parse_ref("https://ngc.wd1.myworkdayjobs.com/Northrop_Grumman_External_Site/job/United-States-Remote/"
+                       "Associate-Supply-Chain-Procurement-Specialist---Supply-Chain-Procurement-Specialist_R10261994")
+    data = {"hiringOrganization": {"name": "0090 CORP-Corporate Office", "url": ""},
+            "jobPostingInfo": {"title": "Associate Supply Chain Procurement Specialist",
+                               "jobDescription": "At Northrop Grumman, our employees have incredible opportunities"}}
+    assert wd.company_name(data, ref) == "Northrop Grumman"
+    imh = wd.parse_ref("https://imh.wd108.myworkdayjobs.com/IntermountainCareers/job/Transformation-Center/"
+                       "Summer-Data-Analyst-Intern_R190445")
+    assert wd.company_name({"hiringOrganization": {"name": "11400 Information Systems"}}, imh) == "Intermountain Health"
+    pae = wd.parse_ref("https://pae.wd1.myworkdayjobs.com/amentum_careers/job/US-TX-Houston/"
+                       "Spring-2027-Internship---Cybersecurity_R0176150")
+    assert wd.company_name({"hiringOrganization": {"name": ""}}, pae) == "Amentum"
+    voya = {"hiringOrganization": {"name": "IMG Voya Investment Management LLC"},
+            "jobPostingInfo": {"title": "IM Entry Level Analyst Program", "jobDescription": "<p>Voya Investment Management "
+                               "is a leading asset manager.</p>"}}
+    assert wd.company_name(voya, wd.parse_ref(URL)) == "Voya Investment Management"  # "IMG" is never in the posting
+    ge = {"hiringOrganization": {"name": "GE Vernova Operations"}, "jobPostingInfo": {"jobDescription": "GE Vernova Operations"}}
+    assert wd.company_name(ge, wd.parse_ref(URL)) == "GE Vernova Operations"  # the posting uses "GE" itself
 
 
 def test_a_short_tenant_without_an_organization_is_an_acronym() -> None:  # HPE, 2026-11-24
@@ -341,6 +386,19 @@ def test_the_flow_fills_every_page_and_stops_on_review(browser: Any, tmp_path: P
     page.close()
 
 
+def test_a_school_matches_only_its_own_name() -> None:  # 2026-11-30: 16 Workday applications got a school in China
+    neu = "Northeastern University"
+    assert wp.school_score(neu, "Neusoft Institute of Information, Northeastern University (东北大学东软信息学院)") < 0.85
+    assert wp.school_score(neu, "Northeastern Illinois University") < 0.85
+    assert wp.school_score(neu, "Northeastern State University") < 0.85
+    assert wp.school_score(neu, "Northeastern University School of Law") < 0.85
+    assert wp.school_score(neu, "Northeastern University") == 1.0
+    assert wp.school_score(neu, "Northeastern University - Boston") >= 0.85
+    assert wp.school_score(neu, "Northeastern University, Boston, MA") >= 0.85
+    assert wp.school_score("Mumbai University", "University of Mumbai") >= 0.85  # the same words in another order
+    assert wp.school_score("Mumbai University", "Mumbai University Institute of Chemical Technology") < 0.85
+
+
 def test_education_with_a_school_box_named_school(browser: Any) -> None:  # Visa, Analog Devices, 2026-11-16
     from helper.dates import MonthYear
     assert wp.school_search_terms("Northeastern University") == ["Northeastern", "Northeastern University"]
@@ -534,6 +592,9 @@ def test_a_question_only_vatsal_can_answer_waits_for_him(browser: Any, tmp_path:
     ("new", False, "created", 0),
     ("exists", False, "signed in", 1),  # create first, Workday says it exists, sign in
     ("exists", True, "signed in", 1),  # an earlier application: sign in first
+    # Workday's generic "...or your account might be locked." after a sign-in to an account that doesn't exist yet is
+    # a wrong login, so helper creates the account (S&T Bank, CareSource, 2026-11-30)
+    ("generic", True, "created", 1),
 ])
 def test_account_step(browser: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, has_account: bool,
                       expected: str, attempts: int) -> None:

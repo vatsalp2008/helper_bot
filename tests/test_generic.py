@@ -760,3 +760,14 @@ def test_ashbys_success_banner_is_a_confirmation(browser: Any) -> None:  # Paral
     page.set_content("<body><h1>Software Engineer</h1><button>Submit Application</button></body>")
     assert ashby.is_confirmation(page) is False
     page.close()
+
+
+def test_comeet_titles_name_the_employer_and_capitals_read_as_names() -> None:  # VAST Data, Meyer, 2026-11-30
+    from helper.adapters.generic import comeet_title, shout_to_title
+
+    assert comeet_title("Job opportunity: Top Graduate Software Engineer -  V-Force - RTP at VAST Data", "Comeet") == (
+        "Top Graduate Software Engineer - V-Force - RTP", "VAST Data")
+    assert comeet_title("Data Engineer", "Comeet") == ("Data Engineer", "Comeet")
+    assert shout_to_title("MEYER DISTRIBUTING") == "Meyer Distributing"
+    assert shout_to_title("IBM") == "IBM" and shout_to_title("VAST Data") == "VAST Data"
+    assert shout_to_title("SAIC") == "SAIC" and shout_to_title("AT&T SERVICES") == "AT&T SERVICES"

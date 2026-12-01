@@ -186,6 +186,8 @@ _PERMANENT_AUTH_RE = re.compile(
 _US_PERSON_RE = re.compile(
     r"(?i)\b(?:must be|required to be|need to be|candidates? must be)\b[^.\n]{0,20}?\bU\.?S\.? persons?\b"
     r"|\bU\.?S\.? persons? (?:status )?(?:is |are )?(?:required|only)\b|\bonly (?:open to )?U\.?S\.? persons\b"
+    # "This job requires a U.S. Person" (RTX, 2026-11-30): only an export-control warning before
+    r"|\brequires? (?:an? )?U\.?S\.? persons?\b"
     # "only individuals who qualify as U.S. persons (citizens, permanent residents, asylees, or refugees) are eligible
     # for this position" (Moderna's co-ops, 2026-11-23): only a warning before, so both were built
     r"|\bonly (?:individuals|candidates|applicants|persons|people|those)\b[^.\n]{0,30}?\bU\.?S\.? persons\b"
@@ -235,7 +237,8 @@ _UNDERGRAD_RE = re.compile(
     r"|\benrollment in an? (?:accredited )?(?:bachelor['’]?s|undergraduate) (?:degree )?program\b"
 )
 _PHD_ONLY_RE = re.compile(
-    r"(?i)\b(?:pursuing|enrolled in|candidates? for|currently in|working towards?)\s+(?:a |an |your )?"
+    # "Studying towards a PhD degree in Physics..." (ASML, 2026-11-30: read as graduate students considered)
+    r"(?i)\b(?:pursuing|enrolled in|candidates? for|currently in|working towards?|studying (?:towards?|for))\s+(?:a |an |your )?"
     r"(?:Ph\.?D|doctora)|\bPh\.?D\.?\s*(?:research\s+)?(?:intern|internship|students?|candidates?)\b"
 )
 _MASTERS_RE = re.compile(r"(?i)\b(?:master['’]?s|M\.?S\.?(?!\w)|MSc|graduate students?)")
@@ -442,6 +445,15 @@ def _grad_window(sentences: list[str]) -> tuple[Optional[tuple[int, int]], Optio
                 upper = min(upper, hi) if upper else hi
                 found = True
         if not found:
+            # one date the graduation must be: "an expected graduation date of May 2028" (LexisNexis, 2026-11-30)
+            m = re.search(rf"(?i)\bgraduat\w*\s+(?:date|year|term)\s*(?:of|is|:|=)\s*({_WHEN})"
+                          rf"(?!\s*(?:or|and|to|through|-|–|/|,)\s*(?:{_WHEN}|later|after|beyond|earlier|before|sooner))", s)
+            r = _when_range(m.group(1)) if m else None
+            if r:
+                lower = max(lower, r[0]) if lower else r[0]
+                upper = min(upper, r[1]) if upper else r[1]
+                found = True
+        if not found:
             # Longest phrases first: "before or in June 2027" is an upper bound, not "in June 2027".
             for m in re.finditer(rf"(?i)\b(before or (?:in|by|on)|on or before|by or before|no later than|prior to"
                                  rf"|on or after|no (?:earlier|sooner) than|not (?:earlier than|before)|by|before|in|during"
@@ -458,6 +470,12 @@ def _grad_window(sentences: list[str]) -> tuple[Optional[tuple[int, int]], Optio
                 else:
                     r = _when_range(m.group(2))
                     word = " ".join(m.group(1).lower().split())
+                    # "in December 2026 or spring or summer 2027" (Voya, 2026-11-30) runs to the last term it lists
+                    more = re.match(rf"(?i)\s*(?:,|or|and)\s+(?:(?:{_SEASONS}|{_MONTHS})\.?\s*(?:,|or|and)\s+)*"
+                                    rf"((?:{_SEASONS}|{_MONTHS})\.?\s+\d{{4}})", s[m.end():])
+                    last = _when_range(more.group(1).replace(".", "")) if more and word in ("in", "during") else None
+                    if r and last and last[1] > r[1]:
+                        r = (r[0], last[1])
                 if not r:
                     continue
                 if word in ("by", "no later than", "in", "during", "on or before", "by or before") or word.startswith(
@@ -495,11 +513,24 @@ def _employment(title: str, text: str) -> Employment:
         return "co_op"
     if re.search(r"(?i)\bintern(?:ship)?s?\b", title):
         return "internship"
+    if re.search(r"(?i)\bjunior\b", title):  # "Junior Full Stack Developer" is a job's level (Meyer, 2026-11-30)
+        return "full_time"
+    # the title says new grad before any "internships" in the text: Simpson Strong-Tie's "(Early Career / New
+    # Graduate)" read as an internship from "coursework, internships, personal projects" (2026-12-01)
+    if re.search(r"(?i)\bnew (?:college )?grad|\bearly[- ]career\b|\bentry[- ]level\b|\buniversity grad", title):
+        return "full_time"
     if re.search(r"(?i)\bco-?op\b", head):
         return "co_op"
-    if re.search(r"(?i)\binternship\b", head):
+    # an internship the candidate had isn't this job: "Internship or project experience" in Meyer's preferred list
+    # made its full-time junior role an internship, and its start date January (2026-11-30)
+    for m in re.finditer(r"(?i)\binternships?\b", head):
+        before, after = head[max(0, m.start() - 25):m.start()].lower(), head[m.end():m.end() + 30].lower()
+        if re.search(r"(previous|prior|past|relevant|any)\s+$", before) or re.match(
+                r"\s*(or|and|/)?\s*(\w+\s+)?(experience|exposure)\b|\s+experience\b", after):
+            continue
         return "internship"
-    if re.search(r"(?i)\bnew grad|\bfull[- ]time\b|\bentry[- ]level\b|\buniversity grad", head):
+    if re.search(r"(?i)\bnew (?:college )?grad|\bearly[- ]career\b|\bfull[- ]time\b|\bentry[- ]level\b|\buniversity grad",
+                 head):
         return "full_time"
     return "unknown"
 

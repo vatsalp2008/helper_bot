@@ -41,6 +41,22 @@ WD = _mail("Postman <people-support@postman.com>", "Verify your candidate accoun
                 'careers/activate/tok123?redirect=%2Fjob&amp;x=1">Verify</a>')
 
 
+
+def _html_only(sender: str, subject: str, html: str, at: float = NOW + 30) -> bytes:
+    msg = EmailMessage()
+    msg["From"], msg["Subject"] = sender, subject
+    msg["Date"] = format_datetime(datetime.fromtimestamp(at, timezone.utc))
+    msg.set_content(html, subtype="html")
+    return bytes(msg)
+
+
+# otp.workday.com's HTML-only email writes the link out as text, with no href (TruStage, 2026-11-30)
+WD_TEXT = _html_only("trustage@otp.workday.com", "Verify your candidate account",
+                     "<p>Thank you for your interest in careers at TruStage! Click this link to confirm your email address "
+                     "and complete setup for your candidate account https://trustage.wd1.myworkdayjobs.com/TruStage/"
+                     "activate/tok456/?redirect=%2FTruStage%2Fjob The link will expire after 24 hours.</p>")
+
+
 @pytest.mark.parametrize("raw, req, expected", [
     (GH, Request("greenhouse", NOW, "job-boards.greenhouse.io", "Acme Inc."), "Ab3dE9fG"),
     (GH, Request("greenhouse", NOW, "job-boards.greenhouse.io", "Globex"), None),  # another company's code
@@ -50,6 +66,8 @@ WD = _mail("Postman <people-support@postman.com>", "Verify your candidate accoun
     (WD, Request("workday", NOW, "postman.wd5.myworkdayjobs.com", "Postman"),
      "https://postman.wd5.myworkdayjobs.com/careers/activate/tok123?redirect=%2Fjob&x=1"),
     (WD, Request("workday", NOW, "evil.wd5.myworkdayjobs.com", "Postman"), None),  # only this window's own site
+    (WD_TEXT, Request("workday", NOW, "trustage.wd1.myworkdayjobs.com", "TruStage"),
+     "https://trustage.wd1.myworkdayjobs.com/TruStage/activate/tok456/?redirect=%2FTruStage%2Fjob"),
     (GH, Request("greenhouse", NOW + 600, "job-boards.greenhouse.io", "Acme"), None),  # older than the page's ask
     (GH, Request("oracle", NOW, "egup.fa.us6.oraclecloud.com", "Acme"), None),  # the wrong kind of email
 ])
@@ -167,6 +185,23 @@ def test_greenhouse_gets_one_more_submit_after_its_code_and_only_once(page: Any,
     assert "Thank you for applying" in page.inner_text("body")  # the second click, with the code, went through
     assert "helper_resubmitted_after_code" in state.options and saved
     assert resubmit is not None and resubmit() is False  # never a third click
+
+
+def test_the_second_submit_comes_when_the_held_click_sent_no_request(page: Any, monkeypatch: Any) -> None:
+    # SPLC (2026-11-30): Greenhouse held helper's click for the code, no submit request was seen, and helper asked
+    # Vatsal to click instead of clicking once more
+    from helper import apply as ap
+    from helper.adapters import greenhouse
+
+    monkeypatch.setattr(ap, "save_state", lambda paths, state: None)
+    page.set_content(HELD_FORM)
+    form = page.main_frame
+    page.click("#submit")
+    state = _State()
+    outcome = ap._wait_for_submit(page, greenhouse, {"value": False}, 0.2, 0.3, form,
+                                  from_email=lambda kind, since, host: "Ab3dE9fG",
+                                  resubmit=ap._resubmitter(None, state, greenhouse, form))  # type: ignore[arg-type]
+    assert outcome == "confirmed" and "helper_resubmitted_after_code" in state.options
 
 
 def test_no_code_email_means_no_second_submit(page: Any, monkeypatch: Any) -> None:

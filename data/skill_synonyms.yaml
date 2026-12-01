@@ -905,3 +905,12 @@ synonyms:
       - "already approved: ETL, Data Ingestion, Applications Integration"
     approved: true
     note: Added 2026-11-25 for T-Mobile's Summer 2027 Software Engineer Internship, REQ381357 ("hands-on experience with system development, data integration, testing, and validation"; "Familiarity with AWS cloud services, relational databases, data integration, or ETL processes"). Multi-source data pipelines in his own projects; no enterprise integration platform work.
+
+  - term: Natural Language Processing
+    evidence:
+      - "echocoach: speech-to-text (OpenAI Whisper) and an LLM in a real-time coaching conversation loop, with an LLM-as-judge harness scoring every response"
+      - "ai_agent_discovery: semantic search via LangChain over local Ollama embeddings and ChromaDB vector storage"
+      - "themanager: Gemma 4 ingests PRDs/SRS and auto-generates kanban boards with structured user stories"
+      - "already approved: NLP (the same skill, spelled out)"
+    approved: true
+    note: Added 2026-11-30 for BMO's AI Intern, Summer 2027 ("Demonstrated understanding of artificial intelligence concepts, including generative AI, machine learning, natural language processing, and AI-driven automation tools"). The posting's own name for NLP; LLM, speech-to-text and embedding work in his own projects, no NLP research.

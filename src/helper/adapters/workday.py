@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
@@ -91,6 +91,11 @@ def fetch_job(url: str, session: Optional[Any] = None) -> Job:
     session = session or requests.Session()
     try:
         r = session.get(ref.api_url, headers={"Accept": "application/json"}, timeout=30)
+        # a tenant with an underscore shows a hyphen in its host: sallie-mae.wd5... is tenant "sallie_mae", and the
+        # API answers 422 to the hyphen (2026-11-30)
+        if r.status_code == 422 and "-" in ref.tenant and not ref.recruiting:
+            alt = replace(ref, tenant=ref.tenant.replace("-", "_"))
+            r = session.get(alt.api_url, headers={"Accept": "application/json"}, timeout=30)
     except requests.RequestException as exc:
         raise HelperError(f"Couldn't reach Workday ({type(exc).__name__}). Check your internet connection and "
                           "try again.") from None
@@ -140,8 +145,14 @@ def _brand_in_title(title: str, tenant: str, legal_name: str) -> str:
 
 
 # tenants whose hiring entity isn't the brand the posting names: Bank of America's "ghr" hires through "5674085
-# Merrill Lynch, Pierce, Fenner & Smith" for a posting that says "At Bank of America" (2026-11-25)
-_TENANT_BRANDS = {"ghr": "Bank of America"}
+# Merrill Lynch, Pierce, Fenner & Smith" for a posting that says "At Bank of America" (2026-11-25). RTX's "globalhr"
+# tenant gives no hiring organization at all, so its postings (Collins, Raytheon, Pratt & Whitney) read as "Globalhr";
+# every one says "At RTX" (2026-11-30). Northrop Grumman's "ngc" hires through a sector, "0090 CORP-Corporate Office",
+# for postings that say "At Northrop Grumman" (2026-11-30)
+# Intermountain Health's "imh" hires through a department, "11400 Information Systems" (2026-11-30)
+# PAE's "pae" tenant is Amentum's careers site now ("amentum_careers"); its postings say Amentum (2026-12-01)
+_TENANT_BRANDS = {"ghr": "Bank of America", "globalhr": "RTX", "ngc": "Northrop Grumman", "imh": "Intermountain Health",
+                  "pae": "Amentum"}
 
 
 def _posting_text(data: dict[str, Any]) -> str:
@@ -179,14 +190,23 @@ def company_name(data: dict[str, Any], ref: WorkdayRef) -> str:
     name = re.sub(r"^\d{1,8}(?:\s*[&/,]\s*\d{1,8})*\s+", "", name)  # "100 Salesforce", "1 DexCom", and two codes:
     # "01 & 04 Woodward, Inc." (2026-11-21; the list showed "& 04 Woodward")
     name = re.sub(r"(?i)^company\s+\d+\s*[-_:]\s*", "", name)  # "Company 19 - John Hancock..." (2026-11-17)
+    name = re.sub(r"^USA\s+(?=\S+\s+\S)", "", name)  # a country code in front: "USA Thornton Tomasetti, Inc." (2026-11-30)
     name = _strip_code_word(name)  # "GAIC Great American...", "LAB Labcorp...", "C01 Carrier", "LS3002 GE Vernova"
+    # "LexisNexis Risk Solutions Inc. Company" (2026-11-30): "Company" after a legal suffix is part of the entity name
+    name = re.sub(r"(?i)[,\s]+(?:Inc|LLC|Corp)\.?\s+Company$", "", name)
     for _ in range(3):
         name = re.sub(r"[,\s]+(Inc|LLC|L\.L\.C|Ltd|Limited Partnership|Limited|Corp|Corporation|Co|N\.V|B\.V|GmbH|plc|S\.A|AG"
-                      r"|SE|LP|L\.P)\.?$",
+                      r"|SE|LP|L\.P|National Association|N\.A)\.?$",  # "Fifth Third Bank, National Association"
                       "", name, flags=re.I).strip(" ,.")
         name = re.sub(r"\s+(US|USA|U\.S\.|America|Americas|North America)$", "", name).strip(" ,.")
+    # a code word in front that the posting never uses, when the posting names the rest: "IMG Voya Investment
+    # Management LLC" for a posting about "Voya Investment Management" (2026-11-30)
+    m = re.match(r"([A-Z]{2,5})\s+(\S.*)$", name)
+    text = _posting_text(data)
+    if m and m.group(2) in text and not re.search(rf"\b{m.group(1)}\b", text):
+        name = m.group(2)
     if name:
-        return _brand_in_text(_posting_text(data), ref.tenant, name) or name
+        return _brand_in_text(text, ref.tenant, name) or name
     # no hiring organization: the tenant, and a short one is an acronym ("hpe" is HPE, 2026-11-24)
     return ref.tenant.upper() if re.fullmatch(r"[a-z]{2,3}", ref.tenant) else ref.tenant.replace("-", " ").title()
 
@@ -691,6 +711,10 @@ def account_screen(page: Any) -> Optional[str]:
 
 _ACCOUNT_OUTCOMES = (
     ("exists", r"already (exists|in use|registered|associated)|account (with|for) this email"),
+    # Workday's one message for every failed sign-in, "You may have entered the wrong email address or password or
+    # your account might be locked.", is a wrong login (or no account yet), not a lock: S&T Bank and CareSource
+    # stopped there instead of creating the account (2026-11-30)
+    ("bad_login", r"\bwrong email address or password\b|\baccount (might|may) be locked\b"),
     # words, not letters: "blocked" (a bot check) is no locked account (Rockwell, Symbotic, 2026-11-20)
     ("locked", r"\blocked\b|\btoo many (attempts|tries)\b"),
     ("bad_login", r"wrong (email|password)|incorrect|invalid (email|password|user|credentials|sign ?in)|"

@@ -494,3 +494,30 @@ def test_the_request_counted_as_a_submit_is_logged(tmp_path: Path) -> None:  # I
     url = "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiSubmitSingleApplicationFormAction"
     watch(SimpleNamespace(url=url, method="POST"))
     assert seen["value"] and url in (tmp_path / "submit_requests.log").read_text(encoding="utf-8")
+
+
+def test_a_drafted_application_says_nothing_about_a_workday_account(repo: Path) -> None:
+    # S&T Bank and CareSource (2026-11-30): two drafted runs on one site each took the other as proof of an account,
+    # signed in first to an account that didn't exist, and stopped at the sign-in
+    from helper.apply import _has_workday_account
+
+    paths = Paths(repo)
+    cfg = load_config(paths)
+    site = "https://mockco.wd1.myworkdayjobs.com/mockco/job/Remote/"  # never a site with a real account
+    conn = open_db(paths, cfg)
+    try:
+        other = tracker_repo.insert(conn, company="Mockco", role_title="Data Monitoring", job_url=site + "Data_R14607")
+        mine = tracker_repo.insert(conn, company="Mockco", role_title="Software Engineer", job_url=site + "SWE_R14137")
+        conn.commit()
+    finally:
+        conn.close()
+    job = SimpleNamespace(url=site + "SWE_R14137", apply_url=None)
+    state = SimpleNamespace(application_id=mine)
+    assert not _has_workday_account(paths, cfg, state, job)  # the other one is only drafted
+    conn = open_db(paths, cfg)
+    try:
+        conn.execute("UPDATE applications SET status = 'applied' WHERE id = ?", (other,))
+        conn.commit()
+    finally:
+        conn.close()
+    assert _has_workday_account(paths, cfg, state, job)  # an application sent there means the account exists

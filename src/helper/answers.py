@@ -189,7 +189,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("phone_extension", r"\b(phone|telephone|tel)\.?\s+extension\b|^\W*extension\W*$|^\s*ext\.?\s*$", 0.9),
     ("phone_type", r"\bphone (device )?type\b|\bdevice type\b|\btype of phone\b", 0.9),
     ("phone_country_code", r"\bcountry (phone )?code\b|\bdialing code\b", 0.9),
-    ("phone", r"\bphone\b|(?<!t-)\bmobile\b|\bcell\b", 0.9),  # not "T-Mobile" (2026-11-16)
+    # not "T-Mobile" (2026-11-16), and not a question that only mentions one: Voya's "Do you have the capability to
+    # successfully Work From Home if required (i.e. internet access, dedicated phone line, ...)" got the number
+    # (2026-11-30)
+    ("phone", r"^(?!\s*(do|are|can|will|have|would)\b)(?!.*\bwork from home\b).*(\bphone\b|(?<!t-)\bmobile\b|\bcell\b)",
+     0.9),
     ("linkedin_url", r"\blinked ?in\b", 0.95),
     ("github_url", r"\bgit ?hub\b", 0.95),
     ("portfolio_url", r"\bportfolio\b|\bpersonal (web)?site\b|\bwebsite\b|\bweb ?site\b|\bblog\b", 0.88),
@@ -307,6 +311,13 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                r"(\bschool\b|\buniversity\b|\bcollege\b|\binstitution\b)", 0.85),
     ("relocate_from", r"\b(moving|relocat\w*|move) from\b|\bcity,? state,? (and )?zip\b", 0.9),
     ("relocate", r"\breloca", 0.9),
+    # "Please provide any military service experience including branch of the military, start date, end date..." is
+    # about military service, not his start date: it got "May 1, 2027" (S&T Bank, 2026-11-30). Veteran-status
+    # questions keep their own rule.
+    # Lyft's "Please enter your relevant employment and military service above using the + Add Another Employment
+    # link." (one choice, "Thank you") is an instruction, not this question
+    ("military_service", r"^(?!.*\bveteran).*(\b(any|your)\s+military service\b|\bmilitary service (experience|history)\b"
+                         r"|\bbranch of (the )?(military|armed forces)\b)", 0.95),
     # Vatsal, 2026-11-16: counted from the master list; and full-time from May 2027 on (graduating then)
     ("full_time_start", r"\b(able to|available to|can you|could you)\b.{0,30}\b(begin|start)\b.{0,40}\bfull[- ]time\b", 0.9),
     ("start_date", r"\bstart date\b|\bwhen (can|could|would|will) you (be able to |be available to )?(start|begin)\b"
@@ -322,6 +333,15 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("how_did_you_hear", r"\bsource\b", 0.85),
     ("referral", r"\b(referred|referral)\b", 0.9),
     ("age_18", r"\b18\b|\beighteen\b|\blegal age\b", 0.9),
+    # Vatsal, 2026-11-30 ("the answers were easy"): his record is clean, so convictions, bonding, pretrial diversion,
+    # bans from financial institutions or federal health programs, terminations and other names are all No. Before the
+    # background-check consent rule; "Do not disclose convictions where the date..." (a date box) isn't one of these
+    ("clean_record", r"\b(have|has) you (ever )?(been )?(convicted|bonded|terminated|discharged|dismissed|suspended|known by)\b"
+                     r"|\bconvicted of\b|\b(any|a) (felony|felonies|misdemeanou?rs?)\b|\bpretrial diversion\b"
+                     r"|\bsurety bond\b|\border prohibiting you from working\b"
+                     r"|\bdisqualified from (working|volunteering|participat)|\bexcluded from\b.{0,40}\b(federal|medicare|medicaid)\b"
+                     r"|\bresign\w* in lieu of termination\b|\b(known by|used|worked under) (any |an )?other names?\b"
+                     r"|\bchanged your (legal )?name\b", 0.95),
     ("background_check", r"\bbackground (check|screen)", 0.9),
     ("clearance", r"\bclearance\b", 0.9),
     # military service, his or a spouse's or partner's: always No (Vatsal, 2026-11-16). Before the veteran rule.
@@ -522,6 +542,25 @@ _MONEY = r"\$\s?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*([kK])?"
 _PAY_RE = re.compile(_MONEY + r"(?:\s*(?:-|\u2013|\u2014|to|and)\s*" + _MONEY + r")?")
 
 
+def _pay_period(context: str, low: float) -> Optional[str]:
+    if re.search(r"hour|/\s*hr\b|\bhr\b", context):
+        return "hour"
+    if re.search(r"\bweek", context):
+        return "week"
+    if re.search(r"\bmonth", context):
+        return "month"
+    if re.search(r"year|annual|/\s*yr\b|salary", context) or low >= 20000:
+        return "year"
+    return None
+
+
+def _own_line(text: str, start: int, end: int) -> str:
+    """The line an amount sits on (up to 60 characters before it), lowercased: what that amount is for."""
+    line_start = max(text.rfind("\n", 0, start) + 1, start - 60, 0)
+    line_end = text.find("\n", end)
+    return text[line_start:(line_end if line_end != -1 else len(text))][:200].lower()
+
+
 def posted_pay(text: str) -> Optional[Pay]:
     """The first pay range a posting states ("$32-$36" hourly, "$120,000 - $150,000" a year), or None."""
     for m in _PAY_RE.finditer(text or ""):
@@ -533,15 +572,15 @@ def posted_pay(text: str) -> Optional[Pay]:
         if not low or high < low:
             continue
         around = text[max(0, m.start() - 80):m.end() + 40].lower()
-        if re.search(r"hour|/\s*hr\b|\bhr\b", around):
-            period = "hour"
-        elif re.search(r"\bweek", around):
-            period = "week"
-        elif re.search(r"\bmonth", around):
-            period = "month"
-        elif re.search(r"year|annual|/\s*yr\b|salary", around) or low >= 20000:
-            period = "year"
-        else:
+        # a benefit's amount isn't pay: Voya's "Tuition reimbursement up to $5,250/year" came before its salary range
+        # and became the answer (2026-11-30)
+        if re.search(r"tuition|reimburse|bonus|stipend|relocation|401\s*\(?k|allowance|credit|sign[- ]on|referral"
+                     r"|per diem|wellness", _own_line(text, m.start(), m.end())):
+            continue
+        # the amount's own line says the period first: Voya's "$75,000-$90,000 USD" followed a sentence about
+        # prorating "hours", which read as an hourly rate and dropped it (2026-11-30)
+        period = _pay_period(_own_line(text, m.start(), m.end()), low) or _pay_period(around, low)
+        if period is None:
             continue  # a fee or a bonus, not a pay range
         if period == "hour" and low >= 500 or period == "year" and low < 1000:
             continue
@@ -631,8 +670,9 @@ def _start_date(ctx: AnswerContext) -> Value:
         pick = sd.co_op
     elif ctx.employment == "full_time":
         pick = sd.full_time
-    elif ctx.employment == "internship" and not ctx.season and (free := parse_month_year(ctx.cfg.free_from)):
-        # no term named (Nelnet, 2026-11-17): the first day he's free (free_from, or today once that has passed)
+    elif ctx.employment == "internship" and pick is None and (free := parse_month_year(ctx.cfg.free_from)):
+        # no term named (Nelnet, 2026-11-17), or a term with no profile entry (Netic's winter term, 2026-11-30, waited
+        # for Vatsal): the first day he's free (free_from, or today once that has passed)
         start = max(date(free.year, free.month, 1), ctx.today or date.today())
         pick = f"{start:%B} {start.day}, {start.year}"
     if not pick or pick.lower() == "ask":
@@ -927,14 +967,32 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         pay = posted_pay(ctx.job.description_text) if t2.salary_from_posting else None
         if pay is not None:
             return Value(salary_answer(q, pay), "the posting's pay, midpoint rounded (Vatsal, 2026-11-14)")
+        # a numbers-only box with no pay in the posting: his number (Vatsal, 2026-11-30: RaceTrac got 80000). So does
+        # one asking for an amount in a currency: Thornton Tomasetti's Workday box "What is your desired annual salary
+        # in the local currency of the job's location?" dropped "Negotiable" and stayed required (2026-11-30)
+        if (q.type == "number" or re.search(r"(?i)\bnumbers? only\b|\bdigits only\b|\bnumeric\b|\bcurrency\b|"
+                                            r"\bamount\b|\bUSD\b|\$", q.label)) and t2.salary_number.value:
+            return tier2(t2.salary_number, "salary_number")
         return tier2(t2.salary_expectation, "salary_expectation")
     if key == "employment_restrictions":
         return tier2(t2.employment_restrictions, "employment_restrictions")
+    if key == "clean_record":
+        if q.options:
+            no = [o for o in q.options if re.search(r"(?i)^\W*(no|never|none|n/?a)\b", o)]
+            if no:
+                return Value(no[0], "rule: a clean record, all No (Vatsal, 2026-11-30)")
+            return Value(None, "rule: a clean record", note="no 'No' choice to pick")
+        if re.search(r"(?i)\bif (yes|so)\b|\b(explain|describe|list|provide|details)\b", q.label):
+            return Value("N/A", "rule: a clean record, all No (Vatsal, 2026-11-30)")
+        return Value("No", "rule: a clean record, all No (Vatsal, 2026-11-30)")
     if key == "military_service":
         if q.options:
             never = [o for o in q.options if re.search(r"(?i)^\W*no\b|never served|have not served", o)]
             if len(never) == 1:
                 return Value(never[0], "rule: military service questions are No (Vatsal, 2026-11-16)")
+        # a box asking for the service itself ("...If this is not applicable to you, please enter N/A.") gets N/A
+        if not q.options and re.search(r"(?i)\bN/?A\b|\bnot applicable\b|\b(provide|describe|list|explain)\b", q.label):
+            return Value("N/A", "rule: no military service (Vatsal, 2026-11-16)")
         return Value("No", "rule: military service questions are No (Vatsal, 2026-11-16)")
     if key in ("internship_count", "project_count"):
         n = ctx.internships_done if key == "internship_count" else ctx.projects_done
@@ -1100,7 +1158,8 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
                                              note="no GPA in data/grades.yaml for this (rule 3)"
                                                   + ("; it's required, so Vatsal decides" if q.required else "")))
             else:
-                answers.append(PlannedAnswer(**base, **_decide(q, Value(gpa, "data/grades.yaml (Vatsal, 2026-11-15)"),
+                answers.append(PlannedAnswer(**base, **_decide(q, Value(_with_school_status(q, ctx, gpa),
+                                                                        "data/grades.yaml (Vatsal, 2026-11-15)"),
                                                                1.0, cfg)))
             continue
         if key == "cover_letter":
@@ -1188,6 +1247,26 @@ def label_pattern(label: str) -> str:
     """A pattern that matches this question again, on any posting."""
     words = re.findall(r"[A-Za-z0-9']+", label.replace("\u2019", "'"))
     return r"^\W*" + r"\W+".join(re.escape(w).replace("'", "['\u2019]") for w in words) + r"\W*$"
+
+
+def _with_school_status(q: FormQuestion, ctx: AnswerContext, gpa: str) -> str:
+    """A written box that asks for the status of his education as well as the GPA gets both: "Please list the status
+    of your educational background (currently enrolled/graduated/did not complete) as well as your GPA" got the GPA
+    alone (S&T Bank, 2026-11-30)."""
+    text = f"{q.label} {q.description or ''}"
+    if q.options or q.type not in ("text", "textarea") or not re.search(
+            r"(?i)\bstatus of (your )?(education|educational|degree|studies)|\bcurrently enrolled\b|"
+            r"\benrolled\s*/\s*graduated\b", text):
+        return gpa
+    undergrad = re.search(r"(?i)under ?grad|bachelor", text)
+    entry = next((e for e in ctx.profile.education
+                  if (e.degree.lower().startswith("bachelor") if undergrad else e.end == "per_run")), None)
+    if entry is None:
+        return gpa
+    major = f" in {entry.major}" if getattr(entry, "major", "") else ""
+    if entry.end == "per_run":
+        return f"Currently enrolled: {entry.degree}{major} at {entry.school}, expected graduation {ctx.grad_date}. GPA: {gpa}"
+    return f"Graduated: {entry.degree}{major} from {entry.school}. GPA: {gpa}"
 
 
 def gpa_for(q: FormQuestion, ctx: AnswerContext) -> Optional[str]:

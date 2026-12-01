@@ -161,8 +161,7 @@ def fill_education(root: Any, schools: Any, pause: Callable[[], None]) -> list[c
 def _choose_school(root: Any, entry: Any, school: str) -> tuple[bool, str]:
     """Search Ashby's school list and pick the entry that names the school (not the first one it lists: a search for
     'Northeastern' also lists Northeastern Illinois University). Nothing chosen leaves the box empty."""
-    from ..answers import match_option
-    from .workday_page import school_search_terms
+    from .workday_page import school_score, school_search_terms
 
     box = entry.locator("input[role=combobox]").first
     listed: list[str] = []
@@ -179,7 +178,7 @@ def _choose_school(root: Any, entry: Any, school: str) -> tuple[bool, str]:
         names = [" ".join((o.locator("span").first.inner_text() if o.locator("span").count() else o.inner_text()).split())
                  for o in options.all()]
         listed = names
-        scores = [match_option(school, [n])[1] for n in names]
+        scores = [school_score(school, n) for n in names]
         best = max(range(len(names)), key=lambda k: scores[k]) if names else -1
         if best >= 0 and scores[best] >= 0.85:
             options.nth(best).click()

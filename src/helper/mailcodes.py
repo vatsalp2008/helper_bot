@@ -81,6 +81,10 @@ def _words(plain: str, markup: str) -> str:
 def links(plain: str, markup: str) -> list[str]:
     found = [html.unescape(u) for u in re.findall(r"""href\s*=\s*["'](https?://[^"']+)["']""", markup, re.I)]
     found += re.findall(r"https?://[^\s<>\"')\]]+", plain)
+    # a link written out as text in an HTML-only email: Workday's "Verify your candidate account" (otp.workday.com)
+    # has no href, so TruStage's and Thornton Tomasetti's links were never found (2026-11-30)
+    shown = html.unescape(re.sub(r"<[^>]+>", " ", markup))
+    found += [u for u in re.findall(r"https?://[^\s<>\"')\]]+", shown) if u not in found]
     return found
 
 

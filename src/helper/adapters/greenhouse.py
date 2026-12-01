@@ -475,7 +475,7 @@ def fill_education(root: Any, schools: Union[list[Any], Callable[[], list[Any]]]
     """The form's Education section (the job's data says "education_required" or "education_optional"): one entry per
     school in the profile, with school, degree, discipline and start and end month and year. Lucid's five forms had a
     required one (2026-11-19); helper left it empty and every submit stopped there. Forms without it are left alone."""
-    from .workday_page import degree_score, school_search_terms, study_score, study_search_terms
+    from .workday_page import degree_score, school_score, school_search_terms, study_score, study_search_terms
     from ..answers import match_option
 
     if not root.locator("#school--0").count():
@@ -503,7 +503,7 @@ def fill_education(root: Any, schools: Union[list[Any], Callable[[], list[Any]]]
             ok, chosen = False, "not tried"
             for term in school_search_terms(s.school):
                 ok, chosen = choose_option(root, f"school--{i}", s.school, search=term, timeout_ms=8000,
-                                           score=lambda t: match_option(s.school, [t])[1], threshold=0.85)
+                                           score=lambda t: school_score(s.school, t), threshold=0.85)
                 if ok:
                     break
             if not ok:

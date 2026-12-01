@@ -72,6 +72,9 @@ tier2:
   salary_expectation:
     auto_answer: true
     value: Negotiable
+  salary_number:  # a numbers-only salary box when the posting names no pay; empty leaves it to you
+    auto_answer: true
+    value: ""
   eeo:
     auto_answer: true
     gender: null

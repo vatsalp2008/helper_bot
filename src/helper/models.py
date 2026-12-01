@@ -201,6 +201,7 @@ class Tier2(StrictModel):
     f1_student: Tier2Item = Field(default_factory=Tier2Item)  # "Are you an F1 student ... CPT, OPT?" (2026-11-17)
     earliest_start_date: StartDates = Field(default_factory=StartDates)
     salary_expectation: Tier2Item = Field(default_factory=Tier2Item)
+    salary_number: Tier2Item = Field(default_factory=Tier2Item)  # a numbers-only box with no pay in the posting
     salary_from_posting: bool = False  # answer with the posting's own pay (midpoint, rounded) when it states one
     ai_screening_consent: Tier2Item = Field(default_factory=Tier2Item)  # e.g. HiredScore: let AI review the application
     keep_for_other_roles: Tier2Item = Field(default_factory=Tier2Item)  # keep the application for other openings
