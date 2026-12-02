@@ -372,6 +372,20 @@ def test_a_redrawn_submit_page_is_not_filled_again(page: Any, tmp_path: Path) ->
     assert not page.evaluate("() => window.recorded.submitted")  # and nobody clicked SUBMIT
 
 
+def test_fields_that_appear_after_filling_are_filled_too(page: Any, tmp_path: Path) -> None:
+    # TI (2026-12-01): the address block showed only after helper filled the page, so Address Line 1, ZIP Code, City,
+    # State and County were left empty at SUBMIT
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    page.goto(POSTING + "/apply/email#late-address")
+    result = oracle.run_flow(page, flow(said, pdf))
+    rec = page.evaluate("() => window.recorded")
+    assert rec["street"] == PROFILE.tier1.address.street, said
+    assert result.reached_review and rec["submitted"] is False
+    assert not any("look empty" in s for s in said), said
+
+
 def test_a_job_search_page_says_oracle_left_the_application(page: Any, tmp_path: Path) -> None:
     # Ralliant (2026-11-20): Oracle ended a 13-hour session and showed its job search; helper said "couldn't find a
     # Next button"
@@ -484,3 +498,76 @@ def test_a_profile_landing_counts_only_after_the_submit_page() -> None:  # Dell,
     assert not oracle._landed_after_submit(before)  # a returning candidate's profile before any SUBMIT isn't it
     oracle._AT_SUBMIT.add(id(after))
     assert oracle._landed_after_submit(after) and id(after) in oracle._SUBMITTED
+
+
+def test_oracle_s_quick_apply_chooser_goes_to_the_form(page: Any, tmp_path: Path) -> None:
+    # WM (2026-12-01): "Let's make this quick" (resume import, Indeed, or "manually fill out your application") has no
+    # Next button, so helper stopped there
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    page.goto(POSTING + "/apply/email#quick")
+    result = oracle.run_flow(page, flow(said, pdf))
+    rec = page.evaluate("() => window.recorded")
+    assert rec.get("manually") is True, said
+    assert not any("couldn't find a Next button" in s for s in said), said
+    assert result.reached_review and rec["submitted"] is False
+
+
+def test_an_experience_entry_shown_on_the_page_takes_the_resumes_first_job(page: Any, tmp_path: Path) -> None:
+    # WM's quick apply (2026-12-01): its first Experience entry sits right on the page, so the page rules filled it,
+    # with his own email and phone in Supervisor Email and Phone and his start month in the job's Start Date
+    from helper.adapters.workday_page import WorkEntry
+    from helper.dates import MonthYear
+
+    months = "<option></option>" + "".join(f"<option>{m}</option>" for m in ("January", "March", "December"))
+    years = "<option></option>" + "".join(f"<option>{y}</option>" for y in (2024, 2025, 2026))
+    row = lambda i, words, control: (f'<div class="input-row"><label class="input-row__label" for="{i}">{words}</label>'
+                                     f'{control}</div>')  # noqa: E731
+    page.set_content(f"""<div class="apply-flow-block"><h3 class="apply-flow-block__title">Experience</h3>
+        {row('emp', 'Employer Name', '<input id="emp">')}{row('jt', 'Job Title', '<input id="jt">')}
+        {row('sm', 'Start Date Month', f'<select id="sm">{months}</select>')}
+        {row('sy', 'Start Date Year', f'<select id="sy">{years}</select>')}
+        {row('em', 'End Date Month', f'<select id="em">{months}</select>')}
+        {row('ey', 'End Date Year', f'<select id="ey">{years}</select>')}
+        {row('ctry', 'Employer Country', '<input id="ctry">')}
+        {row('sn', 'Supervisor Name', '<input id="sn">')}{row('stt', 'Supervisor Title', '<input id="stt">')}
+        {row('se', 'Supervisor Email', '<input id="se" type="email">')}{row('sp', 'Supervisor Phone', '<input id="sp">')}
+        </div>
+      <div class="apply-flow-block"><h3 class="apply-flow-block__title">Application Questions</h3>
+        {row('q1', 'Why Mockco?', '<textarea id="q1"></textarea>')}</div>""")
+    said: list[str] = []
+    ctx = flow(said, tmp_path / "r.pdf")
+    ctx.work = [WorkEntry(title="Teaching Assistant", company="Example University", location="Seattle, WA",
+                          start=MonthYear(2026, 1), end=MonthYear(2026, 3), current=False, description=""),
+                WorkEntry(title="Machine Learning Intern", company="Example Corp", location="Mumbai, India",
+                          start=MonthYear(2024, 12), end=MonthYear(2025, 3), current=False, description="")]
+    out = oracle.FlowResult()
+    root = page.main_frame
+    rest = oracle._fill_inline_entries(root, ctx, out, oracle._page_questions(root))
+    assert [q.label for q in rest] == ["Why Mockco?"]
+    value = lambda i: page.eval_on_selector(f"#{i}", "e => e.value")  # noqa: E731
+    assert [value(i) for i in ("emp", "jt", "sm", "sy", "em", "ey")] == [
+        "Example University", "Teaching Assistant", "January", "2026", "March", "2026"]
+    assert [value(i) for i in ("sn", "stt", "se", "sp")] == ["", "", "", ""]
+
+
+def test_an_open_entry_forms_boxes_are_not_page_questions(page: Any) -> None:
+    page.set_content("""<div class="standard-apply-flow-timeline-form">
+        <label for="se">Supervisor Email</label><input id="se" type="email">
+        <button class="button save-btn">Done</button></div>
+      <label for="ph">Phone Number</label><input id="ph" type="tel">""")
+    assert [q.label for q in oracle._page_questions(page.main_frame)] == ["Phone Number"]
+
+
+def test_supervisor_and_reason_boxes_take_nothing_from_the_job() -> None:
+    from helper.adapters.workday_page import WorkEntry
+    from helper.dates import MonthYear
+
+    job = WorkEntry(title="Teaching Assistant", company="Example University", location="Seattle, WA",
+                    start=MonthYear(2026, 1), end=None, current=True, description="")
+    for label in ("Supervisor Title", "Supervisor Name", "Supervisor Email", "Supervisor Phone", "Reason for Leaving",
+                  "Achievements", "OK to Contact Supervisor"):
+        assert oracle._entry_value(label, [], "experience", job) is None, label
+    assert oracle._entry_value("Job Title", [], "experience", job) == "Teaching Assistant"
+    assert oracle._entry_value("Employer Name", [], "experience", job) == "Example University"

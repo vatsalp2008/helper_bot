@@ -142,8 +142,15 @@ def _pick(wanted: str, options: list[str]) -> Optional[int]:
     return options.index(best) if best is not None and score >= 0.8 else None
 
 
-def _choose_suggestion(root: Any, field: Any, typed: str, wanted: str, timeout_ms: int = 6000) -> tuple[bool, str]:
-    """Type into an autocomplete box and click the suggestion that best matches `wanted`."""
+def _flat(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).split())
+
+
+def _choose_suggestion(root: Any, field: Any, typed: str, wanted: str, timeout_ms: int = 6000,
+                       must_have: Optional[str] = None) -> tuple[bool, str]:
+    """Type into an autocomplete box and click the suggestion that best matches `wanted`. With `must_have` (his city
+    and ZIP: an address list holds the same street in every state, Vatsal, 2026-12-02), only a suggestion in his city
+    counts, the one with his ZIP first when the list shows ZIPs, and none of them means nothing is picked."""
     field.click()
     field.fill("")
     field.type(typed, delay=50)
@@ -151,16 +158,59 @@ def _choose_suggestion(root: Any, field: Any, typed: str, wanted: str, timeout_m
     try:
         options.first.wait_for(state="visible", timeout=timeout_ms)
     except Exception:
-        return True, typed  # no suggestions: the typed text stays
+        return (False, f"no suggestion showed for '{typed}'") if must_have else (True, typed)
     texts = [t.strip() for t in options.all_inner_texts()]
-    index = _pick(wanted, texts)
+    pool = list(range(len(texts)))
+    if must_have:
+        need = _flat(must_have).split()
+        place = [w for w in need if not w.isdigit()]  # the city: required
+        zips = [w for w in need if w.isdigit()]  # the ZIP: preferred, as a list may show none ("Seattle, WA, USA")
+        words = _flat(typed).split()[:2]  # and this street: its house number and name
+        pool = [i for i in pool if all(w in _flat(texts[i]).split() for w in place + words)]
+        with_zip = [i for i in pool if all(w in _flat(texts[i]).split() for w in zips)]
+        pool = with_zip or pool
+        if not pool:
+            keyboard(root).press("Escape")
+            return False, f"no suggestion in {must_have} (saw: {', '.join(texts[:6])})"
+    shown = [texts[i] for i in pool]
+    index = _pick(wanted, shown)
     if index is None:
-        index = next((i for i, t in enumerate(texts) if t.lower().startswith(typed.lower())), None)
+        index = next((i for i, t in enumerate(shown) if _flat(t).startswith(_flat(typed))), None)
+    if index is None and must_have:
+        index = 0  # the street, in his city and ZIP
     if index is None:
         keyboard(root).press("Escape")
         return False, f"no suggestion matches '{wanted}' (saw: {', '.join(texts[:6])})"
-    options.nth(index).click()
-    return True, texts[index]
+    options.nth(pool[index]).click()
+    return True, shown[index]
+
+
+def _choose_degree_suggestion(root: Any, field: Any, degree: str, timeout_ms: int = 6000) -> tuple[bool, str]:
+    """A degree list behind a search box: "Master of Science" listed nothing on Snowflake's Ashby form, the typed text
+    stayed, and the form refused the submit with "Missing entry for required field: DEGREE" (2026-12-01). Search the
+    degree, then its level ("Master"), and pick the entry Workday's degree matcher accepts; typed text never counts."""
+    from .workday_page import degree_score
+
+    seen: list[str] = []
+    for term in dict.fromkeys([degree, degree.split()[0] if degree.split() else degree]):
+        field.click()
+        field.fill("")
+        field.type(term, delay=50)
+        options = root.locator("[role=option]:visible")
+        try:
+            options.first.wait_for(state="visible", timeout=timeout_ms)
+        except Exception:
+            continue
+        texts = [" ".join(t.split()) for t in options.all_inner_texts()]
+        seen = texts or seen
+        scored = sorted(((degree_score(degree, t), -len(t), i) for i, t in enumerate(texts) if t), reverse=True)
+        if scored and scored[0][0] >= 0.85:
+            options.nth(scored[0][2]).click()
+            return True, texts[scored[0][2]]
+    field.fill("")
+    keyboard(root).press("Escape")
+    shown = f"saw: {', '.join(seen[:6])}" if seen else "the search listed nothing"
+    return False, f"no degree in the list matches '{degree}' ({shown})"
 
 
 _MENU_TOGGLE = "button[aria-haspopup]"
@@ -256,6 +306,11 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
         except Exception:
             texts = []
         index = best(texts)
+        if index is None and len(wanted) >= 6:
+            # an address search lists whole addresses: "<street>, <city>, <state> <ZIP>, United States" for the street
+            # typed (WM's Address Line 1, 2026-12-01: the typed street alone doesn't count until a suggestion is picked)
+            flat = lambda t: " ".join(re.sub(r"[^a-z0-9]+", " ", t.lower()).split())  # noqa: E731
+            index = next((i for i, t in enumerate(texts) if flat(t).startswith(flat(wanted))), None)
     if index is None:
         keyboard(root).press("Escape")
         if not texts:
@@ -404,6 +459,9 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         return True, a.value, ""
     if a.type == "combobox":
         field = _inside(block, _ANSWER_INPUTS)
+        if a.key == "degree":
+            ok, shown = _choose_degree_suggestion(root, field, a.value)
+            return ok, shown if ok else a.value, "" if ok else shown
         typed = city if (city and a.key == "location_city") else a.value.split(",")[0]
         ok, shown = _choose_suggestion(root, field, typed, a.value)
         return ok, shown if ok else a.value, "" if ok else shown
@@ -414,6 +472,23 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         keyboard(root).press("Enter")
         return True, date_text(a.value), ""
     field = _inside(block, _ANSWER_INPUTS)
+    if a.key == "address_street" and (field.get_attribute("aria-autocomplete") == "list"
+                                      or field.get_attribute("role") == "combobox"):
+        # an address search (Oracle's Address Line 1 on WM's form, 2026-12-01): typed text alone is dropped, and
+        # retyping a box that already shows the address emptied it, so a box showing the street is left as it is
+        street = a.value.split(",")[0].strip()  # the unit goes in Address Line 2, and it stops the search
+        if _flat(field.input_value()) and _flat(field.input_value()).startswith(_flat(street)):
+            return True, field.input_value(), ""
+        hint = getattr(a, "match_hint", None)
+        ok, shown = _choose_suggestion(root, field, street, street, must_have=hint)
+        if not ok and hint and not shown.startswith("no suggestion showed"):
+            # the list showed other places first: name the city and ZIP in the search
+            ok, shown = _choose_suggestion(root, field, f"{street} {hint}", street, must_have=hint)
+        if not ok:
+            field.fill(street)  # never leave the search words in the box
+            if shown.startswith("no suggestion showed"):  # a plain box: the street typed is the answer
+                return True, street, ""
+        return ok, shown if ok else a.value, "" if ok else shown
     if a.key == "location_city" and (field.get_attribute("aria-autocomplete") == "list"
                                      or field.get_attribute("role") == "combobox"):
         # a place search that wants one of its suggestions picked (Rippling's Location, 2026-11-18)

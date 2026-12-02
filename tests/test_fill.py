@@ -333,3 +333,14 @@ def test_rescan_reads_a_company_form_again_and_hands_new_questions_to_claude(
     with pytest.raises(WaitingForClaude):
         ap.rescan(paths, cfg, run_id, scan=lambda url: asked.append(url) or (new, "Intern @ Acme"))
     assert asked == [job.apply_url]
+
+
+def test_a_replan_message_never_shows_his_private_values() -> None:  # Disney, 2026-12-02: it printed his phone
+    import helper.apply as ap
+    from helper.answers import PlannedAnswer
+
+    phone = PlannedAnswer(field="q", label="WhatsApp", type="boolean", required=False, kind="auto", key="phone",
+                          value="555-010-0000", confidence=0.9, source="profile phone")
+    assert ap._shown(phone) == "<your phone>" and "555" not in ap._shown(phone)
+    plain = phone.model_copy(update={"key": None, "value": "Yes"})
+    assert ap._shown(plain) == "'Yes'"

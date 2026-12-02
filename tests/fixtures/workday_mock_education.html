@@ -101,6 +101,16 @@
         ? typed.split(/\s+/).some(w => c.toLowerCase().includes(w)) : c.toLowerCase().includes(typed))
         .slice(0, +(input.dataset.max || choices.length));
       if (found.length === 1) { pick(found[0]); return; }
+      // data-empty="sticky": no results leave a "No Items." list open over the fields below until Escape (Blizzard,
+      // 2026-12-01: the From year's click then timed out)
+      if (!found.length && input.dataset.empty === 'sticky') {
+        const none = document.createElement('div');
+        none.className = 'popup'; none.id = 'no-items'; none.textContent = 'No Items.';
+        none.style.cssText = 'position:fixed;inset:0;background:#fff';
+        input.setAttribute('aria-expanded', 'true');
+        document.body.appendChild(none);
+        return;
+      }
       const box = document.createElement('div');
       box.className = 'popup';
       box.setAttribute('role', 'listbox');

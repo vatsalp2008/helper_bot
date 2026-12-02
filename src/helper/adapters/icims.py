@@ -13,6 +13,7 @@ labels the way the generic adapter does.
 
 from __future__ import annotations
 
+import html
 import re
 import time
 from dataclasses import dataclass, field
@@ -103,7 +104,10 @@ def fetch_job(url: str, session: Optional[Any] = None) -> Job:
     found = generic.job_posting_ld(generic._LD_RE.findall(r.text or ""))
     if found is None or not generic.readable(found.title, found.description):
         raise HelperError(f"couldn't read the job description at {url}. Save it as text and use `--jd-file`.")
-    company = found.company or ref.host.split(".")[0].removeprefix("careers-").replace("-", " ").title()
+    # a page that hides its employer still names it in its title: "<role> in <place> | Careers at Lettuce Corporate"
+    careers_at = re.search(r"(?is)<title>[^<]*\|\s*Careers at\s+([^<|]+?)\s*</title>", r.text or "")
+    company = (found.company or (careers_at and html.unescape(careers_at.group(1)))
+               or ref.host.split(".")[0].removeprefix("careers-").replace("-", " ").title())
     return Job(url=url, ats="icims", company=company, role_title=found.title or "Unknown role", location=found.location,
                job_id=ref.job_id, description_text=found.description, source="icims_page", fetched_at=now_iso(),
                apply_url=ref.apply_url)

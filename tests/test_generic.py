@@ -159,6 +159,28 @@ def test_a_sign_in_wall_is_left_to_vatsal(browser: Any) -> None:
     page.close()
 
 
+def test_helper_fills_the_form_once_vatsal_has_signed_in(browser: Any) -> None:
+    # D. E. Shaw (2026-12-01): "de shaw is open, start filling it". helper never signs in or creates the account
+    # (rule 8), but once Vatsal has, it reads the form off the page and fills it
+    from helper.apply import _await_form
+
+    page = browser.new_page()
+    page.goto(f"file://{(FIXTURES / 'generic_sign_in_wall.html').resolve()}")
+    assert generic.login_wall(page)
+    page.evaluate("""() => setTimeout(() => { document.body.innerHTML = `<form><h1>Apply: Software Developer</h1>
+        <label for=fn>First name</label><input id=fn name=first_name required>
+        <label for=em>Email</label><input id=em name=email type=email required>
+        <button type=submit>Submit application</button></form>`; }, 1500)""")
+    shown, form = _await_form(page, generic, seconds=15, poll=0.3)
+    assert form is not None and shown is page
+    assert [q.label for q in generic.discover(form)][:2] == ["First name", "Email"]
+    page.close()
+    page = browser.new_page()
+    page.goto(f"file://{(FIXTURES / 'generic_sign_in_wall.html').resolve()}")
+    assert _await_form(page, generic, seconds=1.5, poll=0.3)[1] is None  # never signed in: nothing to fill
+    page.close()
+
+
 def plan(questions: list[Any]) -> Any:
     job = Job(company="Mockco", role_title="Intern", description_text="x", source="page", fetched_at="now",
               questions=questions)
@@ -352,6 +374,9 @@ def test_a_generic_site_name_is_not_the_employer() -> None:  # Fortinet on Oracl
     assert copyright_owner("Contact Us\nCopyright © 2023 Fortinet, Inc. All Rights Reserved. Terms") == "Fortinet"
     assert copyright_owner("© 2019-2026 Laborie Medical Technologies Corp.") == "Laborie Medical Technologies"
     assert copyright_owner("All rights reserved") == ""
+    # TI's Oracle site: both marks, and "Incorporated" spelled out (2026-12-01)
+    assert copyright_owner("© Copyright 1995-2024 Texas Instruments Incorporated. All rights reserved.") == \
+        "Texas Instruments"
 
 
 def test_only_a_final_submit_button_counts_as_submitting() -> None:  # Fortinet on Oracle, 2026-11-16
@@ -738,10 +763,16 @@ def test_a_company_site_with_nothing_planned_never_auto_submits(repo: Path, caps
 
     paths, run_id = start(repo, FORM, mode="auto")
     write_json(paths.runs / run_id / "answers_plan.json", {"answers": []})
+    write_json(paths.runs / run_id / "eligibility.json", {"employment": "internship", "season": "summer"})
+    from helper.convert import run_convert
+    run_convert(paths, load_config(paths))  # the master list, which planning reads
     fill_run(paths, load_config(paths), run_id, headless=True, wait_minutes=0.05, poll_seconds=0.3)
     printed = capsys.readouterr().out
     assert "helper clicked Submit once" not in printed and "every condition holds" not in printed, printed
-    assert "helper filled nothing on this form" in printed and "required fields still empty" in printed, printed
+    # an empty plan on a form helper can read: it reads the form in the window (D. E. Shaw, 2026-12-01: the posting
+    # was read behind a sign-in wall) and fills it, but a form read in the window never auto-submits
+    assert "helper read the form on the page" in printed, printed
+    assert "helper read this form in the window" in printed and "review mode" in printed, printed
 
 
 def test_ashbys_success_banner_is_a_confirmation(browser: Any) -> None:  # Parallel Web Systems, 2026-11-25
@@ -771,3 +802,130 @@ def test_comeet_titles_name_the_employer_and_capitals_read_as_names() -> None:  
     assert shout_to_title("MEYER DISTRIBUTING") == "Meyer Distributing"
     assert shout_to_title("IBM") == "IBM" and shout_to_title("VAST Data") == "VAST Data"
     assert shout_to_title("SAIC") == "SAIC" and shout_to_title("AT&T SERVICES") == "AT&T SERVICES"
+
+
+def test_an_address_search_picks_the_suggestion_for_the_typed_street(browser: Any) -> None:
+    # WM's Address Line 1 (Oracle, 2026-12-01): its suggestions are whole addresses, and the typed street alone
+    # doesn't count until one is picked
+    from helper.adapters import dom
+
+    page = browser.new_page()
+    page.set_content("""<label for="a1">Address Line 1</label>
+      <input id="a1" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="lb">
+      <ul id="lb" role="listbox"></ul>
+      <script>
+        const box = document.getElementById('a1'), list = document.getElementById('lb');
+        box.addEventListener('input', () => {
+          list.innerHTML = box.value.length < 3 ? '' : ['12 Example Ct, Boise, ID 83702, United States',
+            '1200 Example Ave NE, Springfield, ST 00000, United States'].map(t => `<li role="option">${t}</li>`).join('');
+          list.querySelectorAll('li').forEach(li => li.addEventListener('click', () => {
+            box.value = li.textContent; list.innerHTML = ''; }));
+        });
+      </script>""")
+    ok, picked, why = dom._choose_from_listbox(page.main_frame, page.locator("#a1"), "1200 Example Ave NE")
+    assert ok and picked == "1200 Example Ave NE, Springfield, ST 00000, United States", why
+    page.close()
+
+
+def test_an_address_box_that_shows_the_street_is_left_alone_and_an_empty_one_gets_a_suggestion(browser: Any) -> None:
+    # WM (Oracle, 2026-12-01): retyping the restored street emptied Address Line 1; typing without a pick was dropped
+    from helper.adapters import generic
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<div data-helper-key="generic:addressLine1"><label for="a1">Address Line 1</label>
+      <input id="a1" name="addressLine1" role="combobox" aria-autocomplete="list" aria-haspopup="listbox"
+             aria-controls="lb"></div><ul id="lb" role="listbox"></ul>
+      <script>
+        const box = document.getElementById('a1'), list = document.getElementById('lb');
+        window.picks = 0;
+        box.addEventListener('input', () => {
+          list.innerHTML = box.value.length < 3 ? '' : ['1200 Example Ave. NE, Springfield, ST 00000, United States']
+            .map(t => `<li role="option">${t}</li>`).join('');
+          list.querySelectorAll('li').forEach(li => li.addEventListener('click', () => {
+            box.value = li.textContent; list.innerHTML = ''; window.picks += 1; }));
+        });
+      </script>""")
+    answer = PlannedAnswer(field="generic:addressLine1", label="Address Line 1", type="text", required=True,
+                           kind="auto", key="address_street", value="1200 Example Ave NE", confidence=1.0,
+                           source="profile address")
+    fill = lambda: generic.fill_form(page.main_frame, [answer], Path("r.pdf"), country=None, city=None,  # noqa: E731
+                                     pause=lambda: None)
+    results = fill()
+    assert results[0].ok and page.evaluate("() => window.picks") == 1
+    assert page.input_value("#a1").startswith("1200 Example Ave. NE, Springfield")
+    fill()  # already showing the street: not typed over
+    assert page.evaluate("() => window.picks") == 1
+    page.close()
+
+
+def test_an_address_search_picks_his_city_and_zip_among_the_same_street_in_other_states(browser: Any) -> None:
+    # Vatsal (2026-12-02): Oracle's Address Line 1 lists the street all over the U.S.; the one in his own city and ZIP is right,
+    # and picking it fills City, State and ZIP
+    from helper.adapters import generic
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<div data-helper-key="generic:addressLine1"><label for="a1">Address Line 1</label>
+      <input id="a1" name="addressLine1" role="combobox" aria-autocomplete="list" aria-haspopup="listbox"></div>
+      <ul id="lb" role="listbox"></ul>
+      <script>
+        const box = document.getElementById('a1'), list = document.getElementById('lb');
+        window.typed = [];
+        box.addEventListener('input', () => {
+          if (box.value.length < 3) { list.innerHTML = ''; return; }
+          const all = ['1200 Example Ave NE, Cedar Rapids, IA 52402, United States',
+                       '1200 Example Ave NE, Minneapolis, MN 55418, United States',
+                       '1200 Example Ave NE, Springfield, ST 00000, United States'];
+          // the right one shows only once the city is in the search, as a long list would push it out of view
+          const shown = /springfield/i.test(box.value) ? all : all.slice(0, 2);
+          list.innerHTML = shown.map(t => `<li role="option">${t}</li>`).join('');
+          list.querySelectorAll('li').forEach(li => li.addEventListener('click', () => {
+            box.value = li.textContent; list.innerHTML = ''; }));
+        });
+        box.addEventListener('change', () => window.typed.push(box.value));
+      </script>""")
+    answer = PlannedAnswer(field="generic:addressLine1", label="Address Line 1", type="text", required=True,
+                           kind="auto", key="address_street", value="1200 Example Ave NE", confidence=1.0,
+                           source="profile address", match_hint="Springfield 00000")
+    results = generic.fill_form(page.main_frame, [answer], Path("r.pdf"), country=None, city=None, pause=lambda: None)
+    assert results[0].ok, results[0].detail
+    assert page.input_value("#a1") == "1200 Example Ave NE, Springfield, ST 00000, United States"
+    # no suggestion in his city and ZIP at all: nothing is picked, and the box is his
+    page.evaluate("() => { document.getElementById('a1').value = ''; }")
+    other = answer.model_copy(update={"match_hint": "Ogdenville 00002"})
+    results = generic.fill_form(page.main_frame, [other], Path("r.pdf"), country=None, city=None, pause=lambda: None)
+    assert not results[0].ok and "Ogdenville 00002" in results[0].detail
+    assert "Cedar Rapids" not in page.input_value("#a1") and "Minneapolis" not in page.input_value("#a1")
+    page.close()
+
+
+def test_an_address_list_without_zips_still_takes_his_city_and_a_plain_box_keeps_the_street(browser: Any) -> None:
+    # Disney (2026-12-02): a place list shows "Seattle, WA, USA" with no ZIP; and a box that offers nothing keeps the
+    # street, never the search words
+    from helper.adapters import generic
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<div data-helper-key="generic:a1"><label for="a1">Address Line 1</label>
+      <input id="a1" role="combobox" aria-autocomplete="list"></div><ul id="lb" role="listbox"></ul>
+      <div data-helper-key="generic:a2"><label for="a2">Street</label><input id="a2" role="combobox"
+        aria-autocomplete="list"></div>
+      <script>
+        const box = document.getElementById('a1'), list = document.getElementById('lb');
+        box.addEventListener('input', () => {
+          list.innerHTML = box.value.length < 3 ? '' : ['1200 Example Ave NE, Shelbyville, ST, USA',
+            '1200 Example Ave NE, Springfield, ST, USA'].map(t => `<li role="option">${t}</li>`).join('');
+          list.querySelectorAll('li').forEach(li => li.addEventListener('click', () => {
+            box.value = li.textContent; list.innerHTML = ''; }));
+        });
+      </script>""")
+    base = dict(label="Address Line 1", type="text", required=True, kind="auto", key="address_street",
+                value="1200 Example Ave NE", confidence=1.0, source="profile address", match_hint="Springfield 00000")
+    fill = lambda a: generic.fill_form(page.main_frame, [a], Path("r.pdf"), country=None, city=None,  # noqa: E731
+                                       pause=lambda: None)
+    assert fill(PlannedAnswer(field="generic:a1", **base))[0].ok
+    assert page.input_value("#a1") == "1200 Example Ave NE, Springfield, ST, USA"
+    plain = fill(PlannedAnswer(field="generic:a2", **base))[0]
+    assert plain.ok and page.input_value("#a2") == "1200 Example Ave NE"
+    page.close()

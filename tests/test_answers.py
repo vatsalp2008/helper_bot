@@ -1058,7 +1058,9 @@ def test_a_clean_record_is_no(  # Vatsal, 2026-11-30: "the answers were easy" (F
                   "Are you disqualified from working or volunteering in a federally funded program, i.e. Medicaid, "
                   "Medicare?", "Have you ever been terminated or resigned in lieu of termination?",
                   "Are you now, or have you ever been known by any other name, or have you changed your name (first or "
-                  "last)?"]:
+                  "last)?",
+                  # TMNA (2026-12-01)
+                  "2. Are there any pending criminal charges against you involving dishonesty or breach of trust?"]:
         a = one(q(label, "select", ["Yes", "No"]))
         assert (a.key, a.value) == ("clean_record", "No"), label
     explain = one(q("If you have been convicted of a crime, please explain.", "textarea"))
@@ -1068,6 +1070,36 @@ def test_a_clean_record_is_no(  # Vatsal, 2026-11-30: "the answers were easy" (F
                  "Background Disclosure. Do not disclose convictions where the date of the conviction occurred prior "
                  "to the last ten (10) years.", "date"))
     assert when.key != "clean_record"
+
+
+def test_relatives_in_office_are_no_and_their_follow_up_is_na() -> None:
+    # State Street (2026-12-01). Vatsal: "for questions like this the answer stays no"; the follow-up box got
+    # Northeastern University from the school rule
+    long_intro = ("State Street has a policy of zero tolerance of corruption in any form ... Senior Level Person or "
+                  "Senior Commercial Person: ... Chief Executive Officer (CEO) ... Senior Investment Officer ")
+    for label in [long_intro + "Are you a relative of a current Public Official?",
+                  "Are you a relative of a current senior level person or senior commercial person for a company other "
+                  "than State Street? (e.g. Chief Executive Officer, Chief Financial Officer, Senior Investment Officer)",
+                  "Are you, or is any member of your immediate family, a politically exposed person?"]:
+        a = one(q(label, "select", ["No", "Yes"]))
+        assert (a.key, a.value) == ("relatives_officials", "No"), label
+    for label in ["If yes, please list the institution name and level of the individual. Enter N/A if not applicable.",
+                  "If yes, what is your relationship with this individual? Enter N/A if not applicable."]:
+        a = one(q(label, "textarea"))
+        assert (a.key, a.value) == ("if_yes_na", "N/A"), label
+    # a relative who works at the company is still the profile's own rule
+    assert one(q("Do you have any relatives employed by Mockco?", "select", ["Yes", "No"])).key == "relatives_at_company"
+
+
+def test_a_company_named_street_is_not_his_address() -> None:  # State Street, 2026-12-01
+    from helper.answers import key_for
+
+    senior = q("Are you a relative of a current senior level person or senior commercial person for a company other "
+               "than State Street? (e.g. Chief Executive Officer, Chief Financial Officer, Senior Investment Officer)",
+               "select", ["No", "Yes"])
+    assert key_for(senior)[0] != "address_street"
+    for label in ["Street", "Street Address", "Address Line 1", "Address1", "Address"]:  # Address1: Oracle's own site
+        assert key_for(q(label, "text"))[0] == "address_street", label
 
 
 def test_a_numbers_only_salary_box_without_posted_pay_gets_his_number() -> None:  # RaceTrac, 2026-11-30
@@ -1082,6 +1114,8 @@ def test_a_numbers_only_salary_box_without_posted_pay_gets_his_number() -> None:
     assert text.value == "Negotiable"  # a text box keeps the profile's words
     currency = one(q("What is your desired annual salary in the local currency of the job's location?"), profile=profile)
     assert currency.value == "80000"  # an amount in a currency (Thornton Tomasetti's Workday box dropped the words)
+    number = one(q("What is your desired base salary?", "number"), profile=profile)
+    assert number.value == "80000"  # a box Workday emptied after "Negotiable" (SWIB, 2026-12-01) comes back as a number
 
 
 def test_a_winter_internship_starts_when_he_is_free() -> None:  # Netic, 2026-11-30: waited for Vatsal
@@ -1108,3 +1142,127 @@ def test_a_question_that_mentions_a_phone_isnt_the_phone_number() -> None:  # Vo
                 "phone line, secured working area, etc.)", "select", ["Yes", "No"]))
     assert wfh.key != "phone"
     assert one(q("Phone Number")).key == "phone" and one(q("Mobile phone")).key == "phone"
+
+
+def test_a_box_for_typing_his_name_is_a_signature_not_the_resume() -> None:  # GoFundMe, 2026-12-01
+    from helper.answers import key_for
+
+    sign = q("By typing my name below, I confirm that the facts set forth in this application, including any additional "
+             "information provided in my resume or other supplementary materials, are true and complete to the best "
+             "of my knowledge.", "text")
+    assert key_for(sign)[0] == "full_name"
+    assert key_for(q("Resume/CV", "file"))[0] == "resume"
+    assert key_for(q("Link to your resume or portfolio", "text"))[0] != "resume"  # a one-line box takes no document
+
+
+def test_a_physical_address_is_his_whole_address() -> None:  # Samsung Semiconductor, 2026-12-01: came to Claude
+    from helper.answers import key_for
+
+    assert key_for(q("Physical Address", "text"))[0] == "address_full"
+
+
+def test_what_country_he_is_a_citizen_of_comes_from_the_profile() -> None:  # Trimble, 2026-12-01: came to Claude
+    from helper.answers import key_for
+
+    assert key_for(q("What country are you a citizen or dual-citizen of?", "textarea"))[0] == "citizenship_country"
+
+
+def test_a_choice_that_mentions_an_email_address_is_not_the_email_box() -> None:  # Trimble, Atlanta Fed, 2026-12-01
+    from helper.answers import key_for
+
+    consent = q("Do you agree to Trimble's use of your stored profile and application to match you against other "
+                "relevant Trimble job opportunities (including through the use of AI-enabled tools)? To submit a request "
+                "to opt out of AI tool usage for this purpose, email Careers@Trimble.com.", "select",
+                ["Yes, I agree to the use of my profile and application to notify me of future job openings",
+                 "No, I do not agree"])
+    assert key_for(consent)[0] == "keep_for_other_roles"  # always yes (Vatsal, 2026-11-17)
+    assert key_for(q("Email", "text"))[0] == "email"
+
+
+def test_a_status_list_with_visa_holder_gets_visa_holder() -> None:  # Atlanta Fed, 2026-12-01: came to Claude
+    statuses = ["U.S. citizen", "Permanent resident", "U.S. national",
+                "Protected individual under 8 U.S.C. 1324b(a)(3) (including asylee or refugee)", "Visa holder"]
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.us_citizen_or_permanent_resident.value = "No"
+    profile.tier2.us_citizen_or_permanent_resident.auto_answer = True
+    a = one(q("I am one of the following:", "select", statuses), profile=profile)
+    assert a.value == "Visa holder"
+
+
+def test_sponsorship_that_names_the_i983_or_says_pick_yes_on_opt_is_yes() -> None:  # WM, Trimble, 2026-12-01
+    wm = q('Will you now or in the future require WM sponsorship or support to ensure your continued eligibility to work '
+           'lawfully for WM?[If you are a U.S. citizen, lawful permanent resident, asylee or refugee, sponsorship is not '
+           'required to work in the United States.]For purposes of this question "sponsorship" for an immigration-related '
+           'employment benefit means any non-immigrant status such as an H-1B, O-1, E-3 or TN status or other support such '
+           'as a I-983 training form.', "radio", ["Yes", "No"])
+    assert one(wm).value == "Yes"  # was No: the I-983 is STEM OPT's form
+    trimble = q('Will you now or in the future require company visa sponsorship to work at this location? (Select "Yes" '
+                'if you are currently on an F-1 OPT/STEM OPT, TN, J-1, or L-1 visa, or if you will require H-1B '
+                'sponsorship or any other employer-sponsored visa to maintain your right to work.)', "select", ["Yes", "No"])
+    assert one(trimble).value == "Yes"  # came to Claude
+    assert one(q("Will you now or in the future require sponsorship for employment visa status (e.g., H-1B)?",
+                 "select", ["Yes", "No"])).value == "No"
+
+
+def test_an_employees_name_and_location_is_not_his_city() -> None:  # WM, 2026-12-01
+    from helper.answers import key_for
+
+    assert not (key_for(q("Please provide WM Employee Name and Location (or City/State).", "textarea"))[0] or
+                "").startswith("location")
+
+
+def test_sponsorship_or_authorization_in_another_country_follows_his_citizenship() -> None:  # Affirm, 2026-12-01
+    canada = q("Do you now, or will you in the future, require immigration sponsorship to work for Affirm in Canada?",
+               "select", ["Yes", "No"])
+    allowed = q("Are you legally authorized to work in Canada?", "select", ["Yes", "No"])
+    elsewhere = PROFILE.model_copy(update={"tier1": PROFILE.tier1.model_copy(update={"citizenship": "Freedonia"})})
+    assert (one(canada, profile=elsewhere).value, one(allowed, profile=elsewhere).value) == ("Yes", "No")
+    canadian = PROFILE.model_copy(update={"tier1": PROFILE.tier1.model_copy(update={"citizenship": "Canada"})})
+    assert (one(canada, profile=canadian).value, one(allowed, profile=canadian).value) == ("No", "Yes")
+    assert one(canada).value is None  # no citizenship in the profile: Vatsal answers it
+    # the U.S. questions keep the profile's answers, even when Canada is named beside the U.S.
+    assert one(q("Will you require sponsorship to work in the United States or Canada?", "select", ["Yes", "No"]),
+               profile=elsewhere).value == "No"
+    assert one(q("Will you now or in the future require sponsorship?", "select", ["Yes", "No"]),
+               profile=elsewhere).value == "No"
+
+
+def test_what_year_in_college_is_masters_when_the_list_has_it() -> None:  # Intel, 2026-12-01: was read as the school
+    year = q("What year in college are you?", "select",
+             ["First Year Undergrad", "Sophomore", "Junior", "Senior", "Senior/ Continuing to Masters", "Masters",
+              "Masters / Continuing to Doctorate", "Doctorate", "Postdoctoral Studies"])
+    assert one(year).value == "Masters"
+
+
+def test_boxes_under_relative_and_past_job_questions_are_na() -> None:  # WM, 2026-12-01: came to Claude
+    for label in ("What is your relationship with the known family member?",
+                  "Please provide WM Employee Name and Location (or City/State).",
+                  "Hire Date with Waste Management", "End Date with Waste Management"):
+        assert one(q(label, "textarea")).value == "N/A", label
+    assert one(q("Start Date", "text")).value != "N/A"  # his own start date is another rule
+
+
+def test_a_real_id_requirement_is_no() -> None:  # Vatsal, 2026-12-01 (WM): not a citizen, so no REAL ID
+    assert one(q("This role may require that you have or be willing to obtain, a REAL ID, or TSA approved alternative. "
+                 "Can you meet this requirement?", "radio", ["Yes", "No"])).value == "No"
+
+
+def test_the_street_answer_carries_his_city_and_zip_for_an_address_search() -> None:  # Vatsal, 2026-12-02
+    (street,) = [a for a in plan_answers([q("Address Line 1", "text")], ctx()).answers]
+    assert street.key == "address_street"
+    assert street.match_hint == f"{PROFILE.tier1.address.city} {PROFILE.tier1.address.postal_code}"
+
+
+def test_a_tick_box_that_mentions_his_phone_number_is_not_the_number() -> None:  # Disney, 2026-12-02
+    whatsapp = q("Yes, I would like to receive messages regarding my job application, interviews, recruiting events, "
+                 "event reminders and recruiter messaging via WhatsApp using the mobile phone number associated with my "
+                 "job application.", "boolean", ["Yes, I would like to receive messages"], required=False)
+    answer = one(whatsapp)
+    assert answer.key != "phone" and answer.value != PROFILE.tier1.phone
+
+
+def test_sponsorship_that_asks_about_a_cpt_letter_or_the_i983_is_yes() -> None:  # Disney, 2026-12-02
+    disney = q("Will you now or in the future require sponsorship for employment visa status such as H-1B, H-1B1, E-3, "
+               "O-1, TN status and/or will you require issuance of an F-1 Curricular Practical Training letter or "
+               "completion/signature of a Form I-983 STEM OPT Training Plan?", "radio", ["Yes", "No"])
+    assert one(disney).value == "Yes"

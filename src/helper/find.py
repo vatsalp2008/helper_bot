@@ -430,12 +430,21 @@ def _path_key(url: str) -> str:
     return path if _JOB_IN_PATH.search(path) else ""
 
 
+def _icims_key(url: str) -> str:
+    """An iCIMS job number belongs to the company's site, whichever of its two hosts the link names:
+    careers-leye.icims.com/jobs/3562/job and leye.jibeapply.com/jobs/3562 are one job (Lettuce, 2026-12-01)."""
+    parsed = urlparse(url)
+    site = re.match(r"(?:careers-|jobs-)?([a-z0-9-]+)\.(?:icims|jibeapply)\.com$", (parsed.hostname or "").lower())
+    number = re.match(r"/jobs/(\d+)(?:/|$)", parsed.path)
+    return f"icims:{site.group(1)}#{number.group(1)}" if site and number else ""
+
+
 def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> list[Found]:
     """Drop what he applied to or listed already (by job id or link), and repeats across sources (a feed's link wins
     over a list's)."""
     ids = {i.lower() for i in known_ids}
     paths_known = {key for key in (_path_key(u) for u in known_urls if u) if key}
-    links_known = {normalize_url(u) for u in known_urls if u}
+    links_known = {normalize_url(u) for u in known_urls if u} | {_icims_key(u) for u in known_urls if u} - {""}
     out: dict[str, Found] = {}
     taken_ids: set[str] = set()
     taken_links: set[str] = set()
@@ -445,22 +454,31 @@ def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> lis
         key_id = (f.job_id or job_id_from_url(f.url) or "").lower()
         link = normalize_url(f.url) or ""
         path = _path_key(f.url)
+        icims = _icims_key(f.url)
         if (f.url in known_urls or (key_id and key_id in ids) or (path and path in paths_known)
-                or (link and link in links_known)):
+                or (link and link in links_known) or (icims and icims in links_known)):
             continue
-        if (key_id and key_id in taken_ids) or (link and link in taken_links):
+        if (key_id and key_id in taken_ids) or (link and link in taken_links) or (icims and icims in taken_links):
             continue
         key = f"{f.company.lower()}|{f.title.lower()}|{f.location.lower()}"
         if key not in out and not any(f.url == g.url for g in out.values()):
             out[key] = f
             taken_ids.add(key_id)
-            taken_links.add(link)
+            taken_links.update({link, icims})
     for f in out.values():
         f.how = "you apply" if f.ats in YOU_APPLY else "helper fills"
     return list(out.values())
 
 
 # --------------------------------------------------------------------------- eligibility
+
+
+def real_company(page: Optional[str], listed: str) -> str:
+    """The page's company, unless it gave only a placeholder: then the list's name stays (UKG's "Unknown",
+    2026-11-20; iCIMS's "UNAVAILABLE" for Lettuce Entertain You, 2026-12-01)."""
+    if page and page.strip().lower() not in ("unknown", "?", "unavailable", "not available", "n/a"):
+        return page
+    return listed
 
 
 def check_all(paths: Paths, cfg: Any, found: list[Found], limit: int = 100) -> None:
@@ -491,8 +509,7 @@ def check_all(paths: Paths, cfg: Any, found: list[Found], limit: int = 100) -> N
             return
         keywords = extract_keywords(job.description_text, ctx.master, ctx.vocab, ctx.project_sets, ctx.families)
         e = check_eligibility(job, cfg, caps=caps, applications=applications, profile=profile, keywords=keywords)
-        # a list's company stays when the page gave only a placeholder (UKG's "Unknown", 2026-11-20)
-        f.company = job.company if job.company and job.company.strip().lower() not in ("unknown", "?") else f.company
+        f.company = real_company(job.company, f.company)
         f.title = job.role_title or f.title
         f.location = job.location or f.location
         f.eligibility = {"recommendation": e.recommendation, "grad_date": e.grad_date,

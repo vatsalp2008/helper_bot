@@ -8,7 +8,9 @@ that asked for it:
 - it has to come from that site's own mail for this company: Oracle by its tenant (egup.fa.sender... for the careers
   site at egup.fa...oraclecloud.com) or the company's name, Greenhouse by the company in its subject, and Workday by the
   link's host being the window's own host;
-- a code is never printed, logged, saved, or shown to Claude.
+- a code is never printed, logged, saved, or shown to Claude;
+- each email is used once, across windows too: a used email's Message-ID is kept only as a hash (USED), so a window
+  opened minutes after another doesn't type the first window's spent code (WM, 2026-12-01).
 CAPTCHAs stay Vatsal's (rule 6). Without GMAIL_* in .env, or when no email comes, the window waits for him as before.
 """
 
@@ -16,17 +18,20 @@ from __future__ import annotations
 
 import email
 import email.policy
+import hashlib
 import email.utils
 import html
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Optional, Protocol
 from urllib.parse import urlparse
 
 from .config import Paths, env_value
 
 GRACE = 120  # seconds: an email dated a little before the page asked still counts
+USED = Path.home() / ".helper" / "used_code_emails.txt"  # hashes of the Message-IDs whose code or link was used
 WAIT = 240  # seconds to wait for the email
 POLL = 6
 KINDS = ("oracle", "greenhouse", "workday")
@@ -95,6 +100,26 @@ def _names(company: str, text: str) -> bool:
     return any(f" {key} " in hay for key in company_keys(company))
 
 
+def _initials(company: str, sender: str) -> bool:
+    """An all-capitals company name of three letters or more spelled by the sender's capitals in order: "JPMC" is
+    "JPMorgan Chase & Co. Human Resources" (2026-12-02; the run's company is the site's own short name)."""
+    short = (company or "").strip()
+    if not re.fullmatch(r"[A-Z]{3,6}", short):
+        return False
+    return "".join(re.findall(r"[A-Z]", sender or "")).startswith(short)
+
+
+def _own_domain(company: str, domain: str) -> bool:
+    """The company's own mail domain: wm.com for WM, ralliant.com for Ralliant (its name, squashed, is the domain's
+    name). A short name like "WM" has no inbox company keys, so this compares the whole name."""
+    from .inbox import company_keys
+
+    label = domain.split(".")[-2] if domain.count(".") >= 1 else ""
+    squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())  # noqa: E731
+    names = {squash(company or "")} | {squash(k) for k in company_keys(company or "")}
+    return bool(label) and label in names - {""}
+
+
 def match(raw: bytes, req: Request) -> Optional[str]:
     """The code (Oracle, Greenhouse) or the link (Workday) in this email, if it's the one this page asked for."""
     msg = email.message_from_bytes(raw, policy=email.policy.default)
@@ -116,13 +141,14 @@ def match(raw: bytes, req: Request) -> Optional[str]:
         m = re.search(r"(?i)security code field on your application:?\s*([A-Za-z0-9]{6,12})\b", text)
         return m.group(1) if m else None
     if req.kind == "oracle":
-        if "oraclecloud.com" not in domain and not domain.endswith("oracle.com"):
+        own = _own_domain(req.company, domain)  # WM's code comes from noreply...@wm.com (2026-12-01)
+        if "oraclecloud.com" not in domain and not domain.endswith("oracle.com") and not own:
             return None
         if not re.search(r"(?i)identity|verification code|pass ?code", f"{subject} {text}"):
             return None
         tenant = req.host.lower().split(".")[0]
         if not tenant or addr.split("@")[0].split(".")[0] != tenant:
-            if not (req.company and _names(req.company, f"{name} {text}")):
+            if not (own or (req.company and (_names(req.company, f"{name} {text}") or _initials(req.company, name)))):
                 return None
         m = re.search(r"(?i)(?:pass ?code|verification code|confirm your identity[^:]{0,80})\s*:?\s*(\d{4,8})\b", text)
         return m.group(1) if m else None
@@ -137,15 +163,45 @@ def match(raw: bytes, req: Request) -> Optional[str]:
     return None
 
 
+def email_key(raw: bytes) -> str:
+    """A hash of the email's Message-ID (of the whole email when it has none): what USED keeps, never the code."""
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    mid = str(msg.get("Message-ID", "") or "").strip()
+    return hashlib.sha256(mid.encode() if mid else raw).hexdigest()[:32]
+
+
+def _used(path: Optional[Path]) -> set[str]:
+    try:
+        return set(path.read_text(encoding="utf-8").split()) if path and path.is_file() else set()
+    except OSError:
+        return set()
+
+
+def _mark_used(path: Optional[Path], key: str) -> None:
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(key + "\n")
+    except OSError:
+        pass
+
+
 def wait_for(req: Request, source: Recent, *, timeout: float = WAIT, poll: float = POLL,
-             sleep: Callable[[float], None] = time.sleep, now: Callable[[], float] = time.time) -> Optional[str]:
-    """The newest matching code or link, waiting up to `timeout` seconds for its email."""
+             sleep: Callable[[float], None] = time.sleep, now: Callable[[], float] = time.time,
+             used_file: Optional[Path] = None) -> Optional[str]:
+    """The newest matching code or link no window has used yet, waiting up to `timeout` seconds for its email."""
     deadline = now() + timeout
     try:
         while True:
-            hits = [found for raw in source.recent() if (found := match(raw, req))]
+            used = _used(used_file)
+            hits = [(key, found) for raw in source.recent()
+                    if (key := email_key(raw)) not in used and (found := match(raw, req))]
             if hits:
-                return hits[-1]  # a resent code replaces the first
+                key, found = hits[-1]  # a resent code replaces the first
+                _mark_used(used_file, key)
+                return found
             if now() >= deadline:
                 return None
             sleep(poll)
@@ -191,7 +247,7 @@ def fetcher(paths: Paths, company: str, say: Callable[[str], None] = lambda s: N
         except HelperError as exc:
             say(f"helper couldn't read Gmail for the emailed code ({exc}).")
             return None
-        return wait_for(Request(kind=kind, since=since, host=host, company=company), GmailRecent(gmail))
+        return wait_for(Request(kind=kind, since=since, host=host, company=company), GmailRecent(gmail), used_file=USED)
 
     return get
 

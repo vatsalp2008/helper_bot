@@ -305,6 +305,18 @@ def answers_step(paths: Paths, cfg: Config, run_id: str, approve: bool = False) 
 # --------------------------------------------------------------------------- filling (spec 10.1, 10.2, 9 steps 8-11)
 
 
+# profile values that stay out of helper's printed messages (Disney's refill printed his phone number, 2026-12-02)
+_PRIVATE_KEYS = {"phone", "email", "address_street", "address_line2", "address_full", "address_zip",
+                 "address_county", "citizenship_country", "nuid", "gpa", "birth_date"}
+
+
+def _shown(a: Any) -> str:
+    """An answer's value for a message: a private profile value only by what it is."""
+    if a.key in _PRIVATE_KEYS and a.value:
+        return f"<your {a.key.replace('_', ' ')}>"
+    return repr(a.value)
+
+
 def replan(paths: Paths, cfg: Config, run_id: str) -> list[str]:
     """Plan a single-page form's answers again with today's rules, for a refill after a rule was fixed (Scout,
     2026-11-18: the saved plan still said Master's for "highest level completed" and took a Yes/No confirmation for
@@ -325,7 +337,7 @@ def replan(paths: Paths, cfg: Config, run_id: str) -> list[str]:
             new.answers[i] = before  # Claude's answer to a question the rules still can't answer
             continue
         if (a.value, a.kind) != (before.value, before.kind):
-            changes.append(f"{a.label[:70]}: {before.value!r} -> {a.value!r}")
+            changes.append(f"{a.label[:70]}: {_shown(before)} -> {_shown(a)}")
     if not cfg.drafts_need_review:  # Vatsal, 2026-11-15: Claude's drafts count as approved
         for a in new.answers:
             if a.status == "needs_review" and a.source.startswith("Claude"):
@@ -442,6 +454,26 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
         if words:  # nothing to fill or send: the window closes now, not after a day
             _say(f"This posting is closed: {words}. Nothing was sent.")
             return _posting_closed(paths, cfg, state, words, [], quoted=False)
+        wall = getattr(adapter, "login_wall", None)
+        if form is None and wall is not None and wall(page):
+            # Vatsal signs in himself (rule 8: helper never creates the account), then helper reads the form from the
+            # page and fills it (D. E. Shaw, 2026-12-01: "de shaw is open, start filling it")
+            _say("This site asks you to sign in before its form; helper never creates accounts there (rule 8). Sign "
+                 "in (or create the account) in the window yourself, and helper fills the form once it shows.")
+            first = page
+            page, form = _await_form(page, adapter, wait * 60, poll_seconds)
+            if page is not first:  # the form opened in a new tab: its submit is watched there
+                page.on("request", _submit_watcher(adapter, submit_seen, folder))
+        live_read = False
+        if form is not None and not plan.answers and site_kind(job.ats) == "generic":
+            # the posting was read from behind a sign-in wall, so nothing was planned: read the form off the page now
+            # (D. E. Shaw, 2026-12-01: his sign-in held, the form opened at once, and helper filled 0 of 0 fields)
+            current = _plan_live(paths, cfg, state, job, page, form, adapter, wait, poll_seconds)
+            live_read = True
+            plan.answers.extend(current)
+            write_json(folder / PLAN, plan.model_dump(mode="json"))
+            _say(f"helper read the form on the page: filling {sum(a.kind not in ('skip', 'unknown') for a in current)} "
+                 "question(s).")
         if form is None:
             reason = getattr(adapter, "no_form_reason", None)
             _say(reason(page) if reason else "helper couldn't find the application form on this page, so it filled "
@@ -469,6 +501,9 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
         errors_before: Optional[list[str]] = None
         if mode == "auto":
             reasons = _auto_blockers(paths, cfg, folder, job, plan, results, page, form, adapter, seen)
+            if live_read:  # its questions were read in the window, never planned ahead: Vatsal checks and submits
+                reasons.append("helper read this form in the window (nothing was planned before the fill), so you "
+                               "check it and submit")
             if reasons:
                 _say("Auto-submit is off for this run, so it's in review mode. Why:\n"
                      + "\n".join(f"  - {r}" for r in reasons))
@@ -535,9 +570,17 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
             moved = _await_step(context, page, sig, adapter, before_pages, 30, poll_seconds)
             if moved is None:
                 shown = visible_errors(form)
+                # what helper itself couldn't fill on this page (Disney, 2026-12-02: the page refused Next and showed
+                # no error, so the message named nothing to look at)
+                failed = [r.label for r in results if not r.ok][-6:]
+                try:  # the page as it refused Next, for tuning (Disney's pick-list read as a text box, 2026-12-02)
+                    (folder / "form_page_stalled.html").write_text(page.content(), encoding="utf-8")
+                except Exception:
+                    pass
                 _say("The form didn't go on to its next page" + (": it shows " + "; ".join(_clip(e) for e in shown[:3])
-                                                                 if shown else "") + ". Fix it in the window yourself "
-                     "and click Next; helper continues on the next page.")
+                                                                 if shown else "")
+                     + (". helper couldn't fill: " + "; ".join(_clip(f) for f in failed) if failed else "")
+                     + ". Fix it in the window yourself and click Next; helper continues on the next page.")
                 moved = _await_step(context, page, sig, adapter, before_pages, wait * 60, poll_seconds)
         if moved is None:
             break
@@ -572,6 +615,47 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
         results += adapter.fill_form(form, current, pdf, country=profile.tier1.address.country,
                                      city=profile.tier1.address.city, pause=make_pause(cfg))
     return page, form, results
+
+
+def _plan_live(paths: Paths, cfg: Config, state: Any, job: Job, page: Any, form: Any, adapter: Any, wait: float,
+               poll_seconds: float) -> list[PlannedAnswer]:
+    """Plan the questions of the form in front of helper, asking Claude for what the rules can't answer."""
+    actx = _context(paths, cfg, state.run_id, job)
+    actx.approved = _approved(paths)
+    current = plan_answers(adapter.discover(form), actx).answers
+    here = adapter.form_signature(page)
+    _ask_claude_midfill(paths, state, job, current, lambda: adapter.form_signature(page) != here, wait * 60,
+                        poll_seconds)
+    if not cfg.drafts_need_review:  # Vatsal, 2026-11-15: Claude's drafts need no review
+        for a in current:
+            if a.status == "needs_review" and a.source.startswith("Claude"):
+                a.status = "approved"
+    return current
+
+
+def _await_form(page: Any, adapter: Any, seconds: float, poll: float) -> tuple[Any, Optional[Any]]:
+    """The page and application form once Vatsal has signed in, in this window or a tab it opened. No form when it
+    never showed or the window was closed."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            pages = [p for p in page.context.pages if not p.is_closed()]
+        except Exception:
+            return page, None
+        if not pages:
+            return page, None
+        for p in reversed(pages):  # the newest tab first: a sign-in can open the form in one
+            try:
+                wall = getattr(adapter, "login_wall", None)
+                if wall is not None and wall(p):
+                    continue
+                form = adapter.find_form(p, timeout_ms=1000)
+            except Exception:
+                continue
+            if form is not None and adapter.discover(form):
+                return p, form
+        time.sleep(poll)
+    return page, None
 
 
 def _await_step(context: Any, page: Any, sig: str, adapter: Any, before_pages: list[Any], seconds: float,

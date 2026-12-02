@@ -123,6 +123,8 @@ def test_hyphen_host_reads_the_underscore_tenant() -> None:  # 2026-11-30: Salli
     ("LexisNexis Risk Solutions Inc. Company", "LexisNexis Risk Solutions"),  # 2026-11-30
     ("Fifth Third Bank, National Association", "Fifth Third Bank"), ("Ford Motor Company", "Ford Motor Company"),
     ("USA Thornton Tomasetti, Inc.", "Thornton Tomasetti"), ("USA Truck", "USA Truck"),  # 2026-11-30
+    ("06F Federal Reserve Bank of Atlanta", "Federal Reserve Bank of Atlanta"),  # a code with a letter (2026-12-01)
+    ("3D Systems", "3D Systems"),
 ])
 def test_company_names(name: str, expected: str) -> None:
     ref = wd.parse_ref(URL)
@@ -171,6 +173,20 @@ def test_northrops_ngc_tenant_is_northrop_grumman() -> None:  # 2026-11-30: read
     assert wd.company_name(voya, wd.parse_ref(URL)) == "Voya Investment Management"  # "IMG" is never in the posting
     ge = {"hiringOrganization": {"name": "GE Vernova Operations"}, "jobPostingInfo": {"jobDescription": "GE Vernova Operations"}}
     assert wd.company_name(ge, wd.parse_ref(URL)) == "GE Vernova Operations"  # the posting uses "GE" itself
+
+
+def test_a_tenant_without_an_organization_is_spelled_as_the_posting_spells_it() -> None:  # 2026-12-01
+    ref = wd.parse_ref("https://simonsfoundation.wd1.myworkdayjobs.com/simonsfoundationcareers/job/162-Fifth-Avenue-New-"
+                       "York-NY/Software-Engineer-Intern_R0002210")
+    text = "<p>Apply at simonsfoundation.org. The Simons Foundation's mission is to advance the frontiers of research.</p>"
+    data = {"hiringOrganization": {"name": "", "url": ""}, "jobPostingInfo": {"jobDescription": text}}
+    assert wd.company_name(data, ref) == "Simons Foundation"  # was "Simonsfoundation"
+    assert wd.company_name({"hiringOrganization": {"name": ""}}, ref) == "Simonsfoundation"  # nothing to go by
+    racetrac = wd.parse_ref("https://racetrac.wd5.myworkdayjobs.com/ssc/job/200-Galleria-Parkway-SE-Suite-900-Atlanta-GA-"
+                            "30339/Data-Science-Intern_R10021041-1")
+    data = {"hiringOrganization": {"name": "Gulf, Inc."},
+            "jobPostingInfo": {"jobDescription": "From RaceTrac and RaceWay to Gulf, Energy Dispatch, and Potbelly"}}
+    assert wd.company_name(data, racetrac) == "RaceTrac"  # was "Gulf", one of its brands
 
 
 def test_a_short_tenant_without_an_organization_is_an_acronym() -> None:  # HPE, 2026-11-24
@@ -529,6 +545,22 @@ def test_field_of_study_tries_a_shorter_search_and_says_what_the_list_showed(bro
     ok, _, why = wp.choose_prompt(page, box, wp.study_search_terms("Computer Science"), accept, threshold=0.85,
                                   keep_existing=False)
     assert not ok and why.endswith("(the search listed nothing)")
+    page.close()
+
+
+def test_a_field_of_study_search_that_finds_nothing_closes_its_list(browser: Any) -> None:
+    # Blizzard (2026-12-01): 'Computer Engineering' found nothing, the open list covered the From year, and its click
+    # timed out, which also lost the note about the field of study
+    fixture = (FIXTURES / "workday_mock_education.html").read_text(encoding="utf-8")
+    listed = 'data-choices="Computer Science|Computer Engineering|Computer and Information Science"'
+    page = browser.new_page()
+    page.set_content(fixture.replace(listed, 'data-choices="Biology|Chemistry" data-empty="sticky"'))
+    box = page.locator("[data-automation-id=formField-fieldOfStudy]")
+    ok, _, why = wp.choose_prompt(page, box, wp.study_search_terms("Computer Engineering"),
+                                  lambda t: wp.study_score("Computer Engineering", t), threshold=0.85,
+                                  keep_existing=False)
+    assert not ok and why.endswith("(the search listed nothing)")
+    assert page.locator("#no-items").count() == 0  # closed, so the fields below can be clicked
     page.close()
 
 
@@ -1227,3 +1259,41 @@ def test_review_submit_waits_for_a_late_button_without_the_usual_ids(browser: An
     assert not wp.submit_review(page, wait_seconds=2)  # never off the Review page
     assert page.evaluate("() => window.sent") is None
     page.close()
+
+
+def test_a_box_workday_emptied_after_words_is_a_number_box() -> None:  # SWIB, 2026-12-01
+    from helper.adapters.workday import emptied_number_boxes
+    from helper.answers import PlannedAnswer
+
+    def a(label: str, value: str) -> PlannedAnswer:
+        return PlannedAnswer(field="workday:" + label, label=label, type="text", required=True, kind="auto", value=value)
+
+    salary, total = "What is your desired base salary?", "What is your desired total compensation (base + bonus)?"
+    errors = [f"Error: The field {salary} is required and must have a value.",
+              f"Error: The field {total} is required and must have a value.",
+              "Error: The field Years of experience is required and must have a value."]
+    answers = [a(salary, "Negotiable"), a(total, "Negotiable"), a("Years of experience", "3"), a("Why SWIB?", "Because")]
+    assert emptied_number_boxes(errors, answers) == {salary, total}  # a number Workday dropped is something else
+    assert emptied_number_boxes([], answers) == set()
+
+
+def test_workdays_resume_box_under_another_heading_gets_the_resume(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Atlanta Fed, 2026-12-01: the resume box sat under "Attachments", so helper left "Upload a file (5MB max)" to Vatsal
+    from types import SimpleNamespace
+
+    from helper.adapters import workday as wdm
+    from helper.adapters.common import FieldResult
+    from helper.answers import PlannedAnswer
+
+    box = PlannedAnswer(field="workday:resumeAttachments--attachments", label="Upload a file (5MB max)", type="file",
+                        required=True, kind="file", description="Attachments section")
+    seen: list[str] = []
+    monkeypatch.setattr(wdm, "fill_answer", lambda page, a, found, ctx: seen.append(a.key or "") or
+                        FieldResult(a.field, a.label, True, "VatsalPatel_Resume.pdf"))
+    ctx = SimpleNamespace(plan=lambda questions: [box], ask_claude=lambda *args: None, pause=lambda: None)
+    out = wdm.FlowResult()
+    assert wdm._fill_questions(None, [], {}, "My Experience", ctx, out) == []  # type: ignore[arg-type]
+    assert seen == ["resume"]
+    seen.clear()
+    done = wdm.FlowResult(results=[FieldResult("workday:resume", "Resume/CV", True, "VatsalPatel_Resume.pdf")])
+    assert wdm._fill_questions(None, [], {}, "My Experience", ctx, done) == [] and seen == []  # type: ignore[arg-type]

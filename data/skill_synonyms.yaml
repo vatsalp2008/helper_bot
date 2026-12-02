@@ -914,3 +914,44 @@ synonyms:
       - "already approved: NLP (the same skill, spelled out)"
     approved: true
     note: Added 2026-11-30 for BMO's AI Intern, Summer 2027 ("Demonstrated understanding of artificial intelligence concepts, including generative AI, machine learning, natural language processing, and AI-driven automation tools"). The posting's own name for NLP; LLM, speech-to-text and embedding work in his own projects, no NLP research.
+
+  - term: Edge AI
+    evidence:
+      - "transitlens: on-device multimodal ML assistant, offline-capable core; MobileNetV3-Small TFLite scene classifier (<50ms) and a TFLite object detector running on the phone"
+      - "afterglow: on-device doodle recognition with a small CNN, quantized and exported to ONNX and served via onnxruntime-web in the browser"
+      - "perceptnet: TensorRT INT8 quantization via ONNX export for real-time 3D detection (~22ms/frame, >40 FPS)"
+      - "wardrobe: Apple Vision + Core ML for on-device segmentation, background removal and classification"
+      - "skills: quantization (fp16/INT8/INT4), TensorRT, ONNX, onnxruntime-web"
+    approved: true
+    note: Added 2026-12-01 for Texas Instruments' Systems Engineering Intern - Edge AI ("AI and machine learning background for edge AI applications"). On-device inference on phones, in the browser and with TensorRT; no microcontroller, DSP or embedded firmware work.
+
+  - term: Explainable AI
+    evidence:
+      - "traffic_accident: SHAP explainability on a tuned XGBoost severity classifier (ROC-AUC 0.818), with a Tableau dashboard translating model findings for non-technical stakeholders"
+      - "skills: SHAP"
+    approved: true
+    note: Added 2026-12-01 for Texas Instruments' Systems Engineering Intern - Edge AI ("inherently interpretable and explainable AI (XAI) architectures"). Post-hoc SHAP explanations of a model's predictions; no work on inherently interpretable architectures.
+
+  - term: Containerization
+    evidence:
+      - "ecommerce_platform: containerized the system with Docker Compose; can also be described as deployed on Kubernetes"
+      - "seattle_transit: containerized with Docker"
+      - "skills: Docker, Kubernetes (Distributed Systems; Cloud & DevOps)"
+    approved: true
+    note: Added 2026-12-01 for Zions Bancorporation's Systems Engineer ("systems infrastructure, including servers, storage, networking, containerization and virtualization technologies"). Docker and Kubernetes packaging of his own services; no virtualization or server administration.
+
+  - term: Gen AI
+    evidence:
+      - "echocoach: integrated an LLM into a real-time voice coaching loop, then LoRA fine-tuned a small open-source LLM and scored it with an LLM-as-judge harness"
+      - "afterglow: a Claude vision model returns schema-validated SVG path data from rough sketches"
+      - "wardrobe: AI outfit generation engine (Claude API + WeatherKit); virtual try-on via IDM-VTON (Replicate API)"
+      - "already approved: GenAI, Generative AI (the same skill, spelled with a space)"
+    approved: true
+    note: Added 2026-12-02 for The Walt Disney Company's Software Engineering Intern, Summer 2027 (Disney Experiences, Emerging Technology) ("relevant emerging technologies, including but not limited to LLMs, Gen AI, Computer Vision (CV), Machine Learning (ML)"). The posting's own spelling of GenAI.
+
+  - term: Rapid Prototyping
+    evidence:
+      - "echocoach: built and shipped a full-stack voice-driven AI application solo in a 6-day hackathon (OpenAI Whisper, ElevenLabs and an LLM in a real-time coaching loop)"
+      - "echocoach Key Metrics: 6-day solo hackathon build"
+    approved: true
+    note: Added 2026-12-02 for The Walt Disney Company's Software Engineering Intern, Summer 2027 (Disney Experiences, Emerging Technology) ("hardware development, and rapid prototyping"; "You're an enthusiastic prototyper"). Fast software builds of his own; no hardware prototyping (Raspberry Pi, Arduino, soldering, 3D printing).

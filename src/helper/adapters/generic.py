@@ -272,6 +272,8 @@ def job_posting_ld(blocks: list[str]) -> Optional[Scan]:
                                if isinstance(p, str) and p.strip() and p.strip().upper() != "UNAVAILABLE")
             org = item.get("hiringOrganization")
             company = org.get("name") if isinstance(org, dict) else org if isinstance(org, str) else ""
+            if str(company or "").strip().upper() == "UNAVAILABLE":  # iCIMS hides it (Lettuce, 2026-12-01)
+                company = ""
             return Scan(title=str(item.get("title") or "").strip(), company=str(company or "").strip(),
                         description=text.strip(), location=_ld_location(item.get("jobLocation")))
     return None
@@ -324,9 +326,11 @@ def discover(root: Any) -> list[FormQuestion]:
 
 _GENERIC_SITE_NAME = re.compile(r"(?i)^\s*(candidate experience( site)?|careers?( site| page| portal)?|jobs?|job search|"
                                 r"job board|career opportunities|recruiting\d*|talent)\s*$")  # recruiting2.ultipro.com
-_COPYRIGHT_RE = re.compile(r"(?:©|\(c\)|Copyright)\s*(?:©\s*)?(?:\d{4}(?:\s*[-–]\s*\d{4})?\s*)?"
-                           r"([A-Z][A-Za-z0-9&'. -]{1,60}?)(?:,?\s+(?:Inc|LLC|Ltd|Corp|Corporation|Co)\b\.?|\.|\s+All rights)",
-                           re.IGNORECASE)
+# "© Copyright 1995-2024 Texas Instruments Incorporated." is Texas Instruments (2026-12-01): both marks, and the
+# spelled-out suffix
+_COPYRIGHT_RE = re.compile(r"(?:©|\(c\)|Copyright)\s*(?:(?:©|\(c\)|Copyright)\s*)*(?:\d{4}(?:\s*[-–]\s*\d{4})?\s*)?"
+                           r"([A-Z][A-Za-z0-9&'. -]{1,60}?)(?:,?\s+(?:Inc|Incorporated|LLC|Ltd|Corp|Corporation|Co)\b\.?|"
+                           r"\.|\s+All rights)", re.IGNORECASE)
 
 
 def site_employer(site: str) -> str:
@@ -544,6 +548,11 @@ def step_form(page: Any, timeout_ms: int = 15000) -> Optional[Any]:
         if best[0] >= 1 or time.monotonic() >= deadline:
             return best[1] if best[0] >= 1 else None
         page.wait_for_timeout(500)
+
+
+def login_wall(page: Any) -> bool:
+    """A sign-in or create-account page standing before the form (Vatsal signs in himself; rule 8)."""
+    return _login_wall(page)
 
 
 def _login_wall(page: Any) -> bool:

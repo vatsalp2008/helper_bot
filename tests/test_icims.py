@@ -64,6 +64,13 @@ def test_reading_a_posting() -> None:
         icims.fetch_job(POSTING, closed)
 
 
+def test_a_posting_that_hides_its_employer_takes_the_name_from_its_title() -> None:  # Lettuce, 2026-12-01
+    page = posting_html().replace('"Mockco Bank"', '"UNAVAILABLE"').replace(
+        "<html>", "<html><title>Data Intern in Coral Gables, Florida | Careers at Mockco Corporate</title>")
+    job = icims.fetch_job(POSTING, FakeSession(FakeResponse(200, page, "https://careers-mockco.icims.com/jobs/77/job")))
+    assert job.company == "Mockco Corporate"
+
+
 def test_a_company_page_that_applies_on_icims_becomes_an_icims_run(monkeypatch: pytest.MonkeyPatch) -> None:
     from helper import apply
 

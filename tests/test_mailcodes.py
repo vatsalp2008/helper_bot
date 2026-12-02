@@ -36,6 +36,9 @@ JPM = _mail("JPMorgan Chase & Co. Human Resources <eino.fa.sender@workflow.mail.
             "Take action to confirm your identity",
             "Vatsal, Please use this code to confirm your identity on our careers site: 482913 This verification code "
             "will expire in 10 minutes.")
+WM = _mail("WM Recruiting <noreply_recruiting@wm.com>", "Confirm your identity",
+           "Hello Vatsal, Just one more step before you get started. You must confirm your identity using the one-time "
+           "pass code : 731904 Note : This code will expire in 10 minutes.")
 WD = _mail("Postman <people-support@postman.com>", "Verify your candidate account", "Click this link",
            html='<p>Click this link to confirm your email address</p><a href="https://postman.wd5.myworkdayjobs.com/'
                 'careers/activate/tok123?redirect=%2Fjob&amp;x=1">Verify</a>')
@@ -63,6 +66,10 @@ WD_TEXT = _html_only("trustage@otp.workday.com", "Verify your candidate account"
     (ORACLE, Request("oracle", NOW, "egup.fa.us6.oraclecloud.com", "Vertiv"), "188450"),  # by its tenant
     (ORACLE, Request("oracle", NOW, "ibwujb.fa.us2.oraclecloud.com", "Ralliant"), None),  # another tenant
     (JPM, Request("oracle", NOW, "jpmc.fa.oraclecloud.com", "JPMorgan Chase"), "482913"),  # by the company's name
+    (JPM, Request("oracle", NOW, "jpmc.fa.oraclecloud.com", "JPMC"), "482913"),  # the sender's capitals spell it
+    (JPM, Request("oracle", NOW, "egup.fa.us6.oraclecloud.com", "TSMC"), None),  # other capitals don't
+    (WM, Request("oracle", NOW, "emcm.fa.us2.oraclecloud.com", "WM"), "731904"),  # from the company's own domain
+    (WM, Request("oracle", NOW, "egup.fa.us6.oraclecloud.com", "Vertiv"), None),  # another company's domain
     (WD, Request("workday", NOW, "postman.wd5.myworkdayjobs.com", "Postman"),
      "https://postman.wd5.myworkdayjobs.com/careers/activate/tok123?redirect=%2Fjob&x=1"),
     (WD, Request("workday", NOW, "evil.wd5.myworkdayjobs.com", "Postman"), None),  # only this window's own site
@@ -97,6 +104,24 @@ def test_helper_waits_for_the_email_and_takes_the_newest_code() -> None:
     none = Source([[]])
     assert mailcodes.wait_for(Request("oracle", NOW, "egup.fa.us6.oraclecloud.com"), none, timeout=12,
                               sleep=lambda s: clock.update(t=clock["t"] + s), now=lambda: clock["t"]) is None
+
+
+def test_a_code_one_window_used_is_never_typed_in_the_next(tmp_path: Any) -> None:  # WM, 2026-12-01
+    # two windows four minutes apart: the second took the first window's spent code from the same tenant
+    used = tmp_path / "used.txt"
+    first = _mail("WM <noreply_recruiting@wm.com>", "Confirm your identity",
+                  "confirm your identity using the one-time pass code : 111222", at=NOW)
+    second = _mail("WM <noreply_recruiting@wm.com>", "Confirm your identity",
+                   "confirm your identity using the one-time pass code : 333444", at=NOW + 240)
+    clock = {"t": NOW}
+    wait = lambda src, since: mailcodes.wait_for(  # noqa: E731
+        Request("oracle", since, "emcm.fa.us2.oraclecloud.com", "WM"), src, timeout=60, used_file=used,
+        sleep=lambda s: clock.update(t=clock["t"] + s), now=lambda: clock["t"])
+    assert wait(Source([[first]]), NOW) == "111222"
+    # the next window asks 4 minutes later: the spent email is skipped until the new one comes
+    assert wait(Source([[first], [first], [first, second]]), NOW + 180) == "333444"
+    assert "111222" not in used.read_text() and "333444" not in used.read_text()  # only hashes are kept
+    assert wait(Source([[first, second]]), NOW + 180) is None  # both spent
 
 
 def test_without_gmail_settings_there_is_no_fetcher(repo: Any) -> None:

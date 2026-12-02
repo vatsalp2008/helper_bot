@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from helper.find import (Found, dedupe, parse_list, scan_ashby, scan_greenhouse, scan_lever, scan_smartrecruiters,
+from helper.find import (Found, dedupe, parse_list, real_company, scan_ashby, scan_greenhouse, scan_lever, scan_smartrecruiters,
                          scan_workday, wanted, workday_req)
 
 NOW = datetime.now(timezone.utc)
@@ -209,6 +209,20 @@ def test_dedupe_matches_a_lists_application_link_to_the_feeds_posting() -> None:
     assert dedupe([listed], known_urls={feed.url}, known_ids=set()) == []
 
 
+def test_dedupe_knows_an_icims_job_by_its_number_on_either_host() -> None:  # Lettuce, 2026-12-01
+    listed = Found(url="https://careers-leye.icims.com/jobs/3562/job?mobile=true&needsRedirect=false",
+                   company="Lettuce Entertain You", title="Lettuce Corporate Intern - Marketing Analytics",
+                   location="Chicago, IL", ats="icims", source="list: SimplifyJobs/Summer2027-Internships")
+    assert dedupe([listed], known_urls={"https://leye.jibeapply.com/jobs/3562?icims=1&lang=en-us"}, known_ids=set()) == []
+    # another job number, or another company's job 3562, is a new posting
+    other = Found(url="https://careers-leye.icims.com/jobs/3563/job", company="Lettuce Entertain You",
+                  title="Lettuce Corporate Intern - Finance", location="Chicago, IL", ats="icims", source="list: x")
+    elsewhere = Found(url="https://careers-acme.icims.com/jobs/3562/job", company="Acme", title="Data Intern",
+                      location="Chicago, IL", ats="icims", source="list: x")
+    known = {"https://leye.jibeapply.com/jobs/3562?icims=1&lang=en-us"}
+    assert [f.url for f in dedupe([other, elsewhere], known_urls=known, known_ids=set())] == [other.url, elsewhere.url]
+
+
 def test_dedupe_keeps_new_postings_behind_a_page_address_every_job_shares() -> None:  # 0 new postings, 2026-11-18
     known = {"https://boards.greenhouse.io/embed/job_app?for=acme&token=4606014005",
              "https://www.jumptrading.com/hr/job?jid=7", "https://www.vantage.sh/careers?gh_jid=5551234"}
@@ -242,3 +256,9 @@ def test_supply_chain_and_business_analyst_roles_count() -> None:  # Vatsal, 202
     assert wanted("Supply Chain Analyst Intern", "Atlanta, GA")
     assert wanted("Business Analyst Intern (Summer 2027)", "New York, NY")
     assert wanted("Enterprise AI Associate", "New York City")
+
+
+def test_a_placeholder_company_on_the_page_keeps_the_lists_name() -> None:  # Lettuce, 2026-12-01
+    assert real_company("UNAVAILABLE", "Lettuce Entertain You") == "Lettuce Entertain You"
+    assert real_company("Unknown", "UKG") == "UKG"
+    assert real_company("Lettuce Entertain You Restaurants", "Lettuce Entertain You") == "Lettuce Entertain You Restaurants"

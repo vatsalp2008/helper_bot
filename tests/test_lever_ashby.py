@@ -210,6 +210,37 @@ def test_a_numbers_only_box_gets_the_number(browser: Any) -> None:
     page.close()
 
 
+def test_a_degree_search_box_gets_a_pick_from_its_list(browser: Any) -> None:
+    # Snowflake's Ashby form (2026-12-01): "Master of Science" listed nothing, the typed text stayed, helper counted it
+    # filled, and the form refused the submit: "Missing entry for required field: DEGREE"
+    from types import SimpleNamespace
+
+    page = browser.new_page()
+    page.set_content("""<div id='b'><label>Degree</label><input role='combobox' aria-autocomplete='list'></div>
+      <script>
+        const box = document.querySelector('#b input');
+        const all = ["Associate's Degree", "Bachelor's Degree", "Master's Degree", "Master of Business Administration",
+                     "Doctorate"];
+        box.addEventListener('input', () => {
+          document.querySelectorAll('[role=listbox]').forEach(l => l.remove());
+          const hits = all.filter(d => d.toLowerCase().startsWith(box.value.toLowerCase()));
+          if (!box.value || !hits.length) return;
+          const list = document.createElement('div'); list.setAttribute('role', 'listbox');
+          hits.forEach(h => { const o = document.createElement('div'); o.setAttribute('role', 'option');
+            o.textContent = h; o.onclick = () => { box.value = h; list.remove(); }; list.appendChild(o); });
+          document.body.appendChild(list);
+        });
+      </script>""")
+    block = page.locator("#b")
+    a = SimpleNamespace(type="combobox", value="Master of Science", key="degree")
+    assert dom._fill_one(page.main_frame, block, a, Path("r.pdf"), None, lambda s: s) == (True, "Master's Degree", "")
+    assert page.input_value("#b input") == "Master's Degree"  # not the MBA, and not the typed text
+    a = SimpleNamespace(type="combobox", value="Doctor of Pharmacy", key="degree")
+    ok, _, why = dom._fill_one(page.main_frame, block, a, Path("r.pdf"), None, lambda s: s)
+    assert not ok and "no degree in the list matches" in why and page.input_value("#b input") == ""
+    page.close()
+
+
 # --------------------------------------------------------------------------- Ashby's Education History
 
 EDUCATION_FORM = (FIXTURES / "ashby_education_form.html").resolve()

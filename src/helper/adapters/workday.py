@@ -151,8 +151,9 @@ def _brand_in_title(title: str, tenant: str, legal_name: str) -> str:
 # for postings that say "At Northrop Grumman" (2026-11-30)
 # Intermountain Health's "imh" hires through a department, "11400 Information Systems" (2026-11-30)
 # PAE's "pae" tenant is Amentum's careers site now ("amentum_careers"); its postings say Amentum (2026-12-01)
+# RaceTrac's "racetrac" tenant hires through its brands ("Gulf, Inc."); the posting is RaceTrac's own (2026-12-01)
 _TENANT_BRANDS = {"ghr": "Bank of America", "globalhr": "RTX", "ngc": "Northrop Grumman", "imh": "Intermountain Health",
-                  "pae": "Amentum"}
+                  "pae": "Amentum", "racetrac": "RaceTrac"}
 
 
 def _posting_text(data: dict[str, Any]) -> str:
@@ -164,14 +165,21 @@ def _brand_in_text(text: str, tenant: str, legal_name: str) -> str:
     """The brand the link's tenant names, spelled as the posting spells it, when the posting never names the hiring
     entity: "Zale Delaware" hires for a posting that says "Signet Jewelers is the world's largest..." on the
     signetjewelers tenant (2026-11-25)."""
+    if not text or _squash(legal_name) in _squash(text):
+        return ""
+    return _tenant_in_text(text, tenant)
+
+
+def _tenant_in_text(text: str, tenant: str) -> str:
+    """The link's tenant as the posting spells it: "simonsfoundation" is "Simons Foundation" (2026-12-01)."""
     want = _squash(tenant)
-    if len(want) < 4 or not text or _squash(legal_name) in _squash(text):
+    if len(want) < 4 or not text:
         return ""
     words = re.findall(r"[A-Za-z0-9][A-Za-z0-9&'.-]*", text)
     for n in (1, 2, 3):
         for i in range(len(words) - n + 1):
-            phrase = " ".join(words[i:i + n]).strip(".'")
-            if _squash(phrase) == want:
+            phrase = re.sub(r"'s$", "", " ".join(words[i:i + n]).strip(".'"))  # "The Simons Foundation's mission"
+            if phrase[:1].isupper() and _squash(phrase) == want:  # a name, not "simonsfoundation.org" in a link
                 return phrase
     return ""
 
@@ -187,6 +195,7 @@ def company_name(data: dict[str, Any], ref: WorkdayRef) -> str:
     name = re.sub(r"\s*\([^)]*\)\s*$", "", name)  # "(US01)"
     name = re.sub(r"^\(\s*[A-Z0-9]{2,8}\s*\)\s*", "", name)  # "(0207) Sanofi US Services Inc." (2026-11-24)
     name = re.sub(r"^(?:[A-Z]{2,6}\d*|\d{2,6})\s*[-_:]\s*", "", name)  # an internal company code: "ADUS-"
+    name = re.sub(r"^\d{2,6}[A-Z]{1,3}\s+(?=[A-Z][a-z])", "", name)  # "06F Federal Reserve Bank of Atlanta" (2026-12-01)
     name = re.sub(r"^\d{1,8}(?:\s*[&/,]\s*\d{1,8})*\s+", "", name)  # "100 Salesforce", "1 DexCom", and two codes:
     # "01 & 04 Woodward, Inc." (2026-11-21; the list showed "& 04 Woodward")
     name = re.sub(r"(?i)^company\s+\d+\s*[-_:]\s*", "", name)  # "Company 19 - John Hancock..." (2026-11-17)
@@ -207,7 +216,11 @@ def company_name(data: dict[str, Any], ref: WorkdayRef) -> str:
         name = m.group(2)
     if name:
         return _brand_in_text(text, ref.tenant, name) or name
-    # no hiring organization: the tenant, and a short one is an acronym ("hpe" is HPE, 2026-11-24)
+    # no hiring organization: the tenant as the posting spells it, else the tenant, and a short one is an acronym
+    # ("hpe" is HPE, 2026-11-24)
+    spelled = _tenant_in_text(text, ref.tenant)
+    if spelled:
+        return spelled
     return ref.tenant.upper() if re.fullmatch(r"[a-z]{2,3}", ref.tenant) else ref.tenant.replace("-", " ").title()
 
 
@@ -276,6 +289,9 @@ class FlowResult:
     account: Optional[str] = None  # "signed in" | "created" | "by Vatsal"
     notes: list[str] = field(default_factory=list)
     done: set[str] = field(default_factory=set)  # slow sections already filled (skills, certifications)
+    # boxes Workday emptied after helper typed words into them: they take numbers only (SWIB's "desired base salary"
+    # dropped "Negotiable", 2026-12-01), so the page's next pass plans them as number boxes
+    numeric: set[str] = field(default_factory=set)
     closed: Optional[str] = None  # the site's words when the posting has been taken down
 
 
@@ -431,6 +447,7 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
                 continue
             errors = wp.errors_shown(page)
         if filled_steps[step] < 2:  # fields Workday redrew or loaded late: fill the page once more
+            out.numeric |= emptied_number_boxes(errors, out.answers)
             ctx.say(f"Workday flagged {len(errors) or 'some'} field(s) on '{step}'"
                     + (": " + "; ".join(e[:80] for e in errors[:3]) if errors else "") + ". helper fills the page again.")
             continue
@@ -577,6 +594,9 @@ def _fill_step(page: Any, kind: str, step: str, ctx: FlowContext, out: FlowResul
     for round_no in range(4):
         questions, found = wp.discover(page, skip_special=kind == "experience", section=section)
         questions = [q for q in questions if q.field_name not in handled]
+        for q in questions:
+            if q.type == "text" and q.label in out.numeric:
+                q.type = "number"
         if not questions:
             break
         handled |= {q.field_name for q in questions}
@@ -597,6 +617,11 @@ def _fill_questions(page: Any, questions: list[Any], found: dict[str, Any], step
         ctx.ask_claude(answers, lambda: wp.current_step(page) != step)
     missing = []
     for a in answers:
+        if a.kind == "file" and a.key is None and "resumeAttachments" in a.field:
+            # Workday's own resume box under another heading ("Attachments", Atlanta Fed, 2026-12-01): the resume
+            if any(r.field == "workday:resume" and r.ok for r in out.results):
+                continue  # helper put it there already
+            a = a.model_copy(update={"key": "resume"})
         if a.kind == "file":
             if a.key in ("resume", "transcript", "cover_letter"):
                 out.results.append(fill_answer(page, a, found.get(a.field, wp.Found()), ctx))
@@ -613,6 +638,16 @@ def _fill_questions(page: Any, questions: list[Any], found: dict[str, Any], step
             missing.append(f"{a.label} ({result.detail})")
         ctx.pause()
     return missing
+
+
+def emptied_number_boxes(errors: list[str], answers: list[PlannedAnswer]) -> set[str]:
+    """The labels of required boxes Workday calls empty although helper typed words into them: a number box drops
+    letters, so "Negotiable" in SWIB's "What is your desired base salary?" came back empty (2026-12-01)."""
+    empty = {m.group(1).strip() for e in errors
+             for m in re.finditer(r"(?i)the field (.+?) is required and must have a value", e)}
+    return {a.label for a in answers
+            if a.label in empty and a.type == "text" and a.value is not None
+            and not re.search(r"\d", str(a.value))}
 
 
 def _upload_resume(page: Any, ctx: FlowContext) -> list[FieldResult]:

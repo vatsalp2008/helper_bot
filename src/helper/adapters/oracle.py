@@ -519,9 +519,8 @@ def _accept(box: Any) -> bool:
 def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str]) -> bool:
     before = signature(page)
     root = page.main_frame
-    questions = [q for q in generic.discover(root)
-                 if not _HONEYPOT_RE.search(f"{q.label} {q.field_name}") and not _IMPORT_RE.search(q.label)
-                 and not _locked(root, q.field_name)]
+    found = _page_questions(root)
+    questions = _fill_inline_entries(root, ctx, out, found)
     _name_phone_parts(questions)
     answers = ctx.plan(questions) if questions else []
     if answers:
@@ -531,6 +530,7 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
     out.results += _upload_documents(page, ctx, answers)
     out.results += _fill_links(page, ctx)
     out.results += _fill_history(page, ctx)
+    answers += _fill_new_fields(page, ctx, out, {q.field_name for q in found}, before)
     missing = [a for a in answers if a.required and (a.kind == "unknown" or a.value is None) and a.type != "file"]
     submit = _button(page, _SUBMIT_RE)
     nxt = _button(page, _NEXT_RE)
@@ -542,7 +542,8 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
         gaps = [g for g in _required_gaps(page) if g not in {a.label for a in missing}]
         if gaps:
             note += " These required fields look empty: " + "; ".join(gaps[:8]) + "."
-        failed = [r.label for r in out.results if not r.ok and r.field.startswith("oracle:")]
+        failed = [r.label + (f" ({r.detail})" if r.detail else "") for r in out.results
+                  if not r.ok and r.field.startswith("oracle:")]
         if failed:
             note += " helper couldn't finish: " + "; ".join(dict.fromkeys(failed[:6])) + "."
         ctx.say(f"helper stops here: review the application in the window and click '{submit['text']}' yourself "
@@ -556,6 +557,16 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
         return _hand_over(page, ctx, "these required questions need your answer in the window: "
                                      + "; ".join(a.label for a in missing[:6]) + ". Click Next when done.") == "changed"
     if nxt is None:
+        # Oracle's "Let's make this quick" (WM, 2026-12-01): a resume import, Indeed, or a link to fill the form by
+        # hand, and no Next button. helper fills it by hand, as on every other Oracle site
+        manual = page.locator("a.quick-apply-flow__manually--link")
+        try:
+            if manual.count() and manual.first.is_visible():
+                manual.first.click()
+                if _moved(page, before) == "changed":
+                    return True
+        except Exception:
+            pass
         return _hand_over(page, ctx, "helper couldn't find a Next button on this page. Go on in the window.") \
             == "changed"
     if not _click(page, nxt):
@@ -571,6 +582,94 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
         return _hand_over(page, ctx, f"Oracle still doesn't accept this page ({why}). Fix it in the window and click "
                                      "Next.") == "changed"
     return True
+
+
+def _page_questions(root: Any) -> list[Any]:
+    """The page's questions, without an open Add Experience or Add Education form's fields: those are _fill_history's
+    (WM, 2026-12-01: the page rules put his own email and phone in Supervisor Email and Phone)."""
+    found = [q for q in generic.discover(root)
+             if not _HONEYPOT_RE.search(f"{q.label} {q.field_name}") and not _IMPORT_RE.search(q.label)
+             and not _locked(root, q.field_name)]
+    kinds = _entry_kinds(root)
+    return [q for q in found if kinds.get(q.field_name) != "form"]
+
+
+# Each field's place: in an open entry form ("form"), or in a block titled Experience or Education that shows one entry
+# right on the page with no Done button ("experience", "education"; WM's quick apply, 2026-12-01)
+_ENTRY_KINDS_JS = r"""() => {
+  const out = {};
+  document.querySelectorAll('[data-helper-key]').forEach(b => {
+    const key = b.getAttribute('data-helper-key');
+    if (b.closest('[data-helper-entry-form], .standard-apply-flow-timeline-form')) { out[key] = 'form'; return; }
+    const block = b.closest('.apply-flow-block');
+    if (!block) return;
+    if (block.querySelector('button.save-btn')) { out[key] = 'form'; return; }
+    const title = ((block.querySelector('.apply-flow-block__title') || {}).innerText || '').replace(/\s+/g, ' ').trim();
+    const kind = /^(work )?experiences?\b/i.test(title) ? 'experience' : /^educations?\b/i.test(title) ? 'education' : '';
+    if (kind) out[key] = kind;
+  });
+  return out;
+}"""
+
+
+def _entry_kinds(root: Any) -> dict[str, str]:
+    try:
+        return dict(root.evaluate(_ENTRY_KINDS_JS) or {})
+    except Exception:
+        return {}
+
+
+def _fill_inline_entries(root: Any, ctx: FlowContext, out: FlowResult, questions: list[Any]) -> list[Any]:
+    """A block that shows its first Experience or Education entry right on the page gets the resume's first job or
+    school (WM's quick apply, 2026-12-01: the page rules filled it, with his email in Supervisor Email); the rest of the
+    questions are returned for the page's plan."""
+    from ..answers import PlannedAnswer
+
+    kinds = _entry_kinds(root)
+    inline = [q for q in questions if kinds.get(q.field_name) in ("experience", "education")]
+    answers = []
+    for q in inline:
+        kind = kinds[q.field_name]
+        entries = _entries(ctx, kind)
+        if not entries or generic._shown_value(root.locator(f"[data-helper-key={json.dumps(q.field_name)}]")):
+            continue
+        value = _entry_value(q.label, q.options, kind, entries[0])
+        if value is not None:
+            answers.append(PlannedAnswer(field=q.field_name, label=q.label, type=q.type, required=q.required,
+                                         options=q.options, kind="auto", value=value, confidence=1.0,
+                                         source=f"resume {kind}", searchable=q.searchable))
+    if answers:
+        out.results += generic.fill_form(root, answers, ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
+        out.answers += answers
+    return [q for q in questions if q not in inline]
+
+
+def _fill_new_fields(page: Any, ctx: FlowContext, out: FlowResult, seen: set[str], before: str) -> list[Any]:
+    """Fields Oracle shows only once others are filled: TI's address block (Address Line 1, ZIP Code, City, State,
+    County) wasn't on the page helper first read (2026-12-01). The page is read again, four times at most, and what's
+    new is planned and filled like the rest (WM, 2026-12-02: "Does that known family member work at the location..."
+    showed only after the boxes under the family-member question were filled, a third read)."""
+    root = page.main_frame
+    added: list[Any] = []
+    for _ in range(4):
+        try:
+            # uploads are _upload_documents' job: a drop zone redrawn after the resume went in isn't a new question
+            fresh = [q for q in _page_questions(root) if q.field_name not in seen and q.type != "file"]
+        except Exception:
+            return added
+        if not fresh:
+            break
+        seen |= {q.field_name for q in fresh}
+        fresh = _fill_inline_entries(root, ctx, out, fresh)
+        _name_phone_parts(fresh)
+        answers = ctx.plan(fresh)
+        if not answers:
+            continue
+        ctx.ask_claude(answers, lambda: _page_moved(page, before, ctx))
+        out.results += generic.fill_form(root, answers, ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
+        out.answers += answers
+        added += answers
+    return added
 
 
 # "Import your profile from resume" makes Oracle parse the resume into the form, over what helper typed (Vertiv,
@@ -775,6 +874,10 @@ def _entry_value(label: str, options: list[str], kind: str, entry: Any) -> Optio
     if part and re.search(r"\b(end|to|graduat|completion|finish)", t):
         return None if kind == "experience" and entry.current else _month_year(entry.end, part)
     if kind == "experience":
+        # "Supervisor Title" took the job title, and Supervisor Email his own (WM, 2026-12-01)
+        if re.search(r"\b(supervisor|manager|reference|achievements?|reasons?|responsibilit\w*|duties|salary|wages?|"
+                     r"phone|e-?mail|contact)\b", t):
+            return None
         if re.search(r"\bcurrent", t):
             return "Yes" if entry.current else "No"
         if re.search(r"\b(employer|company|organi[sz]ation)\b", t) and not re.search(r"phone|url|address|city|state|"
@@ -838,13 +941,46 @@ def _fill_entry_form(page: Any, ctx: FlowContext, kind: str, entry: Any, only_em
         save.first.click()
     except Exception as exc:
         return common.FieldResult(field, name, False, None, f"couldn't click Done: {type(exc).__name__}")
-    for _ in range(20):  # the form closes once Oracle takes the entry
+    for _ in range(40):  # the form closes once Oracle takes the entry ("Saving" can take a while)
         page.wait_for_timeout(500)
         if not root.locator(f"{_SAVE_BUTTON}:visible").count():
             return common.FieldResult(field, name, True, "added" if not only_empty else "completed")
+    try:  # the entry's own rows Oracle marks invalid, by label (WM, 2026-12-01: "1 field(s) marked invalid")
+        invalid = [x for x in form.evaluate(_INVALID_ROWS_JS) if x] if form.count() else []
+    except Exception:
+        invalid = []
     errors = common.visible_errors(form) if form.count() else []
-    why = "; ".join(errors[:3]) or ("not filled: " + "; ".join(bad[:4]) if bad else "Oracle kept the form open")
+    if DEBUG_DIR is not None and form.count():  # the form as Oracle drew it, for tuning (WM's date boxes, 2026-12-02)
+        try:
+            (DEBUG_DIR / f"oracle_entry_{kind}.html").write_text(form.evaluate("f => f.outerHTML"), encoding="utf-8")
+        except Exception:
+            pass
+    why = ("invalid: " + "; ".join(invalid[:4]) if invalid else "; ".join(errors[:3])) \
+        or ("not filled: " + "; ".join(bad[:4]) if bad else "Oracle kept the form open")
     return common.FieldResult(field, name, False, None, why)
+
+
+_INVALID_ROWS_JS = r"""f => [...f.querySelectorAll('.input-row--invalid')].map(r => {
+  const t = e => ((e || {}).innerText || '').replace(/\s+/g, ' ').trim();
+  return [t(r.querySelector('label')), t(r.querySelector('.input-row__validation, [role=alert]'))].filter(Boolean).join(': ');
+})"""
+
+
+def _cancel_form(page: Any) -> bool:
+    """Close the open entry form without saving it; True once it's gone."""
+    root = page.main_frame
+    cancel = root.locator("[data-helper-entry-form] button.cancel-btn")
+    try:
+        if not cancel.count():
+            return False
+        cancel.first.click()
+        for _ in range(10):
+            page.wait_for_timeout(300)
+            if not root.locator(f"{_SAVE_BUTTON}:visible").count():
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _open_form(page: Any) -> bool:
@@ -908,7 +1044,11 @@ def _fill_history(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
             result = _fill_entry_form(page, ctx, kind, entry, only_empty=False)
             results.append(result)
             if not result.ok:
-                return results  # the open form stays for Vatsal; adding more would pile on
+                # close it with Cancel so Education still gets added (WM, 2026-12-01: a job that wouldn't save left
+                # Education empty); a form that won't close stays for Vatsal
+                if not _cancel_form(page):
+                    return results
+                break
             ctx.pause()
     return results
 

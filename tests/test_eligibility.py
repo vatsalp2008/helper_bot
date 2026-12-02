@@ -681,6 +681,15 @@ def test_one_named_graduation_date_is_a_window() -> None:  # LexisNexis, 2026-11
     assert _grad_window(["Graduation date of May 2027, December 2027 or May 2028"])[:2] == (None, None)  # a list
 
 
+def test_a_month_of_a_year_is_a_graduation_date() -> None:  # Staples, 2026-12-01: "May of 2028" read as no window
+    from helper.eligibility import _grad_window
+
+    staples = "You must be a student graduating in May of 2028."
+    assert _grad_window([staples])[:2] == ((2028, 5), (2028, 5))
+    assert levels(check(staples, title="Supply Chain Data & AI Intern"))["grad_window"] == "blocker"
+    assert _grad_window(["graduating in Spring of 2027"])[:2] == ((2027, 3), (2027, 6))
+
+
 def test_a_month_or_seasons_list_runs_to_the_last_term() -> None:  # Voya, 2026-11-30: read as December 2026 only
     from helper.eligibility import _grad_window
 

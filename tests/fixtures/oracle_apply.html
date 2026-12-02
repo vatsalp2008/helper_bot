@@ -150,7 +150,9 @@
       <button type="button" class="apply-flow-pagination__button apply-flow-pagination__submit-button" id="go">Submit</button>`,
     done: `<h1>Thank you for applying</h1><p>Your application was submitted.</p>`,
   };
-  const order = ['email', ...(askCode ? ['code'] : []), 'contact', 'questions', 'documents', 'review', 'done'];
+  // WM (2026-12-01, #quick): "Let's make this quick" offers a resume import, Indeed, or a link to fill it by hand
+  const quick = location.hash === '#quick';
+  const order = ['email', ...(askCode ? ['code'] : []), ...(quick ? ['chooser'] : []), 'contact', 'questions', 'documents', 'review', 'done'];
   let at = 0;
   // Oracle's idle check (#idle; Ralliant and Vertiv, 2026-11-19): "Are You Still With Us?" over the page, which signs
   // the candidate out unless someone clicks Continue Working (here one second after it shows, not three minutes)
@@ -196,8 +198,16 @@
       if (e.key === 'Escape') document.querySelectorAll('#' + box.id + '-listbox').forEach(l => l.remove());
     });
   }
+  steps.chooser = `<h2>Let's make this quick</h2><p>Choose how you'd like to fill out your application form.</p>
+    <p>Drop your resume here Or <button type="button" class="quick-apply-flow-profile-import-awli__button">Upload Resume</button></p>
+    <button type="button" aria-label="Apply with Indeed">Apply with</button>
+    <div class="quick-apply-flow__manually"><span>You can also <a class="quick-apply-flow__manually--link" href="#">manually
+    fill out</a> your application.</span></div>`;
   function show(name) {
     app.innerHTML = steps[name];
+    if (name === 'chooser') document.querySelector('.quick-apply-flow__manually--link').addEventListener('click', e => {
+      e.preventDefault(); window.recorded.manually = true; at += 1; show(order[at]);
+    });
     if (location.hash === '#idle' && (name === 'questions' || name === 'review')) setTimeout(idleCheck, 1000);
     // Vatsal clicks SUBMIT a moment after helper stops there (#profile); Oracle redraws a section meanwhile (#redraw)
     if (location.hash === '#profile' && name === 'review') {
@@ -216,6 +226,18 @@
           app.prepend(heading);
         }, 1200);
       }, 300);
+    }
+    // TI (2026-12-01): the address block shows only once the phone number is in, after helper first read the page
+    if (location.hash === '#late-address' && name === 'contact') {
+      const ph = document.getElementById('ph');
+      const later = () => {
+        if (!ph.value || document.getElementById('street')) return;
+        const row = document.createElement('div');
+        row.innerHTML = '<label for="street">Address Line 1 *</label><input id="street" required aria-required="true">';
+        ph.after(row);
+      };
+      ph.addEventListener('input', later);
+      ph.addEventListener('change', later);
     }
     history.replaceState(null, '', location.pathname.replace(/\/apply\/.*$/, '/apply/' + name) + location.hash);
     const go = document.getElementById('go');
@@ -278,7 +300,7 @@
                                                          code: value('cc'), imported: document.getElementById('imp').files.length,
                                                          nationality: document.getElementById('nat').dataset.picked,
                                                          zip: document.getElementById('zip').dataset.picked,
-                                                         state: value('st')});
+                                                         state: value('st'), street: value('street')});
     if (name === 'questions') Object.assign(window.recorded, {auth: value('auth'), why: value('why'),
       hispanic: document.getElementById('dq-option-4').checked,
       races: races.filter((r, i) => document.getElementById('dq-race-' + i).checked),

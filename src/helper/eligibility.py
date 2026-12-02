@@ -123,7 +123,8 @@ _MONTH_RANGE_RE = re.compile(
 def _month_number(name: str) -> int:
     return {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10,
             "nov": 11, "dec": 12}[name[:3].lower()]
-_WHEN = rf"(?:(?:{_MONTHS})\.?\s+\d{{4}}|(?:{_SEASONS})\s+\d{{4}}|\d{{4}})"
+# "graduating in May of 2028" (Staples, 2026-12-01)
+_WHEN = rf"(?:(?:{_MONTHS})\.?\s+(?:of\s+)?\d{{4}}|(?:{_SEASONS})\s+(?:of\s+)?\d{{4}}|\d{{4}})"
 
 # CPT and OPT are acronyms: capitals only, and never "opt-in" or "opt-out" ("Many opt-in culture events across our
 # diverse community", Formlabs, 2026-11-19)
@@ -360,7 +361,7 @@ def _first_month(text: str) -> Optional[tuple[int, int]]:
 
 
 def _when_range(text: str) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
-    t = text.strip().rstrip(".,")
+    t = re.sub(r"(?i)\s+of\s+(?=\d{4}$)", " ", text.strip().rstrip(".,"))  # "May of 2028"
     my = parse_month_year(t)
     if my:
         return (my.year, my.month), (my.year, my.month)

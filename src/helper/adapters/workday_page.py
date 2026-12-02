@@ -351,7 +351,9 @@ def choose_prompt(page: Any, where: Any, terms: list[str], accept: Callable[[str
         return True, "; ".join(existing), "already chosen"
     box = where.locator("input:not([type=hidden])").first
     seen: list[str] = []  # what the last search listed, for the note when nothing matched
-    for term in [t for t in dict.fromkeys(terms) if t]:
+    for k, term in enumerate([t for t in dict.fromkeys(terms) if t]):
+        if k:  # the last search's list can stay open over the box (Blizzard, 2026-12-01): close it before clicking
+            _escape(box)
         box.click()
         box.fill("")
         box.type(term, delay=25)
@@ -402,10 +404,21 @@ def choose_prompt(page: Any, where: Any, terms: list[str], accept: Callable[[str
                 return True, chosen[-1], ""
             existing = selected_items(where)  # nothing stuck: try the next term
     box.fill("")
+    # a search that found nothing can leave its list open without Workday's list container (Blizzard, 2026-12-01: the
+    # open list covered the From year, whose click then timed out): Escape from the box closes it either way
+    _escape(box)
     _close_popup(page)
     # what the list offered, so a miss can be fixed later (Cadence's Field of Study, 2026-11-19, said only this)
     shown = f" (it listed: {'; '.join(seen[:6])})" if seen else " (the search listed nothing)"
     return False, terms[0] if terms else "", f"no search result matches '{terms[0] if terms else ''}'{shown}"
+
+
+def _escape(box: Any) -> None:
+    """Escape typed into a search box: closes its list even when it's covered (a click would time out)."""
+    try:
+        box.press("Escape", timeout=3000)
+    except Exception:
+        pass
 
 
 def _close_popup(page: Any) -> None:
@@ -782,6 +795,7 @@ def fill_education(page: Any, schools: list[SchoolEntry], pause: Callable[[], No
     used: set[str] = set()
     for n, s in enumerate(schools, 1):
         label = f"Education {n}: {s.degree}, {s.school}"
+        notes: list[str] = []
         try:
             i = _slot(page, "Education-section", "education", "schoolName", s.school, used)
             if i is None:
@@ -789,7 +803,7 @@ def fill_education(page: Any, schools: list[SchoolEntry], pause: Callable[[], No
                 continue
             used.add(i)
             base = f"education-{i}--"
-            notes, detail = [], ""
+            detail = ""
             # the box is education-N--schoolName on some sites and education-N--school on others (Visa, Analog
             # Devices, 2026-11-16: helper looked only for schoolName, typed nothing and Workday said it was empty)
             key = next((k for k in SCHOOL_KEYS if _by_id(page, base + k).count()), None)
@@ -840,8 +854,9 @@ def fill_education(page: Any, schools: list[SchoolEntry], pause: Callable[[], No
             _date_in(page, base + "lastYearAttended", s.end)
             results.append(FieldResult(f"workday:school:{n}", label, not notes, f"{_span(s.start)} to {_span(s.end)}",
                                        "; ".join(notes) or detail))
-        except Exception as exc:
-            results.append(FieldResult(f"workday:school:{n}", label, False, None, f"{type(exc).__name__}: {str(exc)[:120]}"))
+        except Exception as exc:  # what was already noted (a field of study the list lacks) stays in the message
+            results.append(FieldResult(f"workday:school:{n}", label, False, None,
+                                       "; ".join([*notes, f"{type(exc).__name__}: {str(exc)[:120]}"])))
         pause()
     if DEBUG_DIR is not None:  # the whole section as filled, to diagnose "School or University is required" later
         try:
