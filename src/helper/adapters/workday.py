@@ -204,7 +204,8 @@ def company_name(data: dict[str, Any], ref: WorkdayRef) -> str:
     # "LexisNexis Risk Solutions Inc. Company" (2026-11-30): "Company" after a legal suffix is part of the entity name
     name = re.sub(r"(?i)[,\s]+(?:Inc|LLC|Corp)\.?\s+Company$", "", name)
     for _ in range(3):
-        name = re.sub(r"[,\s]+(Inc|LLC|L\.L\.C|Ltd|Limited Partnership|Limited|Corp|Corporation|Co|N\.V|B\.V|GmbH|plc|S\.A|AG"
+        # "Piper Sandler & Co." loses "& Co." whole, never leaving "Piper Sandler &" (2026-12-02)
+        name = re.sub(r"[,\s]+(?:&\s*)?(Inc|LLC|L\.L\.C|Ltd|Limited Partnership|Limited|Corp|Corporation|Co|N\.V|B\.V|GmbH|plc|S\.A|AG"
                       r"|SE|LP|L\.P|National Association|N\.A)\.?$",  # "Fifth Third Bank, National Association"
                       "", name, flags=re.I).strip(" ,.")
         name = re.sub(r"\s+(US|USA|U\.S\.|America|Americas|North America)$", "", name).strip(" ,.")

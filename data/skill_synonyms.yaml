@@ -955,3 +955,31 @@ synonyms:
       - "echocoach Key Metrics: 6-day solo hackathon build"
     approved: true
     note: Added 2026-12-02 for The Walt Disney Company's Software Engineering Intern, Summer 2027 (Disney Experiences, Emerging Technology) ("hardware development, and rapid prototyping"; "You're an enthusiastic prototyper"). Fast software builds of his own; no hardware prototyping (Raspberry Pi, Arduino, soldering, 3D printing).
+
+  - term: Statistical Inference
+    evidence:
+      - "experimentiq: statistical engine with power analysis, Welch's t-test, Mann-Whitney U, CUPED, sequential testing (O'Brien-Fleming) and DiD/PSM via DoWhy/EconML"
+      - "echocoach: statistical significance testing (t-tests with p-values) rather than just comparing means, distinguishing real effects from noise (+1.3 actionability at p < 0.01; tone p = 0.06 reported as borderline)"
+      - "housing_price: R-based statistical validation of an ensemble regression model"
+      - "already claimable: Causal Inference; already approved: Hypothesis Testing, Statistical Analysis, Statistical Modeling"
+    approved: true
+    note: Added 2026-12-02 for The Hartford's Intern, Model & AI Risk Management ("Experience with statistical modeling, statistical inference, or machine learning using Python"; "Apply statistical analysis and inference to assess model behavior"). Tests and estimates on his own experiments, models and evaluations.
+
+  - term: Model Validation
+    evidence:
+      - "housing_price: ensemble regression with hyperparameter tuning/cross-validation, plus R-based statistical validation (R² 0.82 on 50,000+ property records)"
+      - "traffic_accident: leakage detection in preprocessing, 3 baselines benchmarked, XGBoost tuned via GridSearchCV (ROC-AUC 0.818), SHAP explainability, geographic heatmap validated against WSDOT data"
+      - "investment_prediction: 68% directional accuracy with robust backtesting across market conditions"
+      - "forum: backtest harness against resolved WA ballot measures (I-1631, I-1639) with Brier scores, MAE and per-segment error"
+      - "echocoach: LLM-as-judge evaluation harness with a labeled test set and statistical significance testing; already approved: Model Evaluation"
+    approved: true
+    note: Added 2026-12-02 for The Hartford's Intern, Model & AI Risk Management ("Assist with the review and validation of statistical, actuarial, machine learning, and AI models"). Validation of his own models (cross-validation, backtests, statistical checks, comparison with outside data); no independent model risk validation work for a regulated firm.
+
+  - term: AI Automation
+    evidence:
+      - "swarm: asynchronous, parallel AI agent platform whose specialized agents (Bees) run tasks in isolated browser sandboxes with human review gates (<$5 per 12-agent task)"
+      - "ai_agent_discovery: multi-agent workflow orchestration via n8n for automated data collection on 100+ AI agents"
+      - "themanager: 7-agent AI pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turning specs into executable code; Gemma 4 ingests PRDs/SRS and auto-generates kanban boards with structured user stories"
+      - "already approved: Workflow Automation, Business Process Automation, Coding Agents"
+    approved: true
+    note: Added 2026-12-02 for T-Mobile's Summer 2027 Software Engineering Internship (Digital Fraud Protection Service, Overland Park) ("The intern will contribute to fraud-related projects, AI automation, and operational improvements"). Automation built from AI agents and LLM pipelines in his own projects; no fraud or security operations automation.

@@ -475,7 +475,8 @@ def fill_education(root: Any, schools: Union[list[Any], Callable[[], list[Any]]]
     """The form's Education section (the job's data says "education_required" or "education_optional"): one entry per
     school in the profile, with school, degree, discipline and start and end month and year. Lucid's five forms had a
     required one (2026-11-19); helper left it empty and every submit stopped there. Forms without it are left alone."""
-    from .workday_page import degree_score, school_score, school_search_terms, study_score, study_search_terms
+    from .workday_page import (degree_score, school_score, school_search_terms, study_fallback, study_score,
+                               study_search_terms)
     from ..answers import match_option
 
     if not root.locator("#school--0").count():
@@ -514,15 +515,23 @@ def fill_education(root: Any, schools: Union[list[Any], Callable[[], list[Any]]]
                 if not ok:
                     problems.append(f"degree: {chosen}")
             if s.field_of_study and root.locator(f"#discipline--{i}").count():
-                # the field's own name, else its broader field: Greenhouse's list has no "Computer Engineering", only
-                # "Engineering" (Lucid, 2026-11-19), which is still true of his Bachelor of Engineering
+                # the field's own name; else Computer Science for Computer Engineering (Vatsal, 2026-12-02); else its
+                # broader field: Greenhouse's list had no "Computer Engineering", only "Engineering" (Lucid,
+                # 2026-11-19), which is still true of his Bachelor of Engineering
                 head = s.field_of_study.split()[-1].lower()
-
-                def fits(t: str) -> float:
-                    return max(study_score(s.field_of_study, t), 0.86 if t.strip().lower() == head else 0.0)
-                for term in study_search_terms(s.field_of_study):
-                    ok, chosen = choose_option(root, f"discipline--{i}", s.field_of_study, search=term, score=fits,
-                                               threshold=0.85)
+                field = s.field_of_study
+                other = study_fallback(field)
+                tries: list[tuple[str, Callable[[str], float]]] = [(field, lambda t: study_score(field, t))]
+                if other:
+                    tries.append((other, lambda t: study_score(other, t)))  # type: ignore[arg-type]
+                tries.append((field, lambda t: 0.86 if t.strip().lower() == head else 0.0))
+                ok, chosen = False, ""
+                for name, fits in tries:
+                    for term in study_search_terms(name):
+                        ok, chosen = choose_option(root, f"discipline--{i}", name, search=term, score=fits,
+                                                   threshold=0.85)
+                        if ok:
+                            break
                     if ok:
                         break
                 if not ok:

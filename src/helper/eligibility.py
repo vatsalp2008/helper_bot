@@ -22,6 +22,7 @@ from pydantic import Field
 from .ats import detect_ats, job_id_from_url, normalize_url
 from .companies import contains_word, norm_title, same_company
 from .dates import parse_month_year
+from .htmltext import plain_spaces
 from .keywords import Keywords
 from .models import Cap, CapsFile, Config, Job, Profile, StrictModel
 
@@ -163,6 +164,16 @@ _EXCLUSION_RES = [
                rf"e\.g\.)[^\n]{{0,80}}?\b{_VISA}\b[^\n]{{0,60}}?\b(?:(?:will|would|shall)\s+not\s+be\s+considered|"
                rf"won't be considered|cannot be considered|(?:are|is)\s+(?:not|in)eligible|not eligible)\b"),
 ]
+# "Work visa sponsorship is not available for this role. This includes participation in Curricular Practical Training
+# (CPT), Optional Practical Training (OPT), and F-1 Visa programs." (CVS Health, 2026-12-02): the next sentence names
+# CPT/OPT as part of what isn't offered. Only a sentence that withholds sponsorship counts, never "must be authorized"
+_SPONSORSHIP_WITHHELD_RE = re.compile(
+    r"(?i)\bsponsorship\b[^.\n]{0,40}?\b(?:is|are)\s+(?:not\s+|un)(?:available|offered|provided|supported)\b"
+    r"|\b(?:will not|won't|cannot|can't|do not|does not|not able to|unable to)\s+(?:offer|provide|support|sponsor)\b"
+    r"[^.\n]{0,40}?\b(?:sponsorship|visas?)\b|\bno (?:work |employment )?(?:visa |immigration )?sponsorship\b")
+_INCLUDES_VISA_RE = re.compile(
+    rf"(?i)^(?:this|that)\s+(?:also\s+)?(?:includes?|applies to|extends to)\b[^.\n]{{0,80}}?\b{_VISA}\b"
+    r"(?![^.\n]{0,40}?\b(?:welcome|are eligible|is eligible|encouraged)\b)")
 _VISA_POSITIVE_RE = re.compile(rf"(?i)\b{_VISA}\b[^.\n]{{0,60}}?\b(?:welcome|are eligible|is eligible|encouraged|supported)\b")
 _CPT_OPT_RE = re.compile(rf"\b{_CPT_OPT}\b|(?i:\b(?:curricular|optional) practical training\b)")
 _NO_SPONSOR_RE = re.compile(
@@ -332,7 +343,7 @@ _ABBREV_END = re.compile(r"(?i)(?:\bU\.S|\bU\.K|\be\.g|\bi\.e|\bInc|\bLtd|\bCorp
 
 def _sentences(text: str) -> list[str]:
     out: list[str] = []
-    for line in text.splitlines():
+    for line in plain_spaces(text).splitlines():  # a pasted posting keeps its no-break spaces too
         line = line.strip().lstrip("-•*·▪◦ \t").strip()
         if not line:
             continue
@@ -386,8 +397,10 @@ def _when_range(text: str) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
 _SEASON_LIST = rf"(?:{_SEASONS})(?:\s*/\s*(?:{_SEASONS}))*\s+\d{{4}}"
 
 
-def _grad_window(sentences: list[str]) -> tuple[Optional[tuple[int, int]], Optional[tuple[int, int]], list[str]]:
-    """Lower and upper bounds on the graduation date the posting asks for, with the sentences that say so."""
+def _grad_window(sentences: list[str], today: Optional[date] = None
+                 ) -> tuple[Optional[tuple[int, int]], Optional[tuple[int, int]], list[str]]:
+    """Lower and upper bounds on the graduation date the posting asks for, with the sentences that say so. A window
+    counted in months from now ("within the next 12-24 months") needs today."""
     lower: Optional[tuple[int, int]] = None
     upper: Optional[tuple[int, int]] = None
     evidence = []
@@ -454,6 +467,19 @@ def _grad_window(sentences: list[str]) -> tuple[Optional[tuple[int, int]], Optio
                 lower = max(lower, r[0]) if lower else r[0]
                 upper = min(upper, r[1]) if upper else r[1]
                 found = True
+        if not found and today is not None:
+            # "Expected graduation date within the next 12-24 months" (Intel, 2026-12-02): counted from today, so May
+            # 2027 is too soon and December 2027 fits; "within the next 12 months" is only an upper bound
+            m = re.search(r"(?i)\bwithin\s+(?:the\s+)?(?:next\s+)?(\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}))?\s+months\b", s)
+            if m:
+                now = (today.year, today.month)
+                near, far = (int(m.group(1)), int(m.group(2))) if m.group(2) else (None, int(m.group(1)))
+                if near is not None:
+                    lo = _months_later(now, near)
+                    lower = max(lower, lo) if lower else lo
+                hi = _months_later(now, far)
+                upper = min(upper, hi) if upper else hi
+                found = True
         if not found:
             # Longest phrases first: "before or in June 2027" is an upper bound, not "in June 2027".
             for m in re.finditer(rf"(?i)\b(before or (?:in|by|on)|on or before|by or before|no later than|prior to"
@@ -502,6 +528,11 @@ def _month_before(ym: tuple[int, int]) -> tuple[int, int]:
 def _month_after(ym: tuple[int, int]) -> tuple[int, int]:
     y, m = ym
     return (y + 1, 1) if m == 12 else (y, m + 1)
+
+
+def _months_later(ym: tuple[int, int], n: int) -> tuple[int, int]:
+    y, m = divmod(ym[0] * 12 + ym[1] - 1 + n, 12)
+    return y, m + 1
 
 
 def _fmt(ym: tuple[int, int]) -> str:
@@ -717,6 +748,8 @@ def check_eligibility(
 
     # 1. Work authorization.
     excluded = _matching(sentences, *_EXCLUSION_RES)
+    excluded += [_quote(f"{a} {b}") for a, b in zip(sentences, sentences[1:])
+                 if _SPONSORSHIP_WITHHELD_RE.search(a) and _INCLUDES_VISA_RE.search(b)]
     if excluded:
         flag("visa_excluded", "blocker", "The posting names F-1, OPT or CPT candidates as ineligible.", excluded)
     else:
@@ -817,7 +850,7 @@ def check_eligibility(
         kind = "co-op" if employment == "co_op" else "internship"
         flag("term_after_graduation", "blocker", f"It's a {t_season.title()} {t_year} {kind}, after you graduate "
              f"({cfg.alt_grad_date} at the latest).", [_quote(job.role_title)])
-    grad_date, grad_reason, grad_flags = _choose_grad_date(cfg, sentences, employment, season, season_year)
+    grad_date, grad_reason, grad_flags = _choose_grad_date(cfg, sentences, employment, season, season_year, today)
     flags.extend(grad_flags)
 
     # 5. Location.
@@ -904,7 +937,7 @@ def check_eligibility(
 
 
 def _choose_grad_date(cfg: Config, sentences: list[str], employment: Employment, season: Optional[str],
-                      season_year: Optional[int]) -> tuple[str, str, list[Flag]]:
+                      season_year: Optional[int], today: Optional[date] = None) -> tuple[str, str, list[Flag]]:
     """Spec 8 item 4: May 2027 by default; December 2027 when the posting's window or a returning-to-school rule
     needs it; May 2027 when a full-time start date needs it."""
     default, alt = cfg.default_grad_date, cfg.alt_grad_date
@@ -913,7 +946,7 @@ def _choose_grad_date(cfg: Config, sentences: list[str], employment: Employment,
     reasons: list[str] = []
     flags: list[Flag] = []
 
-    lower, upper, evidence = _grad_window(sentences)
+    lower, upper, evidence = _grad_window(sentences, today)
     if lower or upper:
         fits = [d for d in allowed if (not lower or (options[d].year, options[d].month) >= lower)  # type: ignore[union-attr]
                 and (not upper or (options[d].year, options[d].month) <= upper)]  # type: ignore[union-attr]

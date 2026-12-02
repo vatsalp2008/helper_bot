@@ -865,7 +865,7 @@ def _place(location: Optional[str]) -> dict[str, str]:
 
 def _entry_value(label: str, options: list[str], kind: str, entry: Any) -> Optional[str]:
     """The value an Oracle entry form's field takes from a resume job (WorkEntry) or a school (SchoolEntry)."""
-    from .workday_page import degree_score
+    from .workday_page import degree_score, study_fallback, study_score
 
     t = " ".join(label.lower().split())
     part = "month" if re.search(r"\bmonth\b", t) else "year" if re.search(r"\byear\b", t) else None
@@ -898,6 +898,11 @@ def _entry_value(label: str, options: list[str], kind: str, entry: Any) -> Optio
     if re.search(r"\b(school|institution|university|college)\b", t):
         return entry.school
     if re.search(r"\b(major|field of study|area of study|discipline|concentration|specialization)\b", t):
+        if options and entry.field_of_study:  # a list: his field, else Computer Science (Vatsal, 2026-12-02)
+            for name in (entry.field_of_study, study_fallback(entry.field_of_study)):
+                best = max(options, key=lambda o: study_score(name, o)) if name else None
+                if best and study_score(name, best) >= 0.85:  # type: ignore[arg-type]
+                    return best
         return entry.field_of_study
     return None
 

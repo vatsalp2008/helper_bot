@@ -52,6 +52,9 @@ def test_links() -> None:
     assert site.account_key == "wd1.myworkdaysite.com/recruiting/snapchat/"
     assert wd.parse_ref("https://adobe.wd5.myworkdayjobs.com/en-US/external_experienced") is None
     assert detect_ats(SITE_URL) == "workday" and job_id_from_url(URL) == "r173462"
+    assert job_id_from_url("https://moog.wd5.myworkdayjobs.com/moog_external_career_site/job/Buffalo-NY/"
+                           "Intern--IT-Computer-Science---Data-Analytics_R-26-21766") == "r-26-21766"  # 2026-12-02
+    assert job_id_from_url("https://acme.wd1.myworkdayjobs.com/External/job/X/Intern_REQ-2026-2559-1?src=x") == "req-2026-2559"
     assert normalize_url(URL + "/apply/applyManually") == normalize_url(URL)
     assert adapter_for(URL) is wd and adapter_for(SITE_URL) is wd
     assert wd.is_workday_host(URL) and not wd.is_workday_host("https://evil.example.com/myworkdayjobs.com")
@@ -125,6 +128,7 @@ def test_hyphen_host_reads_the_underscore_tenant() -> None:  # 2026-11-30: Salli
     ("USA Thornton Tomasetti, Inc.", "Thornton Tomasetti"), ("USA Truck", "USA Truck"),  # 2026-11-30
     ("06F Federal Reserve Bank of Atlanta", "Federal Reserve Bank of Atlanta"),  # a code with a letter (2026-12-01)
     ("3D Systems", "3D Systems"),
+    ("Piper Sandler & Co.", "Piper Sandler"), ("Procter & Gamble Co.", "Procter & Gamble"),  # 2026-12-02
 ])
 def test_company_names(name: str, expected: str) -> None:
     ref = wd.parse_ref(URL)
@@ -545,6 +549,25 @@ def test_field_of_study_tries_a_shorter_search_and_says_what_the_list_showed(bro
     ok, _, why = wp.choose_prompt(page, box, wp.study_search_terms("Computer Science"), accept, threshold=0.85,
                                   keep_existing=False)
     assert not ok and why.endswith("(the search listed nothing)")
+    page.close()
+
+
+def test_a_field_of_study_missing_from_the_list_takes_computer_science(browser: Any) -> None:
+    # The Hartford (2026-12-02): no "Computer Engineering" on its list, and Workday refused My Experience. Vatsal: "in
+    # case there is no field such as computer engineering go with computer science"
+    from helper.dates import MonthYear
+    assert wp.study_fallback("Computer Engineering") == "Computer Science" and wp.study_fallback("Mathematics") is None
+    fixture = (FIXTURES / "workday_mock_education.html").read_text(encoding="utf-8")
+    listed = 'data-choices="Computer Science|Computer Engineering|Computer and Information Science"'
+    page = browser.new_page()
+    page.set_content(fixture.replace(listed, 'data-choices="Chemical Engineering|Civil Engineering|Computer Science|'
+                                             'Electrical Engineering|Engineering General"'))
+    school = wp.SchoolEntry("University of Mumbai", "Bachelor of Engineering", "Computer Engineering",
+                            MonthYear(2021, 8), MonthYear(2025, 5))
+    results = wp.fill_education(page, [school], lambda: None)
+    assert results[0].ok, results[0].detail
+    assert wp.selected_items(page.locator("[data-automation-id=formField-fieldOfStudy]").first) == ["Computer Science"]
+    assert "'Computer Engineering' isn't on this site's list, so Computer Science" in results[0].detail
     page.close()
 
 

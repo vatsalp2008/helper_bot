@@ -10,9 +10,10 @@ A GPA question is never filled (rule 3): required ones pause the run.
 
 from __future__ import annotations
 
+import calendar
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Literal, Optional
 
 from pydantic import Field
@@ -170,6 +171,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                     r"|^\W*(hire|end|termination|separation|rehire) date (with|at)\b", 0.9),
     ("if_yes_na", r"^\W*if (yes|so|you answered yes)\b(?=.*\b(n/?a|not applicable)\b)"
                   r"(?=.*\b(individual|relationship|relative|official|institution|person|family)\b)", 0.9),
+    # "Do you or any member(s) of your Immediate Family have a Direct Interest in any business that Competes with or is
+    # a Supplier or customer of Insulet?" (2026-12-02): No, like his other conflict-of-interest answers
+    ("conflict_interest", r"\b(direct|financial|economic|ownership|material)\s+interest\b.{0,80}\b(compet\w*|"
+                          r"suppliers?|vendors?|customers?|clients?)\b", 0.9),
     ("relatives_officials", r"\b(relatives?|family members?|immediate family|related to|close (personal )?(relationship|"
                             r"associate))\b.{0,120}\b(public officials?|government officials?|politically exposed|"
                             r"senior (level|commercial) (persons?|figures?)|senior executives?|c-?suite|"
@@ -315,13 +320,22 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                           r"|\bare you a current (employee|contractor|consultant)\b"
                           # "Are you currently an employee of this company?" (Toro, 2026-11-23)
                           r"|\bare you (currently|now) an? (employee|contractor|consultant)\b"
+                          # "Are you currently an active Contractor/Consultant (Contingent Worker) with Insulet"
+                          r"|\bare you (currently|now) an? (active |current )?(contractor|consultant|contingent)\b"
+                          # "Are you or have you in the past been a contingent work or contractor for GLOBAL
+                          # FOUNDRIES?" (GlobalFoundries, 2026-12-02)
+                          r"|\bhave you\b.{0,25}\bbeen an? (contingent|contractor|consultant)\b"
                           # "Have you worked at AppLovin or any of its affiliates before?" (Wurl, 2026-11-20); never
                           # "worked with" (a skill: "Have you worked with Python before?")
                           r"|\bhave you (ever )?(worked|been employed)\s+(at|for|by)\b.{0,80}\bbefore\b", 0.9),
     # "Have you ever applied for a position at a Ryan entity?", "Have you previously applied for a position at Cboe
     # and/or Bats Global Markets?" (2026-11-24): the tracker knows
     ("applied_before", r"\b(ever|previously|before|already)\b.{0,20}\b(applied|submitted an application)\b"
-                       r"|\b(applied|submitted an application)\b.{0,80}\b(before|previously|in the past)\b", 0.9),
+                       r"|\b(applied|submitted an application)\b.{0,80}\b(before|previously|in the past)\b"
+                       # "Have you applied to GLOBAL FOUNDRIES within the past 6 months?" (GlobalFoundries,
+                       # 2026-12-02): the tracker's dates decide
+                       r"|\b(applied|submitted an application)\b.{0,80}\b(within|in|during|over) the (past|last|previous)\b",
+     0.9),
     ("major", r"\bmajor\b(?! life)|\bdiscipline\b|\bfield of study\b|\barea of study\b", 0.9),  # not "major life activities"
     # "What is the highest level of education you have completed?" (Scout Motors, 2026-11-18): the finished degree
     # (Bachelor's), not the Master's still in progress. Before the general degree rule.
@@ -519,8 +533,10 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             continue  # "Please provide WM Employee Name and Location (or City/State)" isn't his city (WM, 2026-12-01)
         if key == "email" and q.options:  # a choice that mentions an email address isn't the email box: "...email
             continue  # Careers@Trimble.com" (Trimble's AI consent) and "your work email address" (Atlanta Fed), 2026-12-01
-        if key in ("phone", "email") and q.type == "boolean":  # a tick box that mentions his number isn't the number:
-            continue  # "...via WhatsApp using the mobile phone number associated with my application" (Disney, 2026-12-02)
+        if key in ("phone", "email") and (q.type == "boolean" or q.options):  # a tick box or choice that mentions his
+            # number isn't the number: "...via WhatsApp using the mobile phone number associated with my application"
+            # (Disney, 2026-12-02); "a device with a camera and microphone (computer, tablet or mobile phone)?" Yes/No
+            continue  # (Piper Sandler's HireVue question, 2026-12-02: "Yes" became an empty phone number)
         if key in _FILE_KEYS and q.options:  # a choice naming the resume isn't the upload: "I confirm the information
             continue  # in my application and resume is true... Yes/No" was left empty as a file (Scout, 2026-11-18)
         if q.type == "date" and key not in _DATE_KEYS:  # only a date goes into a date box: "Yes" and "Master of
@@ -566,6 +582,7 @@ class AnswerContext:
     grades: dict[str, str] = field(default_factory=dict)  # school -> GPA, from data/grades.yaml (forms only, rule 3)
     today: Optional[date] = None  # tests pin it; otherwise the real date
     applied_at_company: Optional[int] = None  # sent applications at this company in the tracker; None = not looked up
+    applied_dates_at_company: Optional[list[str]] = None  # their dates (YYYY-MM-DD, "" unknown); None = not looked up
 
 
 @dataclass
@@ -635,6 +652,9 @@ def posted_pay(text: str) -> Optional[Pay]:
         period = _pay_period(_own_line(text, m.start(), m.end()), low) or _pay_period(around, low)
         if period is None:
             continue  # a fee or a bonus, not a pay range
+        if period == "year" and high < 200:
+            # "the annual base salary range for this role is $25.00 - $34.00" is an hourly rate (Insulet, 2026-12-02)
+            period = "hour"
         if period == "hour" and low >= 500 or period == "year" and low < 1000:
             continue
         return Pay(low, high, period)
@@ -751,6 +771,29 @@ def work_country(text: str) -> Optional[str]:
     if not m or re.search(r"\bUnited States\b|\bU\.S\.(A\.)?|\bUSA?\b|\bAmerica\b", text):
         return None
     return _OTHER_COUNTRIES[m.group(1).lower()]
+
+
+_COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                "ten": 10, "eleven": 11, "twelve": 12, "eighteen": 18, "twenty-four": 24}
+
+
+def window_start(text: str, today: date) -> tuple[bool, Optional[date]]:
+    """A question's look-back window: "within the past 6 months" -> (True, the day 6 months before today). "in the last
+    year" counts as one year. (True, None) when there is a window but its length can't be read; (False, None) when the
+    question names no window."""
+    m = re.search(r"(?i)\b(?:within|in|during|over) the (?:past|last|previous)\s+(?:([\w-]+)\s+)?(day|week|month|year)s?\b",
+                  text)
+    if not m:
+        return False, None
+    word = (m.group(1) or "1").lower()
+    n = int(word) if word.isdigit() else _COUNT_WORDS.get(word)
+    if not n:
+        return True, None
+    unit = m.group(2).lower()
+    if unit in ("day", "week"):
+        return True, today - timedelta(days=n * (7 if unit == "week" else 1))
+    year, month = divmod(today.year * 12 + today.month - 1 - n * (12 if unit == "year" else 1), 12)
+    return True, date(year, month + 1, min(today.day, calendar.monthrange(year, month + 1)[1]))
 
 
 # One school named in a question: "University of Pennsylvania", "Purdue University", "UPenn", "Penn Engineering".
@@ -1061,12 +1104,20 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         # in the local currency of the job's location?" dropped "Negotiable" and stayed required (2026-11-30)
         if (q.type == "number" or re.search(r"(?i)\bnumbers? only\b|\bdigits only\b|\bnumeric\b|\bcurrency\b|"
                                             r"\bamount\b|\bUSD\b|\$", q.label)) and t2.salary_number.value:
+            if re.search(r"(?i)hour|month", q.label):  # his number is a year: an hourly box gets it per hour
+                number = float(re.sub(r"[^\d.]", "", str(t2.salary_number.value)) or 0)
+                if number:
+                    return Value(salary_answer(q, Pay(number, number, "year")), "salary_number, per hour or month")
             return tier2(t2.salary_number, "salary_number")
         return tier2(t2.salary_expectation, "salary_expectation")
     if key == "employment_restrictions":
         return tier2(t2.employment_restrictions, "employment_restrictions")
-    if key == "relatives_officials":  # Vatsal, 2026-12-01: "for questions like this the answer stays no"
-        why = "rule: no relatives who are public officials or senior executives (Vatsal, 2026-12-01)"
+    if key in ("relatives_officials", "conflict_interest"):  # Vatsal, 2026-12-01: "for questions like this the
+        # answer stays no"
+        why = ("rule: no relatives who are public officials or senior executives (Vatsal, 2026-12-01)"
+               if key == "relatives_officials" else
+               "rule: no business interests in the company's competitors, suppliers or customers (as his Robinhood "
+               "conflict-of-interest answer, 2026-12-01)")
         if q.options:
             no = [o for o in q.options if re.search(r"(?i)^\W*(no|none|n/?a)\b", o)]
             return Value(no[0], why) if no else Value(None, why, note="no 'No' choice to pick")
@@ -1193,7 +1244,18 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                      aliases=("i have not", "have not worked", "never worked", "never been employed", "none of the above",
                               "never"))  # "Never been a contractor or an employee" (Lucid, 2026-11-19)
     if key == "applied_before":
-        if ctx.applied_at_company is None:
+        windowed, start = window_start(q.label, ctx.today or date.today())
+        if windowed and start and ctx.applied_dates_at_company is not None:
+            since = start.isoformat()
+            recent = [d for d in ctx.applied_dates_at_company if d and d[:10] >= since]
+            if recent:
+                return Value("Yes", f"tracker: {len(recent)} application(s) at {ctx.job.company} since {since}",
+                             confidence=1.0)
+            if any(not d for d in ctx.applied_dates_at_company):
+                return Value(None, "tracker", note="an earlier application here has no date: answer it yourself")
+            return Value("No", f"tracker: no application at {ctx.job.company} since {since}", confidence=1.0)
+        # not looked up, or earlier applications whose dates can't be checked against the window
+        if ctx.applied_at_company is None or (windowed and ctx.applied_at_company):
             return Value(None, "tracker")
         if ctx.applied_at_company:
             return Value("Yes", f"tracker: {ctx.applied_at_company} earlier application(s) at {ctx.job.company}",
@@ -1300,7 +1362,7 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
                 answers.append(PlannedAnswer(**base, kind=kind, note="no profile value matches this question"))
                 continue
         value = value_for(key, q, ctx)
-        planned = _decide(q, value, label_conf, cfg)
+        planned = _decide(q, value, label_conf, cfg, key)
         answers.append(PlannedAnswer(**base, **planned))
     _generic_uploads(answers, questions, ctx)
     _split_street(answers, ctx)
@@ -1477,7 +1539,13 @@ def _split_street(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
                 a.value = street
 
 
-def _decide(q: FormQuestion, value: Value, label_conf: float, cfg: Config) -> dict[str, object]:
+# profile values that stay out of helper's messages and notes (Disney's refill printed his phone number, 2026-12-02)
+PRIVATE_KEYS = frozenset({"phone", "email", "address_street", "address_line2", "address_full", "address_zip",
+                          "address_county", "citizenship_country", "nuid", "gpa", "birth_date"})
+
+
+def _decide(q: FormQuestion, value: Value, label_conf: float, cfg: Config,
+            key: Optional[str] = None) -> dict[str, object]:
     if value.text is None:
         return {"kind": "unknown" if q.required else "skip", "note": value.note or "no value in your profile",
                 "source": value.source}
@@ -1518,7 +1586,8 @@ def _decide(q: FormQuestion, value: Value, label_conf: float, cfg: Config) -> di
                 best, score = other, 0.7
         if best is None or score < cfg.match_ask_threshold:
             return {"kind": "unknown" if q.required else "skip", "source": value.source,
-                    "note": f"no option fits '{value.text}'", "confidence": round(score, 3)}
+                    "note": f"no option fits your {key.replace('_', ' ')}" if key in PRIVATE_KEYS
+                    else f"no option fits '{value.text}'", "confidence": round(score, 3)}
         text, match_conf = best, score
     elif q.type == "textarea" and len(text) < 3 and text.strip().upper() not in ("NA", "N/A"):  # "put NA" (BorgWarner)
         return {"kind": "unknown" if q.required else "skip", "source": value.source, "note": "needs a written answer"}

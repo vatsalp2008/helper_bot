@@ -134,6 +134,11 @@ def test_lever_ashby_smartrecruiters_and_workday_feeds() -> None:
     assert workday_req("/job/Fort-Belvoir-VA/Cybersecurity-Intern_R-00197087") == "r-00197087"
     assert workday_req("/job/CAD-Remote--ON/Full-stack-AI-Developer-Intern_JR-045796") == "jr-045796"
     assert workday_req("/job/X/Data-Intern_R12345-1") == "r12345"
+    # an id with two dashed parts keeps both; only a 1 or 2 digit repost suffix goes (Moog, Direct Supply, 2026-12-02)
+    assert workday_req("/job/Buffalo-NY/Intern--IT-Computer-Science---Data-Analytics_R-26-21766") == "r-26-21766"
+    assert workday_req("/job/Milwaukee-WI/Software-Engineer-Intern_REQ-2026-2559") == "req-2026-2559"
+    assert workday_req("/job/X/Robotics-Intern_202611-129832") == "202611-129832"
+    assert workday_req("/job/X/Data-Intern_R-26-21766-2") == "r-26-21766"
 
 
 ROW = ('<tr>\n<td><strong><a href="https://simplify.jobs/c/Acme">Acme</a></strong></td>\n<td>Software Engineer Intern'

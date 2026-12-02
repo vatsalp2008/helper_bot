@@ -48,7 +48,8 @@ _JOB_ID_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("greenhouse", re.compile(r"[?&](?:token|gh_jid)=(\d+)")),
     ("lever", re.compile(r"lever\.co/[^/]+/([0-9a-f-]{36})", re.I)),
     ("ashby", re.compile(r"ashbyhq\.com/[^/]+/([0-9a-f-]{36})", re.I)),
-    ("workday", re.compile(r"/job/(?:[^/]+/)*[^/]*?_([A-Za-z]*-?\d[\w-]*?)(?:-\d+)?(?:/|$|\?)")),
+    # a 1 or 2 digit repost suffix is dropped, never the id's own part ("_R-26-21766", 2026-12-02; see find.workday_req)
+    ("workday", re.compile(r"/job/(?:[^/]+/)*[^/]*?_([A-Za-z]*-?\d[\w-]*?)(?:-\d{1,2})?(?:/|$|\?)")),
     ("smartrecruiters", re.compile(r"smartrecruiters\.com/[^/]+/(\d{6,})")),
     ("icims", re.compile(r"/jobs/(\d+)/")),
 ]

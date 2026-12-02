@@ -571,3 +571,16 @@ def test_supervisor_and_reason_boxes_take_nothing_from_the_job() -> None:
         assert oracle._entry_value(label, [], "experience", job) is None, label
     assert oracle._entry_value("Job Title", [], "experience", job) == "Teaching Assistant"
     assert oracle._entry_value("Employer Name", [], "experience", job) == "Example University"
+
+
+def test_a_field_of_study_list_without_his_field_takes_computer_science() -> None:  # Vatsal, 2026-12-02
+    from helper.adapters.workday_page import SchoolEntry
+    from helper.dates import MonthYear
+
+    school = SchoolEntry("University of Mumbai", "Bachelor of Engineering", "Computer Engineering",
+                         MonthYear(2021, 8), MonthYear(2025, 5))
+    assert oracle._entry_value("Field of Study", ["Computer Science", "Electrical Engineering"], "education",
+                               school) == "Computer Science"
+    assert oracle._entry_value("Major", ["Computer Engineering", "Computer Science"], "education",
+                               school) == "Computer Engineering"
+    assert oracle._entry_value("Field of Study", [], "education", school) == "Computer Engineering"  # a text box

@@ -19,7 +19,8 @@ from urllib.parse import urlparse
 from pydantic import ValidationError
 
 from .adapters.common import asks_for_emailed_code, visible_errors
-from .answers import NOTE_STYLE, AnswerContext, AnswerPlan, PlannedAnswer, format_plan, match_option, plan_answers
+from .answers import (NOTE_STYLE, PRIVATE_KEYS, AnswerContext, AnswerPlan, PlannedAnswer, format_plan, match_option,
+                      plan_answers)
 from .autosubmit import (REVIEW_ONLY, SECTION_ENTRIES, Gate, blockers, clean_review_runs, record_fill_run,
                          run_problems, site_kind)
 from .browser import browser_session, captcha_visible, make_pause
@@ -87,6 +88,7 @@ def _context(paths: Paths, cfg: Config, run_id: str, job: Job) -> AnswerContext:
     except ValidationError as exc:
         raise HelperError(f"data/profile.yaml needs these filled in before helper can plan form answers (see data/profile.example.yaml):\n{problems(exc)}") from None
     master = load_context(paths, cfg, run).master
+    sent = _sent_at(paths, cfg, job.company, run_id)
     return AnswerContext(
         profile=profile, cfg=cfg, job=job, grad_date=run.grad_date,
         employment=eligibility.get("employment", "unknown"), season=eligibility.get("season"),
@@ -95,16 +97,18 @@ def _context(paths: Paths, cfg: Config, run_id: str, job: Job) -> AnswerContext:
         internships_done=sum(1 for e in master.experience if re.search(r"(?i)\bintern(ship)?\b", e.name or "")),
         projects_done=len(master.projects),
         documents={**documents(paths, profile), **_letter_documents(paths, state.options)},
-        grades=grades(paths), applied_at_company=_sent_at(paths, cfg, job.company, run_id),
+        grades=grades(paths), applied_at_company=len(sent), applied_dates_at_company=sent,
     )
 
 
-def _sent_at(paths: Paths, cfg: Config, company: str, run_id: str) -> int:
-    """Sent applications at this company in the tracker, this run's own left out."""
+def _sent_at(paths: Paths, cfg: Config, company: str, run_id: str) -> list[str]:
+    """The dates (YYYY-MM-DD, "" when unknown) of the sent applications at this company in the tracker, this run's own
+    left out."""
     from .companies import same_company
     from .eligibility import IN_PROGRESS, load_applications
-    return sum(1 for a in load_applications(paths.db(cfg)) if a.run_id != run_id and same_company(a.company, company)
-               and a.status not in IN_PROGRESS + ("skipped", "failed"))
+    return [(a.date_applied or "")[:10] for a in load_applications(paths.db(cfg))
+            if a.run_id != run_id and same_company(a.company, company)
+            and a.status not in IN_PROGRESS + ("skipped", "failed")]
 
 
 def grades(paths: Paths) -> dict[str, str]:
@@ -305,9 +309,7 @@ def answers_step(paths: Paths, cfg: Config, run_id: str, approve: bool = False) 
 # --------------------------------------------------------------------------- filling (spec 10.1, 10.2, 9 steps 8-11)
 
 
-# profile values that stay out of helper's printed messages (Disney's refill printed his phone number, 2026-12-02)
-_PRIVATE_KEYS = {"phone", "email", "address_street", "address_line2", "address_full", "address_zip",
-                 "address_county", "citizenship_country", "nuid", "gpa", "birth_date"}
+_PRIVATE_KEYS = PRIVATE_KEYS  # profile values that stay out of helper's printed messages (answers.PRIVATE_KEYS)
 
 
 def _shown(a: Any) -> str:

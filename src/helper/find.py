@@ -212,7 +212,9 @@ def workday_req(path: str) -> str:
     """'.../Intern---Data-Science--SMAI_JR117444' -> 'jr117444' (the req id helper stores, lowercased). The same id
     `job_id_from_url` reads: '_R-00197087' is 'r-00197087', never 'r' (a stored 'r' hid every later R- posting as
     already seen, 2026-11-24)."""
-    m = re.search(r"_([A-Za-z]*-?\d[\w-]*?)(?:-\d+)?/?$", path or "")
+    # a repost suffix is 1 or 2 digits ("_R12345-1"); a longer part is the id's own: "_R-26-21766", "_REQ-2026-2559"
+    # were read as "r-26" and "req-2026", which hid every later posting in that series (2026-12-02)
+    m = re.search(r"_([A-Za-z]*-?\d[\w-]*?)(?:-\d{1,2})?/?$", path or "")
     return m.group(1).lower() if m else ""
 
 

@@ -768,6 +768,15 @@ def study_search_terms(field: str) -> list[str]:
     return [t for t in dict.fromkeys([field, *ranked]) if t]
 
 
+# a field of study a list lacks, and what to pick instead: "in case there is no field such as computer engineering go
+# with computer science" (Vatsal, 2026-12-02; The Hartford's Workday list had no Computer Engineering)
+STUDY_FALLBACKS = {"computer engineering": "Computer Science"}
+
+
+def study_fallback(field: str) -> Optional[str]:
+    return STUDY_FALLBACKS.get(" ".join((field or "").lower().split()))
+
+
 def study_score(field: str, option: str) -> float:
     """How well a list entry names his field: the same name, or one holding all its words ('Computer and
     Information Sciences' for Computer Science; plurals count), but never another field ('Computer Engineering')."""
@@ -846,6 +855,13 @@ def fill_education(page: Any, schools: list[SchoolEntry], pause: Callable[[], No
                 ok, _, why = choose_prompt(page, study, study_search_terms(s.field_of_study),
                                            lambda t: study_score(s.field_of_study, t), threshold=0.85,
                                            keep_existing=False)
+                other = study_fallback(s.field_of_study)
+                if not ok and other:  # not on this site's list: Computer Science (Vatsal, 2026-12-02)
+                    ok, _, _ = choose_prompt(page, study, study_search_terms(other), lambda t: study_score(other, t),
+                                             threshold=0.85, keep_existing=False)
+                    if ok:
+                        detail = "; ".join(x for x in (detail, f"'{s.field_of_study}' isn't on this site's list, so "
+                                                                  f"{other}") if x)
                 if not ok:
                     notes.append(f"field of study: {why}")
             if s.gpa and _by_id(page, base + "gradeAverage").count():  # Vatsal, 2026-11-15: forms may get GPA

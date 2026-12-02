@@ -70,6 +70,10 @@ def levels(e: Eligibility) -> dict[str, str]:
     # TQL's Summer 2027 internships, 2026-11-25: the "etc." ended the span before "will not be considered"
     "Employment visa sponsorship is unavailable for this position. Applicants requiring employment visa sponsorship "
     "now or in the future (e.g., F-1 STEM OPT, H-1B, TN, J1 etc.) will not be considered.",
+    # CVS Health's Summer 2027 internships, 2026-12-02: CPT, OPT and F-1 named in the sentence after the one that
+    # withholds sponsorship
+    "Work visa sponsorship is not available for this role. This includes participation in Curricular Practical "
+    "Training (CPT), Optional Practical Training (OPT), and F-1 Visa programs.",
 ])
 def test_named_visa_exclusions_block(text: str) -> None:
     e = check(text)
@@ -94,6 +98,11 @@ def test_no_sponsorship_with_cpt_opt_welcome_is_not_an_exclusion() -> None:  # t
     # the TQL rule's near miss: the exclusion names only work visas, not F-1, CPT or OPT
     tql = check("Applicants requiring sponsorship (e.g., H-1B or TN) will not be considered. OPT students are welcome.")
     assert "visa_excluded" not in levels(tql)
+    # the CVS rule's near misses: the next sentence welcomes OPT, or follows "must be authorized", not withheld sponsorship
+    cvs = check("Visa sponsorship is not available for this role. This includes H-1B; F-1 students on OPT are welcome.")
+    assert "visa_excluded" not in levels(cvs)
+    authorized = check("Candidates must be authorized to work in the U.S. This includes F-1 students on OPT.")
+    assert "visa_excluded" not in levels(authorized)
 
 
 def test_cpt_opt_welcome_and_unclear_mentions() -> None:
@@ -495,6 +504,17 @@ def test_a_title_with_words_between_season_and_year_is_read() -> None:  # Kensho
     assert (kensho.season, kensho.season_year, kensho.grad_date) == ("summer", 2027, "December 2027")
 
 
+def test_odd_spaces_never_hide_a_requirement() -> None:  # AbbVie, 2026-12-02
+    # "pursuing a\u202fPhD": a narrow no-break space (in 56 saved postings) hid the PhD-only requirement
+    from helper.htmltext import html_to_text
+    assert html_to_text("<p>pursuing a\u202fPhD in data science.\u200b</p><p>\u200bMinimum\u00a0Qualifications</p>") == \
+        "pursuing a PhD in data science.\n\nMinimum Qualifications"
+    abbvie = check("- Currently enrolled in university, pursuing a\u202fPhD in computer or data science (or other related "
+                   "field) with a focus on artificial intelligence.\n- Must be enrolled in university for at least one "
+                   "semester following the internship", title="2027 Biologics Analytical R&D Intern - Data Science (AI/ML)")
+    assert levels(abbvie)["phd_only"] == "blocker"
+
+
 def test_a_phd_only_posting_pauses() -> None:  # ASML, 2026-11-16
     asml = check("We are seeking a PhD research intern to explore AI methods.\n- Currently pursuing a PhD in Physics, "
                  "Computer Science, or a related field.", title="Internship- AI Research and Development")
@@ -758,3 +778,14 @@ def test_internship_experience_asked_for_isnt_an_internship() -> None:  # Meyer 
     assert _employment("Deep Learning Software Engineer - New College Grad 2027", "") == "full_time"  # NVIDIA
     assert _employment("Associate Equipment Software Engineer (Early Career / New Graduate)",
                        "Whether your experience comes from coursework, internships, personal projects") == "full_time"
+
+
+def test_a_window_counted_in_months_from_today() -> None:  # Intel's Automation and ServiceNow Intern, 2026-12-02
+    text = "Minimum Qualifications\n- Expected graduation date within the next 12-24 months."
+    intel = check(text, title="Automation and ServiceNow - Intern", today=date(2026, 12, 2))
+    assert intel.grad_date == "December 2027" and not intel.blocked  # May 2027 is too soon, December 2027 fits
+    assert check(text, title="Automation and ServiceNow - Intern", today=date(2026, 3, 1)).grad_date == "May 2027"
+    soon = check("Graduating within the next 6 months.", title="Data Intern", today=date(2026, 12, 2))
+    assert soon.grad_date == "May 2027" and not soon.blocked  # only an upper bound
+    late = check("Expected graduation within the next 3 months.", title="Data Intern", today=date(2026, 12, 2))
+    assert late.blocked and levels(late)["grad_window"] == "blocker"

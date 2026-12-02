@@ -1016,6 +1016,26 @@ def test_an_earlier_application_comes_from_the_tracker() -> None:  # Ryan and Cb
     assert key_for(q("Have you ever worked for Cboe before?", "select", ["Yes", "No"]))[0] == "previous_employee"
 
 
+def test_an_application_within_a_window_is_checked_against_the_tracker_dates() -> None:  # GlobalFoundries, 2026-12-02
+    gf = q("Have you applied to GLOBAL FOUNDRIES within the past 6 months?", "select", ["Yes", "No"])
+    assert key_for(gf)[0] == "applied_before"
+    today = date(2026, 12, 2)
+    assert one(gf, today=today, applied_at_company=1, applied_dates_at_company=["2026-10-20"]).value == "Yes"
+    old = one(gf, today=today, applied_at_company=1, applied_dates_at_company=["2026-05-20"])  # before Jun 2
+    assert old.kind == "auto" and old.value == "No"
+    assert one(gf, today=today, applied_at_company=1).kind == "unknown"  # dates not looked up: can't tell when
+    assert one(gf, today=today, applied_at_company=0).value == "No"  # no application at all
+    assert one(gf, today=today, applied_at_company=1, applied_dates_at_company=[""]).kind == "unknown"  # no date
+    year = q("Have you submitted an application to Acme in the last year?", "select", ["Yes", "No"])
+    assert one(year, today=today, applied_at_company=1, applied_dates_at_company=["2025-12-10"]).value == "Yes"
+    assert one(year, today=today, applied_at_company=1, applied_dates_at_company=["2025-11-30"]).value == "No"
+    weeks = q("Have you applied to Acme in the past two weeks?", "select", ["Yes", "No"])
+    assert one(weeks, today=today, applied_at_company=1, applied_dates_at_company=["2026-11-20"]).value == "Yes"
+    contractor = one(q("Are you or have you in the past been a contingent work or contractor for GLOBAL FOUNDRIES?",
+                       "select", ["Yes", "No"]))
+    assert contractor.key == "previous_employee" and contractor.kind == "auto" and contractor.value == "No"
+
+
 def test_strava_name_and_graduation_questions() -> None:  # Strava on Ashby, 2026-11-25
     assert key_for(q("First & Last Name"))[0] == "full_name"  # was the last name alone
     assert key_for(q("First and last name"))[0] == "full_name"
@@ -1266,3 +1286,52 @@ def test_sponsorship_that_asks_about_a_cpt_letter_or_the_i983_is_yes() -> None: 
                "O-1, TN status and/or will you require issuance of an F-1 Curricular Practical Training letter or "
                "completion/signature of a Form I-983 STEM OPT Training Plan?", "radio", ["Yes", "No"])
     assert one(disney).value == "Yes"
+
+
+def test_an_hourly_pay_range_called_annual_is_hourly_and_an_hourly_box_gets_his_number_per_hour() -> None:
+    # Insulet (2026-12-02): "the annual base salary range for this role is $25.00 - $34.00"; and with no pay in a
+    # posting, an hourly numbers-only box got his yearly 80000
+    from helper.answers import Pay, posted_pay
+
+    assert posted_pay("For U.S.-based positions only, the annual base salary range for this role is $25.00 - $34.00"
+                      ) == Pay(25.0, 34.0, "hour")
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.salary_number.value = "80000"
+    profile.tier2.salary_number.auto_answer = True
+    hourly = one(q("What is your desired hourly rate? Numbers only.", "text"), profile=profile)
+    assert hourly.value == "38"  # 80000 a year over 2080 hours
+    yearly = one(q("What are your salary requirements? Please enter numbers only."), profile=profile)
+    assert yearly.value == "80000"
+
+
+def test_a_character_code_escaped_twice_is_decoded() -> None:  # Workday, Insulet, 2026-12-02
+    from helper.htmltext import html_to_text
+
+    text = html_to_text("<p>The range is $25.00 - $34.00&amp;#xa;&amp;#xa;This position may also be eligible.</p>")
+    assert "&#xa;" not in text and "$34.00\n" in text
+
+
+def test_contingent_workers_and_family_business_interests_are_no() -> None:  # Insulet, 2026-12-02: came to Claude
+    contractor = q("Are you currently an active Contractor/Consultant (Contingent Worker) with Insulet", "select",
+                   ["Yes", "No"])
+    interest = q("Do you or any member(s) of your Immediate Family have a Direct Interest in any business that Competes "
+                 "with or is a Supplier or customer of Insulet?", "select", ["Yes", "No"])
+    assert (one(contractor).value, one(interest).value) == ("No", "No")
+
+
+def test_a_choice_that_mentions_a_phone_is_not_the_phone() -> None:  # Piper Sandler's HireVue question, 2026-12-02
+    hirevue = q("HireVue OnDemand: Do you have access to an internet connected device with a camera and microphone? If "
+                "invited to complete a recorded HireVue OnDemand video, do you have access to an internet connected device "
+                "with a camera and microphone (computer, tablet or mobile phone)?", "select", ["Yes", "No"])
+    answer = one(hirevue)
+    assert answer.key != "phone" and answer.kind == "unknown"  # Claude answers it; "Yes" became an empty phone number
+    assert PROFILE.tier1.phone not in (answer.note or "")
+    assert one(q("Mobile Phone")).key == "phone"  # the box itself still is
+
+
+def test_a_private_value_never_shows_in_a_note() -> None:  # 2026-12-02: "no option fits '<his phone number>'"
+    from helper.answers import AnswerContext, FormQuestion, PRIVATE_KEYS, _decide, Value
+    country = FormQuestion(label="Phone", field_name="x", type="select", options=["Alpha", "Beta"], required=True)
+    planned = _decide(country, Value("+1 555 0100", "profile"), 0.9, Config(), "phone")
+    assert planned["kind"] == "unknown" and "555" not in str(planned["note"]) and "phone" in str(planned["note"])
+    assert "phone" in PRIVATE_KEYS and "school" not in PRIVATE_KEYS

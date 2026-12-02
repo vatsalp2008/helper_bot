@@ -358,8 +358,9 @@ def test_a_form_without_an_education_section_is_left_alone(browser: Any) -> None
     page.close()
 
 
-def test_a_discipline_missing_from_the_list_takes_its_broader_field(browser: Any) -> None:
-    # Lucid (2026-11-19): Greenhouse's discipline list has "Engineering" but no "Computer Engineering"
+def test_a_discipline_missing_from_the_list_takes_computer_science_then_its_broader_field(browser: Any) -> None:
+    # Lucid (2026-11-19): Greenhouse's discipline list has "Engineering" but no "Computer Engineering". Vatsal
+    # (2026-12-02): "in case there is no field such as computer engineering go with computer science"
     from helper.adapters.workday_page import SchoolEntry
     from helper.dates import MonthYear
 
@@ -367,15 +368,17 @@ def test_a_discipline_missing_from_the_list_takes_its_broader_field(browser: Any
     listed = '''discipline: ["Computer Engineering", "Computer Science", "Computer and Information Sciences",
                  "Electrical Engineering", "Mathematics", "Other"],'''
     assert listed in fixture
-    page = browser.new_page()
-    page.set_content(fixture.replace(listed, 'discipline: ["Computer Science", "Electrical Engineering", '
-                                             '"Engineering", "Mathematics", "Other"],'))
     school = SchoolEntry("University of Mumbai", "Bachelor of Engineering", "Computer Engineering",
                          MonthYear(2021, 10), MonthYear(2025, 5))
-    results = gh.fill_education(page.main_frame, [school], lambda: None)
-    assert [(r.ok, r.detail) for r in results] == [(True, "")]
-    assert page.get_attribute("#discipline--0", "data-selected") == "Engineering"  # never Electrical Engineering
-    page.close()
+    for choices, expected in (('"Computer Science", "Electrical Engineering", "Engineering", "Mathematics", "Other"',
+                               "Computer Science"),
+                              ('"Electrical Engineering", "Engineering", "Mathematics", "Other"', "Engineering")):
+        page = browser.new_page()
+        page.set_content(fixture.replace(listed, f"discipline: [{choices}],"))
+        results = gh.fill_education(page.main_frame, [school], lambda: None)
+        assert [(r.ok, r.detail) for r in results] == [(True, "")]
+        assert page.get_attribute("#discipline--0", "data-selected") == expected  # never Electrical Engineering
+        page.close()
 
 
 def test_a_board_name_drops_job_board() -> None:  # Rubrik, 2026-11-24
