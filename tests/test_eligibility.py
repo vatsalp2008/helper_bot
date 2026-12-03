@@ -775,6 +775,10 @@ def test_internship_experience_asked_for_isnt_an_internship() -> None:  # Meyer 
     assert _employment("Developer", "Prior internship experience preferred.") == "unknown"
     assert _employment("Junior Developer", "Prior internship experience preferred.") == "full_time"
     assert _employment("Data Analyst", "This summer internship runs 10 weeks.") == "internship"
+    # a bank's summer program (TriState Capital, 2026-12-02)
+    assert _employment("2027 TriState Capital - Enterprise Data Office Summer Associate - Pittsburgh, PA", "") == \
+        "internship"
+    assert _employment("2027 Investment Banking Summer Analyst", "") == "internship"
     assert _employment("Deep Learning Software Engineer - New College Grad 2027", "") == "full_time"  # NVIDIA
     assert _employment("Associate Equipment Software Engineer (Early Career / New Graduate)",
                        "Whether your experience comes from coursework, internships, personal projects") == "full_time"

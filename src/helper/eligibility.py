@@ -545,6 +545,10 @@ def _employment(title: str, text: str) -> Employment:
         return "co_op"
     if re.search(r"(?i)\bintern(?:ship)?s?\b", title):
         return "internship"
+    # "2027 TriState Capital - Enterprise Data Office Summer Associate" is a bank's summer internship: it got the
+    # default May 2027 graduation instead of a summer internship's December 2027 (2026-12-02)
+    if re.search(r"(?i)\bsummer (?:associate|analyst)s?\b", title):
+        return "internship"
     if re.search(r"(?i)\bjunior\b", title):  # "Junior Full Stack Developer" is a job's level (Meyer, 2026-11-30)
         return "full_time"
     # the title says new grad before any "internships" in the text: Simpson Strong-Tie's "(Early Career / New

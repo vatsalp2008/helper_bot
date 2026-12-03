@@ -173,14 +173,36 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                   r"(?=.*\b(individual|relationship|relative|official|institution|person|family)\b)", 0.9),
     # "Do you or any member(s) of your Immediate Family have a Direct Interest in any business that Competes with or is
     # a Supplier or customer of Insulet?" (2026-12-02): No, like his other conflict-of-interest answers
-    ("conflict_interest", r"\b(direct|financial|economic|ownership|material)\s+interest\b.{0,80}\b(compet\w*|"
-                          r"suppliers?|vendors?|customers?|clients?)\b", 0.9),
+    ("conflict_interest", r"\b(direct|financial|economic|ownership|material)\s+interests?\b.{0,80}\b(compet\w*|"
+                          r"suppliers?|vendors?|customers?|clients?)\b"
+                          # Arch, 2026-12-02 (all No, like his other conflict-of-interest answers): "...have any
+                          # contracts or relationships with any of Arch's suppliers/vendors or customers?", "Do you serve
+                          # on the board of directors...?", "If you are offered a role with Arch, do you plan to be
+                          # employed, in any capacity, elsewhere?", "Do you have any current or known future involvement
+                          # in any civil legal proceedings/disputes with any of Arch's businesses, customers...?"
+                          r"|\b(do|does|have|has)\b.{0,60}\b(contracts?|relationships?)\b.{0,40}\b(suppliers?|vendors?|"
+                          r"customers?|clients?|competitors?)\b"
+                          r"|\b(do|are) you\b.{0,40}\b(serve|sit|member)\b.{0,30}\bboard\b"
+                          # (not "Do you plan to work elsewhere or attend school and work here as well?")
+                          r"|\b(do|will) you\b(?!.*\b(school|class(es)?|stud(y|ies))\b).{0,40}\b(plan|intend)\b.{0,30}"
+                          r"\b(employed|work)\b.{0,40}\belsewhere\b"
+                          r"|\b(involve\w*|party to)\b.{0,40}\b(legal proceedings?|lawsuits?|litigation|disputes?)\b", 0.9),
+    # "Are you capable of performing the essential functions of the job for which you are applying with or without
+    # reasonable accommodation?" (Arch, 2026-12-02): yes
+    ("essential_functions", r"\b(able|capable|can you)\b.{0,30}\bperform\w*\b.{0,30}\bessential functions\b", 0.9),
+    # "I attest that the information I have provided on my application is accurate and complete..." Yes/No (Arch,
+    # 2026-12-02): an acknowledgment he gives (Vatsal, 2026-11-28). Only a choice or a tick box (key_for), never a
+    # box for his typed name
+    ("attestation", r"\bI (hereby )?(attest|certify|affirm)\b.{0,160}\b(accurate|true|complete|correct)\b", 0.9),
     ("relatives_officials", r"\b(relatives?|family members?|immediate family|related to|close (personal )?(relationship|"
                             r"associate))\b.{0,120}\b(public officials?|government officials?|politically exposed|"
                             r"senior (level|commercial) (persons?|figures?)|senior executives?|c-?suite|"
                             r"chief executive officer)\b|\bpolitically exposed persons?\b", 0.95),
+    # "Do you have any relatives (including by marriage) or persons with whom you have a close familial or household
+    # relationship (such as a roommate, fiancée, common law spouse, or domestic partner) currently working for Raymond
+    # James...?" puts 190 characters between them (TriState Capital, 2026-12-02)
     ("relatives_at_company", r"\b(relatives?|family members?|immediate family|related to|close personal relationship)\b"
-                             r".{0,120}\b(employ\w*|work\w*|board|trustee)\b", 0.95),
+                             r".{0,220}\b(employ\w*|work\w*|board|trustee)\b", 0.95),
     ("employment_restrictions", r"\bnon-?compete\b|\bemployment restrictions?\b|\brestrictive covenants?\b|"
                                 r"\bnon-?solicit|\bcovenant not to compete\b", 0.9),  # Little Caesars, 2026-11-17
     # GE Vernova, 2026-11-24: "do you consent to GE Vernova retaining your Candidate profile* to assess your
@@ -292,7 +314,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                   r"in person|in-person|hybrid)\b.{0,160}\b(willing|able to|can you|meet this requirement|comfortable)\b|"
                   r"\backnowledge\b.{0,80}\b(days? (a week |per week )?in the office|in the office \d|on-?site)\b|"
                   # "Do you acknowledge the work location expectations listed on this job posting?" (Oscar, 2026-11-23)
-                  r"\backnowledge\b.{0,40}\bwork location (expectations?|requirements?)\b",
+                  r"\backnowledge\b.{0,40}\bwork location (expectations?|requirements?)\b|"
+                  # "...will you be able to work from our San Francisco office three days per week?" (GoFundMe,
+                  # 2026-12-02); "Are you open to working out of our Torrance (LA) Office 5 Days a Week?"
+                  r"\b(willing|able|can you|open to)\b.{0,30}\bwork(ing)? (from|at|in|out of) (our|the|your|this)\b"
+                  r".{0,40}\boffices?\b",
      0.9),
     ("graduation_date", r"\bgraduat\w*\b.*\b(date|when|year|term|semester)\b|\bexpected graduation\b|\bgraduation\b"
                         r"|\bclass of\b|\bwhen (do|will) you graduate\b|\b(term|semester|season)\b.*\bgraduat"
@@ -307,7 +333,12 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("returning_to_school", r"\b(return|returning|go back|going back) to (a |an |your )?(college|university|school|"
                             r"studies|degree program)\b|\b(additional|remaining) (semester|quarter|term)s?\b.{0,60}\bafter\b",
      0.9),
-    ("enrolled", r"\bcurrently enrolled\b.*\?\s*$|\bare you (currently )?(a )?(student|enrolled)\b", 0.9),
+    ("enrolled", r"\bcurrently enrolled\b.*\?\s*$|\bare you (currently )?(a )?(student|enrolled)\b"
+                 # "Are you currently pursuing a bachelors, masters, or PhD degree?" (The Hartford, 2026-12-02): yes, his
+                 # master's (Vatsal, 2026-12-02). A question that starts there, never "What degree are you pursuing?"
+                 r"|(?:^|[.?!:]\s+)\W*are you (currently |presently |now )?(pursuing|working (toward|towards|on)|"
+                 r"studying (for|toward|towards))\b.{0,80}?\b(degree|diploma|bachelor\w*|master\w*|ph\.?\s?d|"
+                 r"doctora\w*|undergraduate|graduate (degree|program|studies|level))", 0.9),
     ("school_status", r"\bbest describes your (current )?(status|situation)\b|\byear of (school|study)\b|"
                       r"\bclass standing\b|\bacademic (status|standing)\b"
                       r"|\bwhat year (are you )?in (college|school|university)\b|\byear in (college|school|university) are you\b",
@@ -336,6 +367,13 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                        # 2026-12-02): the tracker's dates decide
                        r"|\b(applied|submitted an application)\b.{0,80}\b(within|in|during|over) the (past|last|previous)\b",
      0.9),
+    # "Are you currently employed?" (The Hartford, 2026-12-02): No (Vatsal, 2026-12-02: "currently not employed").
+    # Only about him, now: "...employed by Lucid?" is previous_employee, "anyone who is currently employed here" a
+    # relatives question, "If you are currently employed, what is your notice period?" asks something else
+    ("currently_employed", r"^(?!.*\b(unemploy\w*|ever|been|worked|past|last|previous\w*|before|former\w*|"
+                           r"if (you|currently)|notice|anyone|someone|relatives?|family|who (is|are))\b).*?"
+                           r"\b(are you|currently|presently)\s+((currently|presently|now)\s+)?(employed|working)\b"
+                           r"(?!\s+(with|for|by|at|on|in|toward|towards|to|as|remotely|from|under)\b)", 0.9),
     ("major", r"\bmajor\b(?! life)|\bdiscipline\b|\bfield of study\b|\barea of study\b", 0.9),  # not "major life activities"
     # "What is the highest level of education you have completed?" (Scout Motors, 2026-11-18): the finished degree
     # (Bachelor's), not the Master's still in progress. Before the general degree rule.
@@ -533,6 +571,8 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             continue  # "Please provide WM Employee Name and Location (or City/State)" isn't his city (WM, 2026-12-01)
         if key == "email" and q.options:  # a choice that mentions an email address isn't the email box: "...email
             continue  # Careers@Trimble.com" (Trimble's AI consent) and "your work email address" (Atlanta Fed), 2026-12-01
+        if key == "attestation" and not (q.type == "boolean" or q.options):
+            continue  # "By typing my name below, I certify that..." is the signature box
         if key in ("phone", "email") and (q.type == "boolean" or q.options):  # a tick box or choice that mentions his
             # number isn't the number: "...via WhatsApp using the mobile phone number associated with my application"
             # (Disney, 2026-12-02); "a device with a camera and microphone (computer, tablet or mobile phone)?" Yes/No
@@ -650,6 +690,10 @@ def posted_pay(text: str) -> Optional[Pay]:
         # the amount's own line says the period first: Voya's "$75,000-$90,000 USD" followed a sentence about
         # prorating "hours", which read as an hourly rate and dropped it (2026-11-30)
         period = _pay_period(_own_line(text, m.start(), m.end()), low) or _pay_period(around, low)
+        if period is None and re.search(r"\b(hiring|pay|salary|wage|compensation)\s+range\b", around):
+            # "Hiring Range\n$16.00 - $18.00" names no period: cents under $200 are an hourly rate (Arkansas Blue
+            # Cross, 2026-12-02)
+            period = "hour" if high < 200 else None
         if period is None:
             continue  # a fee or a bonus, not a pay range
         if period == "year" and high < 200:
@@ -827,6 +871,32 @@ def _is_own_school(named: str, education: list[Any]) -> bool:
         if asked and own and asked & own:
             return True
     return False
+
+
+_DEGREE_LEVELS = (("associate", r"\bassociate'?s?\s+(degree|program)"),
+                  ("bachelor", r"\bbachelor\w*|\bundergrad\w*|\b(4|four)[- ]year (degree|program)"),
+                  ("master", r"\bmaster\w*|\bgraduate[- ](level|degree|program|studies|school|students?)\b|"
+                             r"\bpost-?graduate\b"),
+                  ("doctorate", r"\bph\.?\s?d\b|\bdoctora\w*"))
+# "...degree in Computer Science", "...majoring in Computer/Data Science" (not "in progress" or "in good standing")
+_FIELD_ASKED = re.compile(r"(?i)\b(degree|major|majoring|program|studies|bachelor'?s|master'?s)\s+in\s+"
+                          r"(?!(progress|good standing)\b)")
+
+
+def _levels_named(text: str) -> set[str]:
+    """The degree levels a question names ("bachelors, masters, or PhD" -> bachelor, master, doctorate)."""
+    return {name for name, rx in _DEGREE_LEVELS if re.search(rx, text or "", re.IGNORECASE)}
+
+
+def _field_fits(label: str, field_of_study: str) -> bool:
+    """Whether a question naming fields of study includes his: every word of it ("Computer/Data Science" has both of
+    Computer Science's), or a bucket it belongs to (STEM, a technical field)."""
+    words = [w for w in re.findall(r"[a-z]+", (field_of_study or "").lower()) if len(w) > 2]
+    if words and all(re.search(rf"(?i)\b{w}", label) for w in words):
+        return True
+    return bool(re.search(r"\bSTEM\b", label) or re.search(r"(?i)\btechnical (field|discipline|major|degree)s?\b", label))
+
+
 _ASKS_DETAIL = re.compile(r"(?i)\bwhen (does|do|will|did)\b[^?]{0,60}\bexpir|\bexpir(y|ation) date\b|\bplease (provide|give|"
                           r"share|list|explain|describe|elaborate)\b|\b(additional|more|further) (detail|information|"
                           r"context)\b|\blist any\b")
@@ -898,7 +968,7 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         digits = re.sub(r"\D", "", t1.phone or "")
         if ctx.job is not None and ctx.job.ats not in _PLUS_PHONE_SITES and len(digits) == 11 and digits[0] == "1":
             # company sites often reject "+": "Only use digits (0-9), dashes (-) or parentheses ()" (Boston Scientific,
-            # 2026-11-17), so a US number goes in as 206-280-0258
+            # 2026-11-17), so a US number goes in as 206-555-0100
             return Value(f"{digits[1:4]}-{digits[4:7]}-{digits[7:]}", "profile phone (US format for this site)")
         return Value(t1.phone, "profile phone")
     if key == "phone_type":
@@ -953,6 +1023,14 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             # "What academic program are you currently enrolled in?" lists programs, not Yes/No (Plains, 2026-11-24)
             return Value(program[0] if len(program) == 1 else None, "profile education (a master's in progress)",
                          note=None if len(program) == 1 else "no single master's program among the choices")
+        label = q.label.replace("’", "'")
+        levels, own = _levels_named(label), _levels_named(current.degree) if current else set()
+        if current and levels and own and not levels & own:
+            # "Are you currently pursuing a Bachelor's degree?" names only degrees he isn't working on
+            return Value("No", f"profile education (his {current.degree} isn't among the degrees named)")
+        if current and _FIELD_ASKED.search(label) and not _field_fits(label, current.major):
+            # "...a degree in Nursing?": only a field that includes his is a yes
+            return Value(None, "profile education", note=f"names a field of study: is his {current.major} among them?")
         return Value("Yes" if current else None, "profile education (a program in progress)")
     if key == "school_status" and current:
         # "What year in college are you?" lists "Masters" beside the undergraduate years (Intel, 2026-12-01)
@@ -1015,7 +1093,11 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         if mentions:
             return Value(None, "rule: sponsorship and CPT/OPT",
                          note="names CPT/OPT/F-1 (in the question or its choices) without saying they count")
-        return tier2(t2.sponsorship, "sponsorship")
+        given = tier2(t2.sponsorship, "sponsorship")
+        if (given.text or "").strip().lower() == "no":
+            # "I do not need any sponsorship" / "I do need sponsorship" (Arkansas Blue Cross, 2026-12-02)
+            given.aliases = tuple(given.aliases) + ("do not need", "don't need", "do not require", "will not require")
+        return given
     if key == "citizen_of_listed":
         if not t1.citizenship:
             return Value(None, "profile citizenship")
@@ -1123,6 +1205,19 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             return Value(no[0], why) if no else Value(None, why, note="no 'No' choice to pick")
         if re.search(r"(?i)\bif (yes|so)\b|\b(explain|describe|list|provide|name)\b", q.label):
             return Value("N/A", why)
+        return Value("No", why)
+    if key in ("essential_functions", "attestation"):
+        why = ("rule: able to perform the job's essential functions" if key == "essential_functions" else
+               "rule: he attests his application is accurate (acknowledgments, Vatsal, 2026-11-28)")
+        if q.options and q.type not in ("boolean", "multi_select"):
+            yes = affirmative_option(q.options)
+            return Value(yes, why) if yes else Value(None, why, note="can't tell which choice says yes")
+        return Value("Yes", why)
+    if key == "currently_employed":  # Vatsal, 2026-12-02: "currently not employed"
+        why = "rule: not currently employed (Vatsal, 2026-12-02)"
+        if q.options:
+            no = [o for o in q.options if re.search(r"(?i)^\W*(no|not)\b|\bunemployed\b", o)]
+            return Value(no[0], why) if len(no) == 1 else Value(None, why, note="no single 'No' choice to pick")
         return Value("No", why)
     if key == "real_id":  # Vatsal, 2026-12-01: "i am not a citizen hence i cannot get a REAL ID. answer should be no"
         why = "rule: REAL ID (Vatsal, 2026-12-01)"
@@ -1332,6 +1427,12 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
                 answers.append(PlannedAnswer(**base, kind="unknown" if q.required else "skip",
                                              note="no GPA in data/grades.yaml for this (rule 3)"
                                                   + ("; it's required, so Vatsal decides" if q.required else "")))
+            elif (at_least := _gpa_meets(q, gpa)) is not None:
+                # "Do you have a cumulative GPA of 3.0 or higher?" Yes/No (Arkansas Blue Cross, 2026-12-02): his GPA
+                # against the question's minimum, never the number itself
+                answers.append(PlannedAnswer(**base, **_decide(q, Value("Yes" if at_least else "No",
+                                                                        "data/grades.yaml against the question's "
+                                                                        "minimum (Vatsal, 2026-11-15)"), 1.0, cfg)))
             else:
                 answers.append(PlannedAnswer(**base, **_decide(q, Value(_with_school_status(q, ctx, gpa),
                                                                         "data/grades.yaml (Vatsal, 2026-11-15)"),
@@ -1443,6 +1544,19 @@ def _with_school_status(q: FormQuestion, ctx: AnswerContext, gpa: str) -> str:
     if entry.end == "per_run":
         return f"Currently enrolled: {entry.degree}{major} at {entry.school}, expected graduation {ctx.grad_date}. GPA: {gpa}"
     return f"Graduated: {entry.degree}{major} from {entry.school}. GPA: {gpa}"
+
+
+def _gpa_meets(q: FormQuestion, gpa: str) -> Optional[bool]:
+    """For a Yes/No question naming a minimum ("a cumulative GPA of 3.0 or higher?"), whether his GPA meets it; None
+    for any other GPA question."""
+    if not q.options or not all(re.fullmatch(r"(?i)\W*(yes|no)\W*", o) for o in q.options if o.strip()):
+        return None
+    m = re.search(r"\b([0-4]\.\d{1,2})\b", q.label)
+    have = re.fullmatch(r"\s*([0-4](?:\.\d+)?)\s*", gpa or "")
+    if not m or not have or not re.search(r"(?i)\b(or (higher|above|better|more)|at least|minimum|above|"
+                                         r"greater than|exceed\w*)\b", q.label):
+        return None
+    return float(have.group(1)) >= float(m.group(1))
 
 
 def gpa_for(q: FormQuestion, ctx: AnswerContext) -> Optional[str]:

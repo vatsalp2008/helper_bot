@@ -1335,3 +1335,86 @@ def test_a_private_value_never_shows_in_a_note() -> None:  # 2026-12-02: "no opt
     planned = _decide(country, Value("+1 555 0100", "profile"), 0.9, Config(), "phone")
     assert planned["kind"] == "unknown" and "555" not in str(planned["note"]) and "phone" in str(planned["note"])
     assert "phone" in PRIVATE_KEYS and "school" not in PRIVATE_KEYS
+
+
+def test_currently_employed_is_no_and_pursuing_a_degree_is_yes() -> None:  # The Hartford, 2026-12-02 (Vatsal)
+    employed = one(q("Are you currently employed?", "select", ["Yes", "No"]))
+    assert (employed.key, employed.kind, employed.value) == ("currently_employed", "auto", "No")
+    assert one(q("Are you currently working?")).value == "No"
+    assert key_for(q("Are you currently employed by Lucid?", "select", ["Yes", "No"]))[0] == "previous_employee"
+    for label in ("Are you related to anyone who is currently employed here?",
+                  "If you are currently employed, what is your notice period?",
+                  "Are you disqualified from working or volunteering in a federally funded program, i.e. Medicaid?",
+                  "Are you open to working out of our Torrance (LA) Office 5 Days a Week?",
+                  "Are you currently working, or have you worked, as third party labor or a contractor to PwC?",
+                  "Do you know anyone currently working at Postman?"):
+        assert key_for(q(label, "select", ["Yes", "No"]))[0] != "currently_employed", label
+    hartford = one(q("Are you currently pursuing a bachelors, masters, or PhD degree?", "select", ["Yes", "No"]))
+    assert (hartford.key, hartford.kind, hartford.value) == ("enrolled", "auto", "Yes")
+    majoring = one(q("Are you currently pursuing a bachelor’s or graduate level degree majoring in Computer/Data "
+                     "Science, Software Engineering, or Artificial Intelligence Development?", "select", ["Yes", "No"]))
+    assert majoring.value == "Yes"
+    assert one(q("Are you currently working towards a degree?", "select", ["Yes", "No"])).value == "Yes"
+    # only what's true of his master's: no to a Bachelor's alone, and a field other than his goes to Claude
+    assert one(q("Are you currently pursuing a Bachelor's degree?", "select", ["Yes", "No"])).value == "No"
+    assert one(q("Are you currently enrolled in an undergraduate program?", "select", ["Yes", "No"])).value == "No"
+    assert one(q("Are you currently pursuing a degree in Nursing?", "select", ["Yes", "No"])).kind == "unknown"
+    assert one(q("Are you currently enrolled in a full-time degree program at a college or university?", "select",
+                 ["Yes", "No"])).value == "Yes"
+    assert key_for(q("What degree are you currently pursuing?"))[0] == "degree"  # asks which, not whether
+
+
+def test_working_from_their_office_is_yes() -> None:  # GoFundMe, 2026-12-02: an on-site question left unanswered
+    for label in ("By the start of the internship, will you be able to work from our San Francisco office three days "
+                  "per week?", "Are you open to working out of our Torrance (LA) Office 5 Days a Week?"):
+        answer = one(q(label, "select", ["Yes", "No"]))
+        assert (answer.key, answer.value) == ("onsite_ok", "Yes"), label
+    assert key_for(q("Are you able to work in the United States without sponsorship?", "select", ["Yes", "No"]))[0] \
+        != "onsite_ok"
+
+
+def test_arch_and_arkansas_blue_cross_questions_answer_themselves() -> None:  # 2026-12-02: all came to Claude
+    able = one(q("Are you capable of performing the essential functions of the job for which you are applying with or "
+                 "without reasonable accommodation?", "select", ["Yes", "No"]))
+    attest = one(q("I attest that the information I have provided on my application is accurate and complete. I "
+                   "understand that any failure to provide accurate and complete information may result in the "
+                   "withdrawal of my application or offer.", "select", ["Yes", "No"]))
+    assert (able.value, attest.value) == ("Yes", "Yes")
+    # a box for his typed name stays the signature, never "Yes"
+    assert key_for(q("By typing my full name below, I certify that the information provided is true and complete"))[0] \
+        != "attestation"
+    for label in ("Do you or any of your immediate family members have any contracts or relationships with any of "
+                  "Arch’s suppliers/vendors or customers?",
+                  "Do you, or any of your immediate family members, have any financial interests (stocks, ownership, "
+                  "family trusts, etc.) in vendors, suppliers, or customers that could be considered a potential "
+                  "conflict of interest?",
+                  "Do you serve on the board of directors, in a voting or advisory role, of any companies or "
+                  "organizations? (Please list and identify whether profit or nonprofit.)",
+                  "If you are offered a role with Arch, do you plan to be employed, in any capacity, elsewhere?",
+                  "Do you have any current or known future involvement in any civil legal proceedings/disputes with any "
+                  "of Arch’s businesses, customers, competitors, or vendors?"):
+        answer = one(q(label, "select", ["Yes", "No"]))
+        assert (answer.key, answer.value) == ("conflict_interest", "No"), label
+    sponsor = one(q("Applicants must be currently authorized to work in the United States on a full-time basis. AR BCBS "
+                    "will not sponsor applicants for work visas in this position now or in the future.", "select",
+                    ["I do not need any sponsorship", "I do need sponsorship"]))
+    assert sponsor.value == "I do not need any sponsorship"
+    gpa = q("Do you have a cumulative GPA of 3.0 or higher?", "select", ["Yes", "No"])
+    school = PROFILE.education[0].school
+    assert one(gpa, grades={school: "3.4"}).value == "Yes"
+    assert one(gpa, grades={school: "2.8"}).value == "No"
+
+
+def test_a_hiring_range_without_a_period_is_hourly() -> None:  # Arkansas Blue Cross, 2026-12-02
+    from helper.answers import Pay, posted_pay
+    assert posted_pay("Certifications\n\nHiring Range\n$16.00 - $18.00\n\nSecurity Requirements") == Pay(16, 18, "hour")
+
+
+def test_relatives_named_after_a_long_aside_are_none() -> None:  # TriState Capital (Raymond James), 2026-12-02
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.relatives_at_company.auto_answer, profile.tier2.relatives_at_company.value = True, "No"
+    answer = one(q("Do you have any relatives (including by marriage) or persons with whom you have a close familial or "
+                   "household relationship (such as a roommate, fiancée, common law spouse, or domestic partner) "
+                   "currently working for Raymond James or a Raymond James-affiliated company?", "select", ["Yes", "No"]),
+                 profile=profile)
+    assert (answer.key, answer.value) == ("relatives_at_company", "No")
