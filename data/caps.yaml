@@ -23,6 +23,11 @@ caps:
     window_days: 30
     enforced: true
     note: Coinbase declined an application past four in 30 days (its email, 2026-11-30).
+  - company: Robinhood
+    max_applications: 3
+    window_days: 90
+    enforced: true
+    note: Robinhood declined an application past three in 90 days (its email, 2026-12-02).
   - company: Google
     max_applications: 3
     window_days: 30

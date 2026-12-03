@@ -515,6 +515,17 @@ def test_odd_spaces_never_hide_a_requirement() -> None:  # AbbVie, 2026-12-02
     assert levels(abbvie)["phd_only"] == "blocker"
 
 
+def test_a_research_role_by_its_own_words_pauses() -> None:  # Genentech, 2026-12-02
+    genentech = check("Join Genentech's AI for Drug Discovery (AIDD) Large Molecule Drug Discovery team for a 6-month "
+                      "research internship developing new machine learning methods for the design of therapeutic "
+                      "proteins.", title="2027 Summer Intern - AI for Drug Discovery (AIDD)")
+    assert genentech.blocked and levels(genentech)["research_role"] == "blocker"
+    for text in ("You'll work closely with our research scientists to ship models to production.",
+                 "This is not a research role: you will build and ship product features.",
+                 "Partner with the research team and product engineers on our platform."):
+        assert "research_role" not in levels(check(text, title="Machine Learning Engineer Intern"))
+
+
 def test_a_phd_only_posting_pauses() -> None:  # ASML, 2026-11-16
     asml = check("We are seeking a PhD research intern to explore AI methods.\n- Currently pursuing a PhD in Physics, "
                  "Computer Science, or a related field.", title="Internship- AI Research and Development")

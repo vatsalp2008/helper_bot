@@ -253,6 +253,15 @@ _PHD_ONLY_RE = re.compile(
     r"(?i)\b(?:pursuing|enrolled in|candidates? for|currently in|working towards?|studying (?:towards?|for))\s+(?:a |an |your )?"
     r"(?:Ph\.?D|doctora)|\bPh\.?D\.?\s*(?:research\s+)?(?:intern|internship|students?|candidates?)\b"
 )
+# Research positions: Vatsal doesn't apply to them (2026-11-17; helper find reads titles). A posting whose own words call
+# the role research is one too, whatever its title (Vatsal, 2026-12-02: Genentech's "2027 Summer Intern - AI for Drug
+# Discovery" is "a 6-month research internship"). "Our research scientists" or "the research team" around an
+# engineering role don't count, and neither does "not a research role".
+_RESEARCH_ROLE_RE = re.compile(
+    r"(?i)(?<!\bnot )(?<!n't )\b(?:a|an|this|our|the)\s+(?:(?!not\b)[\w-]+\s+){0,3}?"
+    r"research(?:[- ](?:focused|oriented|based))?\s+(?:internships?|interns?|positions?|roles?|fellowships?|"
+    r"residenc(?:y|ies))\b"
+)
 _MASTERS_RE = re.compile(r"(?i)\b(?:master['’]?s|M\.?S\.?(?!\w)|MSc|graduate students?)")
 _DEGREE_ASK_RE = re.compile(r"(?i)\b(?:pursuing|enrolled|degree|students?)\b")
 _GRAD_LEVEL_RE = re.compile(r"(?i)\b(?:master['’]?s|M\.?S\.?|graduate (?:students?|degree|program)|Ph\.?D\.?|MBA)\b")
@@ -810,6 +819,10 @@ def check_eligibility(
     phd_only = [s for s in _matching([job.role_title, *sentences], _PHD_ONLY_RE) if not _MASTERS_RE.search(s)]
     if phd_only and not any(_MASTERS_RE.search(s) for s in _matching(sentences, _DEGREE_ASK_RE)):
         flag("phd_only", "blocker", "It's for PhD students; you're in a master's program.", phd_only[:2])
+    research = _matching(sentences, _RESEARCH_ROLE_RE)
+    if research:
+        flag("research_role", "blocker", "It's a research position by its own description; you don't apply to research "
+             "roles.", research[:2])
     grad_ok = _matching(sentences, re.compile(_GRAD_LEVEL_RE.pattern + r"[^.\n]{0,60}?\b(?:students?|candidates?|"
                                               r"degree|program|rate|/hr|per hour)\b", re.I))
     if grad_ok and not undergrad:
