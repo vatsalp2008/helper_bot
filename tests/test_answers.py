@@ -812,6 +812,11 @@ def test_a_covenant_not_to_compete_is_the_restrictions_question() -> None:  # Li
                    "or otherwise restricted in your acceptance of employment with a competitive firm?", "select",
                    ["Yes", "No"]), profile=profile)
     assert (answer.key, answer.value) == ("employment_restrictions", "No")
+    # Staples, 2026-12-02: the words written apart, and "competition"
+    answer = one(q("Have you signed an Agreement with a current/previous employer containing a provision relating to "
+                   "confidentiality of information, non competition, or non solicitation?", "radio", ["Yes", "No"]),
+                 profile=profile)
+    assert (answer.key, answer.value) == ("employment_restrictions", "No")
 
 
 def test_highest_education_completed_is_the_finished_degree() -> None:  # Scout Motors, 2026-11-18

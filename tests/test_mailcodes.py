@@ -39,6 +39,12 @@ JPM = _mail("JPMorgan Chase & Co. Human Resources <eino.fa.sender@workflow.mail.
 WM = _mail("WM Recruiting <noreply_recruiting@wm.com>", "Confirm your identity",
            "Hello Vatsal, Just one more step before you get started. You must confirm your identity using the one-time "
            "pass code : 731904 Note : This code will expire in 10 minutes.")
+# Staples' Oracle site mails its code from its own careers domain (2026-12-02)
+STAPLES = _mail("Staples Careers <NoReply@staples-careers.com>",
+                "You’re Almost There! Please Confirm your Identity at Staples Inc.",
+                "Hi Vatsal, There is just one small step before you get started! Please confirm your identity using "
+                "this one-time code: 552019 Please Note: this code will expire in 10 minutes. Best Regards, Staples "
+                "Inc.")
 WD = _mail("Postman <people-support@postman.com>", "Verify your candidate account", "Click this link",
            html='<p>Click this link to confirm your email address</p><a href="https://postman.wd5.myworkdayjobs.com/'
                 'careers/activate/tok123?redirect=%2Fjob&amp;x=1">Verify</a>')
@@ -70,6 +76,8 @@ WD_TEXT = _html_only("trustage@otp.workday.com", "Verify your candidate account"
     (JPM, Request("oracle", NOW, "egup.fa.us6.oraclecloud.com", "TSMC"), None),  # other capitals don't
     (WM, Request("oracle", NOW, "emcm.fa.us2.oraclecloud.com", "WM"), "731904"),  # from the company's own domain
     (WM, Request("oracle", NOW, "egup.fa.us6.oraclecloud.com", "Vertiv"), None),  # another company's domain
+    (STAPLES, Request("oracle", NOW, "fa-exhh-saasfaprod1.fa.ocs.oraclecloud.com", "Staples"), "552019"),  # careers
+    (STAPLES, Request("oracle", NOW, "fa-exhh-saasfaprod1.fa.ocs.oraclecloud.com", "Vertiv"), None),  # domain
     (WD, Request("workday", NOW, "postman.wd5.myworkdayjobs.com", "Postman"),
      "https://postman.wd5.myworkdayjobs.com/careers/activate/tok123?redirect=%2Fjob&x=1"),
     (WD, Request("workday", NOW, "evil.wd5.myworkdayjobs.com", "Postman"), None),  # only this window's own site
@@ -151,6 +159,23 @@ def test_a_code_goes_into_one_box_or_one_character_per_box(page: Any) -> None:
     assert "".join(page.input_value(f"#b{i}") for i in range(6)) == "188450"
     page.set_content('<input id="first_name"><input id="email">')
     assert not mailcodes.enter_code(page.main_frame, "188450")  # no code box: nothing is typed anywhere
+
+
+def test_only_the_code_box_takes_the_code(page: Any) -> None:  # GoFundMe, 2026-12-02
+    # a question's long label ("typing" holds "pin", "verify") and a box that holds an answer aren't code boxes
+    page.set_content(
+        '<label for="q1">By typing my name below, I confirm that the facts set forth in this application are true '
+        'and complete. I authorize GoFundMe to verify all information I have provided.</label><input id="q1">'
+        '<label for="q2">Verify your email</label><input id="q2" value="alex@example.com">'
+        '<p>Enter the security code we sent to your email</p><input id="security-input">')
+    assert mailcodes.enter_code(page.main_frame, "Ab3dE9fG")
+    assert [page.input_value(f"#{i}") for i in ("q1", "q2", "security-input")] == \
+        ["", "alex@example.com", "Ab3dE9fG"]
+    # a postal or phone "code" and a shipping box aren't either; the code's own boxes still are
+    page.set_content('<input id="postal-code" autocomplete="postal-code"><input class="shipping-address">'
+                     '<input aria-label="Country code"><input id="otpCode">')
+    assert mailcodes.enter_code(page.main_frame, "188450")
+    assert page.input_value("#otpCode") == "188450" and page.input_value("#postal-code") == ""
 
 
 def test_greenhouse_s_code_at_submit_is_typed_in_and_the_held_submit_is_not_logged_as_sent(page: Any) -> None:

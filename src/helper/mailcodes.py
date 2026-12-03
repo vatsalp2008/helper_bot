@@ -109,15 +109,23 @@ def _initials(company: str, sender: str) -> bool:
     return "".join(re.findall(r"[A-Z]", sender or "")).startswith(short)
 
 
+_MAIL_WORDS = ("careers", "career", "jobs", "job", "recruiting", "recruitment", "talent", "hiring", "hr")
+
+
 def _own_domain(company: str, domain: str) -> bool:
     """The company's own mail domain: wm.com for WM, ralliant.com for Ralliant (its name, squashed, is the domain's
-    name). A short name like "WM" has no inbox company keys, so this compares the whole name."""
+    name), or its careers domain: staples-careers.com for Staples (2026-12-02: Staples' Oracle code came from
+    NoReply@staples-careers.com, and the window waited). A short name like "WM" has no inbox company keys, so this
+    compares the whole name."""
     from .inbox import company_keys
 
     label = domain.split(".")[-2] if domain.count(".") >= 1 else ""
     squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())  # noqa: E731
-    names = {squash(company or "")} | {squash(k) for k in company_keys(company or "")}
-    return bool(label) and label in names - {""}
+    names = ({squash(company or "")} | {squash(k) for k in company_keys(company or "")}) - {""}
+    bare = squash(label)
+    forms = {bare} | {bare[:-len(w)] for w in _MAIL_WORDS if bare.endswith(w)} \
+        | {bare[len(w):] for w in _MAIL_WORDS if bare.startswith(w)}
+    return bool(bare) and bool({f for f in forms if len(f) >= 2} & names)
 
 
 def match(raw: bytes, req: Request) -> Optional[str]:
@@ -258,12 +266,23 @@ _CODE_INPUTS_JS = r"""
 () => {
   const shown = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const words = /code|pin|otp|security|verif|passcode|one-?time/i;
+  // a code box's names, split at dashes, underscores and camelCase ("security-input", "otpCode", Oracle's
+  // "pin-code-input__input"). A word has to start with one of these, so "typing" and "shipping" don't count.
+  const words = /\b(code|pin|otp|security|verif|passcode|one ?time)/i;
+  const other = /\b(zip|postal|post|country|dial|phone|promo|coupon|discount|referral|social|clearance|pinterest)\b/i;
+  const split = t => String(t || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-.]+/g, ' ');
+  // a question's own words are long: GoFundMe's name box ("By typing my name below ... I authorize GoFundMe to
+  // verify all information ...", 2026-12-02) counted as a code box, so the code went nowhere. Only a short label
+  // names a code box, and a box that already holds an answer isn't one.
+  const short = t => { t = String(t || '').trim(); return t.length <= 60 ? t : ''; };
   document.querySelectorAll('[data-helper-code]').forEach(e => e.removeAttribute('data-helper-code'));
-  const boxes = [...document.querySelectorAll('input')].filter(e => shown(e) && !e.disabled && !e.readOnly
-    && ['text', 'tel', 'number', 'password', ''].includes((e.getAttribute('type') || '').toLowerCase())
-    && words.test([e.id, e.name, e.className, e.getAttribute('aria-label'), e.placeholder, e.autocomplete,
-                   e.labels && e.labels[0] ? e.labels[0].innerText : ''].join(' ')));
+  const boxes = [...document.querySelectorAll('input')].filter(e => {
+    if (!shown(e) || e.disabled || e.readOnly || e.value) return false;
+    if (!['text', 'tel', 'number', 'password', ''].includes((e.getAttribute('type') || '').toLowerCase())) return false;
+    const text = split([e.id, e.name, e.className, short(e.getAttribute('aria-label')), e.placeholder, e.autocomplete,
+                        short(e.labels && e.labels[0] ? e.labels[0].innerText : '')].join(' '));
+    return words.test(text) && !other.test(text);
+  });
   boxes.forEach((e, i) => e.setAttribute('data-helper-code', String(i)));
   return boxes.map(e => e.maxLength > 0 ? e.maxLength : 0);
 }

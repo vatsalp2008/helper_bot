@@ -203,8 +203,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # James...?" puts 190 characters between them (TriState Capital, 2026-12-02)
     ("relatives_at_company", r"\b(relatives?|family members?|immediate family|related to|close personal relationship)\b"
                              r".{0,220}\b(employ\w*|work\w*|board|trustee)\b", 0.95),
-    ("employment_restrictions", r"\bnon-?compete\b|\bemployment restrictions?\b|\brestrictive covenants?\b|"
-                                r"\bnon-?solicit|\bcovenant not to compete\b", 0.9),  # Little Caesars, 2026-11-17
+    # Little Caesars, 2026-11-17. Staples (2026-12-02) wrote them apart: "an Agreement with a current/previous employer
+    # containing a provision relating to confidentiality of information, non competition, or non solicitation"
+    ("employment_restrictions", r"\bnon[\s-]?compet(e|ition)\b|\bemployment restrictions?\b|\brestrictive covenants?\b|"
+                                r"\bnon[\s-]?solicit|\bcovenant not to compete\b", 0.9),
     # GE Vernova, 2026-11-24: "do you consent to GE Vernova retaining your Candidate profile* to assess your
     # suitability for roles for which you may not have applied, and to contact you by email" went to the email rule
     ("keep_for_other_roles", r"\bretain\w*\b.{0,80}\b(future|other|alternative)\b.{0,40}\b(roles?|opportunit\w*|"
