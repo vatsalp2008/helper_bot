@@ -155,9 +155,21 @@ _EXCLUSION_RES = [
     # limited to, H-1B, CPT/OPT/STEM" (Cigna, 2026-11-20): CPT/OPT named as sponsorship candidates mustn't need;
     # "who don't require sponsorship, including students on OPT, are welcome" stays open. Cigna's Business Analytics
     # Intern says "would not require visa support including H-1B, CPT/OPT/STEM" (2026-11-23)
+    # "...authorized to work in the United States without sponsorship assistance (CPT, H1B, F1, L etc.)" (CME Group,
+    # 2026-12-03): the statuses in parentheses right after it
     re.compile(rf"(?i)\b(?:(?:do|does|will|would|shall)\s+not\b[^.\n]{{0,40}}?\b(?:require|need)\w*|without)\b"
-               rf"[^.\n]{{0,40}}?\b(?:sponsorship|support|assistance)\b[^.\n]{{0,20}}?\b(?:including|such as|incl\.|e\.g\.)"
-               rf"[^.\n]{{0,60}}?\b{_VISA}\b(?![^.\n]{{0,40}}?\b(?:welcome|are eligible|is eligible|encouraged)\b)"),
+               rf"[^.\n]{{0,40}}?\b(?:sponsorship|support|assistance)\b(?:[^.\n]{{0,20}}?\b(?:including|such as|incl\.|"
+               rf"e\.g\.)|\s*\()[^.\n]{{0,60}}?\b{_VISA}\b"
+               rf"(?![^.\n]{{0,40}}?\b(?:welcome|are eligible|is eligible|encouraged)\b)"),
+    # "Individuals with temporary visas such as E, F-1, H-1, H-2, L, B, J, or TN or who need sponsorship for work
+    # authorization now or in the future, are not eligible for hire." (Vertiv, 2026-12-03): F-1 in a list of visas, too
+    # far from "are not eligible" for the first pattern
+    re.compile(rf"(?i)\bvisas?\b[^.\n]{{0,20}}?\b(?:such as|including|e\.g\.,?|like)\s[^.\n]{{0,40}}?\b{_VISA}\b"
+               rf"[^.\n]{{0,140}}?\b(?:(?:are|is)\s+(?:not\s+|in)eligible|not eligible|(?:will|can)\s*not be considered"
+               rf"|won't be considered|cannot be considered)\b"),
+    # "...must be able to maintain such authorization without current or future employer or school sponsorship"
+    # (GE Appliances, 2026-12-03): an F-1 student's status and CPT come through the school
+    re.compile(r"(?i)\b(?:without|not\s+(?:require|need)\w*)\b[^.\n]{0,60}?\b(?:school|university)\s+sponsorship\b"),
     # "Applicants requiring employment visa sponsorship now or in the future (e.g., F-1 STEM OPT, H-1B, TN, J1 etc.)
     # will not be considered" (TQL, 2026-11-25): the "etc." stopped the first pattern short of "will not be considered"
     re.compile(rf"(?i)\b(?:requir|need)\w*\b[^.\n]{{0,60}}?\bsponsorship\b[^.\n]{{0,40}}?\b(?:including|such as|incl\.|"
@@ -247,6 +259,10 @@ _UNDERGRAD_RE = re.compile(
     # (Attain Partners, 2026-11-18)
     r"|\bfor undergraduate students\b|\brising seniors?\b"
     r"|\benrollment in an? (?:accredited )?(?:bachelor['’]?s|undergraduate) (?:degree )?program\b"
+    # "Students who are currently seeking a Bachelor's degree in Industrial Engineering..." (Western Digital,
+    # 2026-12-03); never a hiring line like "We are seeking a B.S. graduate"
+    r"|\b(?:currently seeking|(?:students?|candidates?|applicants?) (?:who are )?seeking)\s+(?:a |an |your )?"
+    r"(?:bachelor['’]?s|B\.?S\.?|B\.?A\.?|undergraduate)(?: degree| program)?\b"
 )
 _PHD_ONLY_RE = re.compile(
     # "Studying towards a PhD degree in Physics..." (ASML, 2026-11-30: read as graduate students considered)
@@ -312,6 +328,8 @@ _RETURNING_RE = re.compile(
     r"|\bcontinu(?:e|ing) (?:your |their )?(?:studies|education|enrollment|degree)"
     r"(?! (?:support|benefits?|reimbursement|assistance|stipends?|allowances?|credits?|programs?|budget|opportunities))"
     r"|\b(?:remain|still be) enrolled\b"
+    # "Project Intern: for current students who are not yet graduating" (TikTok, 2026-12-04)
+    r"|\bstudents? who (?:are|is) not yet graduating\b"
     # "should not be scheduled to graduate before December of the year in which the internship takes place" (Cboe,
     # 2026-11-24): graduating after the internship's term
     r"|\bnot (?:be )?(?:scheduled |expected |planning )?to graduate (?:before|prior to)\b[^.\n]{0,60}?\b(?:internship|program)"
@@ -556,9 +574,16 @@ def _employment(title: str, text: str) -> Employment:
         return "internship"
     # "2027 TriState Capital - Enterprise Data Office Summer Associate" is a bank's summer internship: it got the
     # default May 2027 graduation instead of a summer internship's December 2027 (2026-12-02)
-    if re.search(r"(?i)\bsummer (?:associate|analyst)s?\b", title):
+    # so is Live Nation's "Product Management - Festiverse, College Associate", a June 2 to August 13 program that its
+    # posting calls "a full-time, immersive experience" (2026-12-04)
+    if re.search(r"(?i)\bsummer (?:associate|analyst)s?\b|\bcollege associates?\b", title):
         return "internship"
     if re.search(r"(?i)\bjunior\b", title):  # "Junior Full Stack Developer" is a job's level (Meyer, 2026-11-30)
+        return "full_time"
+    # so is "Software Engineer I" (Nike, 2026-12-03: read as an internship from "coursework, bootcamp, internship, or
+    # personal projects")
+    if re.search(r"(?i)\b(?:engineer|developer|analyst|scientist|programmer|specialist|administrator|consultant|"
+                 r"architect|technician)\s+(?:I|1)(?![\w+#])", title):
         return "full_time"
     # the title says new grad before any "internships" in the text: Simpson Strong-Tie's "(Early Career / New
     # Graduate)" read as an internship from "coursework, internships, personal projects" (2026-12-01)
@@ -572,6 +597,11 @@ def _employment(title: str, text: str) -> Employment:
         before, after = head[max(0, m.start() - 25):m.start()].lower(), head[m.end():m.end() + 30].lower()
         if re.search(r"(previous|prior|past|relevant|any)\s+$", before) or re.match(
                 r"\s*(or|and|/)?\s*(\w+\s+)?(experience|exposure)\b|\s+experience\b", after):
+            continue
+        # one of the ways to show the skills, beside coursework or projects (Nike, 2026-12-03)
+        if re.search(r"(coursework|bootcamps?|projects?|training|education),\s*(or\s+|and\s+)?$", before) or re.match(
+                r"\s*,\s*(or\s+|and\s+)?(side|personal|academic|school|class)?\s*(projects?|coursework|bootcamps?)\b",
+                after):
             continue
         return "internship"
     if re.search(r"(?i)\bnew (?:college )?grad|\bearly[- ]career\b|\bfull[- ]time\b|\bentry[- ]level\b|\buniversity grad",
@@ -640,15 +670,24 @@ def _season_named(title: str, text: str, today: Optional[date] = None) -> tuple[
         if start in (5, 6) and end in (7, 8, 9):
             return "summer", int(m.group(4))
     # a start named only by its date: "12 week internship program beginning on May 24th 2027 or June 21st 2027"
-    # (Illumio), "sessions starting with the following dates: 6/2/2027 or 6/14/2027" (ASML), 2026-11-23
-    m = re.search(r"(?i)\b(?:begin\w*|start\w*|commenc\w*)\b[^.\n]{0,60}?\b(?:(?:may|june)\s+\d{1,2}(?:st|nd|rd|th)?,?"
+    # (Illumio), "sessions starting with the following dates: 6/2/2027 or 6/14/2027" (ASML), 2026-11-23; or by its
+    # month alone: "a full-time, on-site internship starting in May 2027" (Veolia, 2026-12-04)
+    m = re.search(r"(?i)\b(?:begin\w*|start\w*|commenc\w*)\b[^.\n]{0,60}?\b(?:(?:may|june)(?:\s+\d{1,2}(?:st|nd|rd|th)?,?)?"
                   r"\s+(20\d\d)|0?[56]/\d{1,2}/(20\d\d))", text[:6000])
     if m and re.search(r"(?i)\bintern", f"{title} {text[:6000]}"):
         return "summer", int(m.group(1) or m.group(2))
-    # "Our internship program runs from June to August" names no year: the coming summer (Cboe, 2026-11-24)
+    # "Our internship program runs from June to August" names no year: the coming summer (Cboe, 2026-11-24); so does
+    # "over an 11 week period (end of May through August)" (First Financial Bank, 2026-12-04)
+    edge = r"(?:(?:the\s+)?(?:end|middle|beginning|start)\s+of\s+|(?:early|mid|late)[- ])"
     if today is not None and re.search(r"(?i)\bintern", f"{title} {text[:6000]}") and re.search(
-            rf"(?i)\b(?:from|between)\s+(?:may|june)\b(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?\s*(?:to|through|until|and|-)\s*"
-            rf"(?:july|august|september)\b(?!\s*\d{{1,2}}(?:st|nd|rd|th)?,?\s*20\d\d)", text[:6000]):
+            rf"(?i)(?:\b(?:from|between)\s+(?:{edge})?|\b{edge})(?:may|june)\b(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?\s*"
+            rf"(?:to|through|until|and|-)\s*{edge}?(?:july|august|september)\b"
+            rf"(?!\s*\d{{1,2}}(?:st|nd|rd|th)?,?\s*20\d\d)", text[:6000]):
+        return "summer", today.year + 1 if today.month >= 8 else today.year
+    # a table of start dates with no year: "Start Date | End Date 12 Weeks ... 10-May, 24-May, 7-Jun, 21-Jun"
+    # (TerraPower, 2026-12-04)
+    if today is not None and re.search(r"(?i)\bintern", f"{title} {text[:6000]}") and re.search(
+            r"(?is)\bstart(?:ing)? dates?\b.{0,300}?\b\d{1,2}[- ](?:may|june?)\b(?![- ]?\d)", text[:8000]):
         return "summer", today.year + 1 if today.month >= 8 else today.year
     # "an end of summer presentation" (ASML): the coming summer; from August on, next year's. A co-op whose posting
     # calls it a summer internship is one too: "Join our team ... as a Summer Intern" (Draper's "Process Automation

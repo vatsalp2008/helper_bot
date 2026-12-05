@@ -126,7 +126,8 @@ To get only the resume and cover letter, use `helper resume <link>`. For a posti
 | Workday | Signs in or creates the account with your `.env` login, fills every page and stops on the Review page. Questions are drafted as the pages open, with no separate approval step; you review them all on the Review page. |
 | A company's own careers page | Looks for a Greenhouse, Lever, Ashby or Workday posting behind it and uses that adapter. Otherwise it reads the form by its labels, fills what it can and stops before Submit. |
 | iCIMS | Signs in or creates the account with your `.env` login, fills every page and stops at the Submit button. A CAPTCHA or an emailed code is yours. Company pages that apply on iCIMS (Jibe) work the same way. |
-| Taleo, SmartRecruiters, SuccessFactors | Never filled, because they need an account at each company. `helper resume <link>` still builds the resume and cover letter. |
+| SuccessFactors | Filled page by page with the application login (account created if needed; the emailed passcode read from Gmail), stopping at Apply for review. |
+| Taleo, SmartRecruiters, UKG | Never filled, because they need an account at each company. `helper resume <link>` still builds the resume and cover letter. |
 | LinkedIn Easy Apply, Handshake | Refused. Find the job on the company's own site; helper can still read the description for a resume. |
 | Sign-in pages, robot checks | Left to you. helper never solves a CAPTCHA, never gets around a site's bot filter, and never creates accounts outside Workday. |
 

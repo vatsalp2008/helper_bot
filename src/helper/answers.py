@@ -121,8 +121,9 @@ def match_option(value: str, options: list[str], aliases: tuple[str, ...] | list
                 # "I have never been employed by Rubrik ..." starts with "never been employed" once its "I have" is
                 # set aside (Rubrik, 2026-11-24)
                 bare = re.sub(r"^i (?:have |am |was |ve )?", "", n)
-                prefix = any(_norm(a) and (n.startswith(_norm(a) + " ") or bare.startswith(_norm(a) + " "))
-                             for a in aliases)
+                # an alias that is the whole option ("Not Applicable", Elevance, 2026-12-03) counts at least as much
+                prefix = any(_norm(a) and (n == _norm(a) or n.startswith(_norm(a) + " ") or
+                                           bare.startswith(_norm(a) + " ")) for a in aliases)
                 score = max(score, (0.95 if prefix else 0.9) + (0.02 if tv and tv <= to else 0.0))
         if score > best_score or (score == best_score and best is not None and len(option) < len(best)):
             best, best_score = option, score  # on a tie the closer (shorter) option wins
@@ -133,7 +134,7 @@ def match_option(value: str, options: list[str], aliases: tuple[str, ...] | list
 
 # (key, pattern, confidence that the label means this). First match wins, so order matters.
 LABEL_RULES: list[tuple[str, str, float]] = [
-    ("gpa", r"\bgpa\b|grade point", 1.0),
+    ("gpa", r"\bgpa\b|grade point|\bG\.\s?P\.\s?A\b", 1.0),  # "What is your current G.P.A.?" (Motorola, 2026-12-03)
     # "How many software engineering or AI projects ... (personal, academic, or internship based)?" counts projects
     # (Direct Supply, 2026-11-16), so it comes before the internship count
     ("project_count", r"\bhow many\b.{0,80}\bprojects?\b|\bnumber of\b.{0,60}\bprojects?\b", 0.9),
@@ -167,7 +168,13 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "have or be willing to obtain a REAL ID, or TSA approved alternative" (WM, 2026-12-01): No, Vatsal's word
     ("real_id", r"\breal\W?id\b", 0.95),
     ("followup_na", r"\brelationship (with|to) (the|this|your) (known )?(family member|relative|employee)\b"
-                    r"|\bprovide\b.{0,30}\bemployee'?s? name\b"
+                    # "please provide the employee's first and last name" under "Were you referred by an internal
+                    # Xometry employee?" got his own name (2026-12-04)
+                    r"|\bprovide\b.{0,30}\bemployee'?s? ((first|full|legal)\s*((&|and|/)\s*last\s*)?)?names?\b"
+                    # "If you selected Employee Referral, Student Organization, University fair or networking event,
+                    # or Other, please specify below" under "How did you hear about this job?", answered Tanium
+                    # Website, got his school (Tanium, 2026-12-04)
+                    r"|^\W*if you (selected|chose|picked)\b[^?]{0,80}\breferral\b"
                     r"|^\W*(hire|end|termination|separation|rehire) date (with|at)\b", 0.9),
     ("if_yes_na", r"^\W*if (yes|so|you answered yes)\b(?=.*\b(n/?a|not applicable)\b)"
                   r"(?=.*\b(individual|relationship|relative|official|institution|person|family)\b)", 0.9),
@@ -230,6 +237,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("preferred_first_name", r"\b(preferred|chosen) (first )?name\b|\bnickname\b", 0.95),
     # "First & Last Name" (Strava on Ashby, 2026-11-25) is the whole name, not the last name
     ("full_name", r"\bfirst\s*(&|and|\+|/)\s*last\s+names?\b", 0.95),
+    # a box for the signature itself: "Typed Signature" under "By typing my name below, I declare..." (Hyundai on
+    # SuccessFactors, 2026-12-03)
+    ("full_name", r"^\W*(typed|electronic|digital|e-?)\s*signature\W*$", 0.9),
     ("first_name", r"\bfirst name\b|\bgiven name\b", 0.95),
     ("last_name", r"\blast name\b|\bsurname\b|\bfamily name\b", 0.95),
     # "What is your Legal Name?" (Rubrik, 2026-11-24)
@@ -264,13 +274,23 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "Do you have legal authority to work permanently in the United States?" (Great American): a citizen or permanent
     # resident's right, which his profile says he doesn't have
     ("permanent_work", r"\bwork permanently\b|\bpermanent(ly)? (authori[sz]ation|right) to work\b|\bpermanent work "
-                       r"authori[sz]ation\b", 0.95),
+                       r"authori[sz]ation\b"
+                       # "Do you currently have unrestricted employment authorization that will allow you to work with
+                       # any employer in the United States for an unlimited duration?" (Motorola Solutions' IRCA
+                       # question, 2026-12-03): CPT/OPT is limited to one employer and a set time
+                       r"|\bunrestricted (employment|work) authori[sz]ation\b.{0,120}\b(unlimited|indefinite) (duration|period"
+                       r"|time)\b", 0.95),
     ("sponsorship", r"\bsponsor", 0.95),
     # "Will you now or in the future require Vertiv to help you obtain an employment visa?" (Vertiv on Oracle, 2026-11-19)
     ("sponsorship", r"\brequire\b.{0,40}\bhelp you (obtain|get|secure)\b.{0,30}\b(employment|work) visa\b", 0.95),
     # "Are you an F1 student who has or will be applying for CPT, OPT, or STEM OPT?" (Boston Scientific, 2026-11-17):
     # the profile's f1_student answer. After the sponsorship rule, so a sponsorship question naming F-1 stays there.
-    ("f1_student", r"\bF-?1\b.{0,12}\b(student|visa|status)\b|\bon an? F-?1\b", 0.95),
+    ("f1_student", r"\bF-?1\b.{0,12}\b(student|visa|status)\b|\bon an? F-?1\b"
+                   # "Are you currently on a Student Visa?" (Blue Cross Blue Shield of Massachusetts, 2026-12-03)
+                   r"|\b(on|hold|have) an? student visa\b", 0.95),
+    # its follow-up, "Please specify the type of Visa.": F-1 when the profile says he's an F-1 student
+    ("visa_type", r"^\W*(please\s+)?(specify|state|list|enter|indicate|provide)\b.{0,20}\b(type of visa|visa type)\b"
+                  r"|^\W*(type of visa|visa type)\W*$", 0.9),
     # "Are you a citizen of any of the following countries: Group D (Armenia, ...)" (Analog Devices, 2026-11-16):
     # checked against the profile's citizenship, not the U.S.-citizen answer
     ("citizen_of_listed", r"\bcitizen (of|in) (any|one) (one )?of (these|the following|the listed)\b.{0,20}\bcountr", 0.95),
@@ -320,7 +340,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                   # "...will you be able to work from our San Francisco office three days per week?" (GoFundMe,
                   # 2026-12-02); "Are you open to working out of our Torrance (LA) Office 5 Days a Week?"
                   r"\b(willing|able|can you|open to)\b.{0,30}\bwork(ing)? (from|at|in|out of) (our|the|your|this)\b"
-                  r".{0,40}\boffices?\b",
+                  r".{0,40}\boffices?\b|"
+                  # "This role requires you to work from the posting location(s) 1 day per week. Are you willing and
+                  # able to meet this requirement...?" (Elevance, 2026-12-03): went to his city
+                  r"\bwork (from|at|in) the (posting|job|office|work) locations?\b.{0,200}\b(willing|able|meet)\b",
      0.9),
     ("graduation_date", r"\bgraduat\w*\b.*\b(date|when|year|term|semester)\b|\bexpected graduation\b|\bgraduation\b"
                         r"|\bclass of\b|\bwhen (do|will) you graduate\b|\b(term|semester|season)\b.*\bgraduat"
@@ -333,20 +356,31 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "Do you intend to return to a college or university for at least one additional semester or quarter after the
     # internship ends?" (T-Mobile, 2026-11-16): yes when the run's graduation date comes after the internship
     ("returning_to_school", r"\b(return|returning|go back|going back) to (a |an |your )?(college|university|school|"
-                            r"studies|degree program)\b|\b(additional|remaining) (semester|quarter|term)s?\b.{0,60}\bafter\b",
+                            r"studies|degree program)\b|\b(additional|remaining) (semester|quarter|term)s?\b.{0,60}\bafter\b"
+                            # "Will you continue enrollment in that degree program (if enrolled) at the end of the
+                            # internship?" (Atlanta Fed, 2026-12-03) went to the degree key and was left blank
+                            r"|\bcontinu\w*\s+(your\s+|my\s+|the\s+)?(enrollment|enrolment)\b"
+                            r"|\bcontinu\w*\s+(your\s+|my\s+)?(studies|education|degree)\b.{0,60}"
+                            r"\b(after|at the end of|following|once)\b.{0,20}\b(internship|co-?op)\b",
      0.9),
     ("enrolled", r"\bcurrently enrolled\b.*\?\s*$|\bare you (currently )?(a )?(student|enrolled)\b"
                  # "Are you currently pursuing a bachelors, masters, or PhD degree?" (The Hartford, 2026-12-02): yes, his
                  # master's (Vatsal, 2026-12-02). A question that starts there, never "What degree are you pursuing?"
                  r"|(?:^|[.?!:]\s+)\W*are you (currently |presently |now )?(pursuing|working (toward|towards|on)|"
                  r"studying (for|toward|towards))\b.{0,80}?\b(degree|diploma|bachelor\w*|master\w*|ph\.?\s?d|"
-                 r"doctora\w*|undergraduate|graduate (degree|program|studies|level))", 0.9),
+                 r"doctora\w*|undergraduate|graduate (degree|program|studies|level))"
+                 # "Are you studying computer science, information technology, or another related technology degree?"
+                 # (Elevance, 2026-12-03): the field check below decides
+                 r"|(?:^|[.?!:]\s+)\W*are you (currently |presently |now )?studying\b.{0,100}?\b(degree|major|program)\b",
+     0.9),
     ("school_status", r"\bbest describes your (current )?(status|situation)\b|\byear of (school|study)\b|"
                       r"\bclass standing\b|\bacademic (status|standing)\b"
                       r"|\bwhat year (are you )?in (college|school|university)\b|\byear in (college|school|university) are you\b",
      0.85),
     ("previous_employee", r"\b(ever|previously|before|formerly|former)\b.*\b(work(ed)?|employ\w*|contractor|consultant)\b"
                           r"|\b(work(ed)?|employ\w*)\b.*\bin the past\b"
+                          # "Have you worked for Grainger, Imperial Supplies or Zoro previously?" (2026-12-04)
+                          r"|\bhave you (ever )?(worked|been employed)\b[^?]{0,80}\bpreviously\b"
                           r"|\b(have you been|are you currently|are you now)\b.{0,40}\b(employed|working|a contractor)\b"
                           r".{0,20}\b(with|for|by|at)\b"
                           # "Are you a current contractor for Lucid, or any of its entities?" (Lucid, 2026-11-19)
@@ -376,6 +410,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                            r"if (you|currently)|notice|anyone|someone|relatives?|family|who (is|are))\b).*?"
                            r"\b(are you|currently|presently)\s+((currently|presently|now)\s+)?(employed|working)\b"
                            r"(?!\s+(with|for|by|at|on|in|toward|towards|to|as|remotely|from|under)\b)", 0.9),
+    # "Does your major correspond with the job posting and the nature of the work?" (Atlanta Fed, 2026-12-03) asks
+    # whether it fits, not its name: "Computer Science" fit neither Yes nor No and the question was left blank
+    ("major_fits", r"\b(major|field of study|area of study|degree)\b.{0,40}\b(correspond\w*|align\w*|relat\w*|"
+                   r"match\w*|relevant|fit)\b.{0,40}\b(job|posting|position|role|work|opportunity)\b", 0.9),
     ("major", r"\bmajor\b(?! life)|\bdiscipline\b|\bfield of study\b|\barea of study\b", 0.9),  # not "major life activities"
     # "What is the highest level of education you have completed?" (Scout Motors, 2026-11-18): the finished degree
     # (Bachelor's), not the Master's still in progress. Before the general degree rule.
@@ -534,7 +572,8 @@ def searched_place(key: Optional[str], q: FormQuestion, address: Any) -> Optiona
 
 
 _FILE_KEYS = ("resume", "cover_letter", "transcript")
-_PLUS_PHONE_SITES = ("greenhouse", "lever", "ashby", "workday", "icims")  # take "+1..." as typed
+_PLUS_PHONE_SITES = ("greenhouse", "lever", "ashby", "workday", "icims",  # take "+1..." as typed
+                     "successfactors")  # Hyundai's Primary Phone took it (2026-12-03)
 _DATE_KEYS = ("graduation_date", "start_date", "signature_date", "full_time_start")
 
 
@@ -571,6 +610,9 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             continue
         if key.startswith("location") and re.search(r"(?i)\bemployee'?s? name\b|\breferr", text):
             continue  # "Please provide WM Employee Name and Location (or City/State)" isn't his city (WM, 2026-12-01)
+        if key == "full_name" and re.search(r"(?i)\b(employee|referr\w*|recruiter|relative|supervisor|manager)'s\b"
+                                            r"|\b(referr\w*|referring)\b", text):
+            continue  # someone else's name is never his (Xometry's referrer box, 2026-12-04)
         if key == "email" and q.options:  # a choice that mentions an email address isn't the email box: "...email
             continue  # Careers@Trimble.com" (Trimble's AI consent) and "your work email address" (Atlanta Fed), 2026-12-01
         if key == "attestation" and not (q.type == "boolean" or q.options):
@@ -598,6 +640,20 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
                 continue
             if key == "eeo_race" and q.options and _hispanic_choices_only(q.options):
                 key = "eeo_hispanic"  # "What is your ethnicity?" offering only Hispanic or Latino (Soros, 2026-11-17)
+            if key == "eeo_hispanic" and re.search(r"(?i)\braces?\b", text) and not (
+                    q.options and _hispanic_choices_only(q.options)) and (not q.options or any(
+                    re.search(r"(?i)\b(asian|white|black|african|native|pacific|indian|two or more)\b", o)
+                    for o in q.options)):
+                # "What is your race if not Hispanic or Latino?" lists races (Grainger, 2026-12-04: it got "No");
+                # "Are you Hispanic or Latino (..., regardless of race)?" with Yes/No stays itself (McKinstry,
+                # 2026-12-04: read as race, it found no choice for his race)
+                key, confidence = "eeo_race", 0.85
+            if key in ("degree", "degree_completed") and q.options and re.search(
+                    r"(?i)\bhave you\b.{0,20}\b(completed|finished|earned|obtained)\b", text) and any(
+                    re.search(r"(?i)\bin progress\b", o) for o in q.options):
+                # "Have you completed your undergraduate or graduate degree?" offering "No - Graduate in progress"
+                # (Marmon, 2026-12-04): the degree he's in the middle of; his Master's name guessed "Yes - Graduate"
+                key, confidence = "degree_in_progress", 0.9
             if key.startswith("eeo_") and q.section in ("eeoc", "demographic"):
                 confidence = max(confidence, 0.95)  # a question in the EEO survey means what it says
             return key, confidence
@@ -673,8 +729,20 @@ def _own_line(text: str, start: int, end: int) -> str:
     return text[line_start:(line_end if line_end != -1 else len(text))][:200].lower()
 
 
-def posted_pay(text: str) -> Optional[Pay]:
-    """The first pay range a posting states ("$32-$36" hourly, "$120,000 - $150,000" a year), or None."""
+def _pay_level(line: str) -> Optional[str]:
+    """The degree level a pay line is for: "Undergraduate: $23.15-$29.18" / "Graduate: $39.07 - $40.22"."""
+    if re.search(r"(?i)\bunder\s*-?\s*grad\w*|\bbachelor", line):
+        return "undergraduate"
+    if re.search(r"(?i)\bgrad(uate)?\b|\bmaster|\bph\.?\s?d\b|\bdoctor|\bmba\b", line):
+        return "graduate"
+    return None
+
+
+def posted_pay(text: str, level: Optional[str] = None) -> Optional[Pay]:
+    """The first pay range a posting states ("$32-$36" hourly, "$120,000 - $150,000" a year), or None. When the
+    posting gives one range per degree level, the one for his `level` ("graduate" or "undergraduate"): TerraPower's
+    "Undergraduate: $23.15-$29.18" came first and became his answer over "Graduate: $39.07 - $40.22" (2026-12-04)."""
+    found: list[tuple[Pay, Optional[str]]] = []
     for m in _PAY_RE.finditer(text or ""):
         def amount(number: Optional[str], k: Optional[str]) -> Optional[float]:
             return float(number.replace(",", "")) * (1000 if k else 1) if number else None
@@ -703,8 +771,10 @@ def posted_pay(text: str) -> Optional[Pay]:
             period = "hour"
         if period == "hour" and low >= 500 or period == "year" and low < 1000:
             continue
-        return Pay(low, high, period)
-    return None
+        if level is None:
+            return Pay(low, high, period)
+        found.append((Pay(low, high, period), _pay_level(_own_line(text, m.start(), m.end()))))
+    return next((p for p, lv in found if lv == level), found[0][0] if found else None)
 
 
 def salary_answer(q: FormQuestion, pay: Pay) -> str:
@@ -882,7 +952,10 @@ _DEGREE_LEVELS = (("associate", r"\bassociate'?s?\s+(degree|program)"),
                   ("doctorate", r"\bph\.?\s?d\b|\bdoctora\w*"))
 # "...degree in Computer Science", "...majoring in Computer/Data Science" (not "in progress" or "in good standing")
 _FIELD_ASKED = re.compile(r"(?i)\b(degree|major|majoring|program|studies|bachelor'?s|master'?s)\s+in\s+"
-                          r"(?!(progress|good standing)\b)")
+                          r"(?!(progress|good standing)\b)"
+                          # "Are you studying computer science, information technology, or another related technology
+                          # degree?" (Elevance, 2026-12-03): the fields come between "studying" and "degree"
+                          r"|\bare you (currently |presently |now )?studying\s+(?!(for|towards?|at|in)\b)\w")
 
 
 def _levels_named(text: str) -> set[str]:
@@ -919,6 +992,11 @@ _LEVEL_FORMS = {
     "fluent": ("Fluent", "Full Professional Proficiency", "Advanced", "Expert", "Proficient"),
     "native": ("Native", "Native or Bilingual Proficiency", "Bilingual", "Fluent"),
 }
+
+
+# fields that take in Computer Science when a posting names them; never bare "engineering" (mechanical, electrical)
+_COMPUTING_FIELDS = (r"\bcomputer (science|engineering)\b|\b(software engineering|data science|computing)\b|"
+                     r"\binformation (systems|technology|science)\b|(?-i:\bSTEM\b)")
 
 
 def _yes_no(options: list[str]) -> list[str]:
@@ -992,6 +1070,14 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value("Yes", "profile school (Northeastern University, Boston)", confidence=1.0)
     if key == "school":
         return Value(t1.current_school, "profile current_school")
+    if key == "degree_in_progress":  # the choice that names the degree still in progress (key_for: only with one)
+        current = next((e for e in ctx.profile.education if e.end == "per_run"), None)
+        graduate = bool(current and re.search(r"(?i)\b(master|doctor|ph\.?\s?d|mba)", current.degree))
+        for option in q.options if current else []:
+            if re.search(r"(?i)\bin progress\b", option) and bool(re.search(r"(?i)\bundergrad", option)) != graduate \
+                    and (not graduate or re.search(r"(?i)\bgraduate\b|\bmaster", option)):
+                return Value(option, "profile education (the degree in progress)")
+        return Value(None, "profile education", note="no choice names the degree in progress")
     if key == "degree_completed":
         done = [e for e in ctx.profile.education if e.end != "per_run"]
         if not done:
@@ -1003,6 +1089,12 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                      if bachelor else ())
     if key == "degree":
         return Value(t1.degree, "profile degree", aliases=("master", "masters", "ms", "m s", "graduate"))
+    if key == "major_fits":
+        if not _yes_no(q.options):  # "Please list your major and coursework relevant to this position"
+            return Value(t1.major, "profile major")
+        if t1.major and re.search(rf"(?i)\b{re.escape(t1.major)}\b|{_COMPUTING_FIELDS}", ctx.job.description_text or ""):
+            return Value("Yes", f"the posting names his field ({t1.major})")
+        return Value(None, "profile major", note=f"the posting's fields don't name {t1.major}: a judgment call")
     if key == "major":
         return Value(t1.major, "profile major")
     if key == "graduation_date":
@@ -1036,7 +1128,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value("Yes" if current else None, "profile education (a program in progress)")
     if key == "school_status" and current:
         # "What year in college are you?" lists "Masters" beside the undergraduate years (Intel, 2026-12-01)
-        masters = [o for o in q.options if re.search(r"(?i)\bmaster'?s?\b|\bgraduate (student|school|program)\b", o)
+        # "Post Graduate" beside Freshman...Senior (Elevance, 2026-12-03)
+        masters = [o for o in q.options if re.search(r"(?i)\bmaster'?s?\b|\bgraduate (student|school|program)\b|"
+                                                     r"^\W*post[- ]?graduate\W*$", o)
                    and not re.search(r"(?i)doctor|ph\.?d|continuing|undergrad|senior", o)]
         if len(masters) == 1:
             return Value(masters[0], "profile education (a master's in progress)")
@@ -1067,6 +1161,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value(None, "visa type", note="names a visa type: Vatsal answers it (CLAUDE.md)")
     if key == "f1_student":
         return tier2(t2.f1_student, "f1_student")
+    if key == "visa_type":
+        f1 = (tier2(t2.f1_student, "f1_student").text or "").strip().lower()
+        return Value("F-1" if f1 in ("yes", "true") else None, "profile f1_student")
     if key == "permanent_work":
         given = tier2(t2.us_citizen_or_permanent_resident, "us_citizen_or_permanent_resident")
         yes = (given.text or "").strip().lower() in ("yes", "true")
@@ -1074,6 +1171,8 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
     if key == "sponsorship":
         # "support such as a I-983 training form" (WM, 2026-12-01): the I-983 is STEM OPT's training plan
         mentions = re.search(r"\b(CPT|OPT|F-?1|I-?983)\b", f"{text} {' '.join(q.options)}")
+        # "employer or school sponsorship" (GE Appliances, 2026-12-03): an F-1 student's CPT comes through the school
+        mentions = mentions or re.search(r"(?i)\b(school|university)\s+sponsor", text)
         # "(i.e., H-1B, Visa Status, OPT, L2)" defines sponsorship to include OPT (Badger Meter, 2026-11-23)
         # "(ex: F-1 student visa, H-1B visa status)" gives F-1 as a kind of sponsorship (Cboe, 2026-11-24), like the
         # "(e.g. H-1B visa status, current F-1 visa)" question Vatsal answered Yes on 2026-11-15
@@ -1081,6 +1180,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         # '(Select "Yes" if you are currently on an F-1 OPT/STEM OPT ... visa)' (Trimble, 2026-12-01)
         includes = re.search(r"(includ\w*|such as|e\.g\.|i\.e\.|\bex\b[:.]?|\bexamples?\b|means|counts?|consider\w*)"
                              r"[^?]{0,60}?\b(CPT|OPT|F-?1|I-?983)\b"
+                             # a bare list of visa kinds: "require sponsorship (H1B, F1, J1, TN, etc.)" (Tactile,
+                             # 2026-12-04); "sponsorship (CPT/OPT)" alone, with no work visa beside it, stays unclear
+                             r"|\bsponsor\w*\s*\((?=[^)]*\bH-?1-?B\b)[^)]{0,60}?\b(CPT|OPT|F-?1)\b"
                              r"|\b(CPT|OPT)\b[^.?]{0,40}\b(count|includ|consider)"
                              r"|\b(select|answer|choose|check)\W+yes\W+if\b[^?]{0,60}?\b(CPT|OPT|F-?1)\b"
                              # "...and/or will you require issuance of an F-1 Curricular Practical Training letter or
@@ -1180,7 +1282,11 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
     if key == "current_salary":
         return Value(None, "", note="what you earn now isn't in the profile or the master list, so you answer it")
     if key == "salary":
-        pay = posted_pay(ctx.job.description_text) if t2.salary_from_posting else None
+        # his level picks between ranges given per degree (TerraPower's undergraduate and graduate rates, 2026-12-04)
+        current = next((e for e in ctx.profile.education if e.end == "per_run"), None)
+        level = "graduate" if current and re.search(r"(?i)\b(master|doctor|ph\.?\s?d|mba)", current.degree) else \
+            "undergraduate" if current else None
+        pay = posted_pay(ctx.job.description_text, level) if t2.salary_from_posting else None
         if pay is not None:
             return Value(salary_answer(q, pay), "the posting's pay, midpoint rounded (Vatsal, 2026-11-14)")
         # a numbers-only box with no pay in the posting: his number (Vatsal, 2026-11-30: RaceTrac got 80000). So does
@@ -1329,7 +1435,8 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
     if key == "eeo_hispanic" and eeo.hispanic_latino:
         no = eeo.hispanic_latino.strip().lower() in ("no", "not hispanic or latino")
         return Value(eeo.hispanic_latino, "profile eeo.hispanic_latino", confidence=eeo_conf,
-                     aliases=("not hispanic or latino", "no, not hispanic", "non-hispanic", "i am not") if no else ())
+                     aliases=("not hispanic or latino", "not hispanic/latino", "no, not hispanic", "non-hispanic",
+                              "i am not") if no else ())  # "Not Hispanic/Latino" (Grainger, 2026-12-04)
     if key in ("eeo_hispanic", "eeo_other"):
         return Value(eeo.default_for_other, "profile eeo.default_for_other", aliases=tuple(DECLINE), confidence=eeo_conf)
     if key == "previous_employee":
@@ -1339,7 +1446,8 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             return Value(None, "master list", note="the question names an employer in your master list: answer it yourself")
         return Value("No", "master list: no work there (it holds all your experience)", confidence=1.0,
                      aliases=("i have not", "have not worked", "never worked", "never been employed", "none of the above",
-                              "never"))  # "Never been a contractor or an employee" (Lucid, 2026-11-19)
+                              "never",  # "Never been a contractor or an employee" (Lucid, 2026-11-19)
+                              "not applicable"))  # beside "Prior Employee", "Current Contractor"... (Elevance, 2026-12-03)
     if key == "applied_before":
         windowed, start = window_start(q.label, ctx.today or date.today())
         if windowed and start and ctx.applied_dates_at_company is not None:
@@ -1457,7 +1565,12 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
                                          status="approved"))
             continue
         if key is None:
-            if q.section in ("eeoc", "demographic") and q.options:
+            # a bare "Choose One" whose choices are the veteran self-identification (McKinstry's Jobvite form,
+            # 2026-12-04: no EEO section around it, so it waited for Vatsal)
+            bare = bool(re.fullmatch(r"(?i)\W*(please\s+)?(choose|select|check|pick)\s+(one|an option|one of the "
+                                     r"(following|boxes below))\W*", q.label or ""))
+            if q.options and (q.section in ("eeoc", "demographic")
+                              or bare and _eeo_key_from_options(q.options) in ("eeo_veteran", "eeo_disability")):
                 key, label_conf = _eeo_key_from_options(q.options), 0.9
                 base["key"] = key
             else:
@@ -1583,11 +1696,16 @@ def gpa_for(q: FormQuestion, ctx: AnswerContext) -> Optional[str]:
             m = re.search(r"(?<![\d.])(\d(?:\.\d+)?)\s*(?:-|to|\u2013)\s*(\d(?:\.\d+)?)(?![\d.])", option)
             if m and float(m[1]) <= number <= float(m[2]):
                 return option
-            m = re.search(r"(?i)(?:above|over|at least)\s*(\d\.\d+)|(\d\.\d+)\s*(?:\+|and above|or higher)", option)
+            # "3.6 or above (out of 4.0)" and "2.4 or below" (Databricks, 2026-12-04)
+            m = re.search(r"(?i)(?:above|over|at least)\s*(\d\.\d+)|(\d\.\d+)\s*(?:\+|(?:and|or) (?:above|higher|"
+                          r"greater|more|better)\b)", option)
             if m and number >= float(m[1] or m[2]):
                 return option
             m = re.search(r"(?i)(?:below|under|lower than|less than)\s*(\d(?:\.\d+)?)", option)
             if m and number < float(m[1]):
+                return option
+            m = re.search(r"(?i)(\d\.\d+)\s*(?:and|or) (?:below|lower|less|under)\b", option)
+            if m and number <= float(m[1]):
                 return option
     return value
 
@@ -1700,12 +1818,19 @@ def _decide(q: FormQuestion, value: Value, label_conf: float, cfg: Config,
             other = next((o for o in q.options if _norm(o) in ("other", "others", "other please specify")), None)
             if other:
                 best, score = other, 0.7
+        if (best is None or score < cfg.match_ask_threshold) and q.searchable and len(q.options) >= 90 \
+                and key in ("address_country", "citizenship_country"):
+            # a long list shows only its first entries until typed into: Grainger's Country listed 99 countries, the
+            # United States not among them (2026-12-04). The box is searched for the exact name when it's filled.
+            return _finish(q, value, label_conf, value.text, 1.0, cfg)
         if best is None or score < cfg.match_ask_threshold:
             return {"kind": "unknown" if q.required else "skip", "source": value.source,
                     "note": f"no option fits your {key.replace('_', ' ')}" if key in PRIVATE_KEYS
                     else f"no option fits '{value.text}'", "confidence": round(score, 3)}
         text, match_conf = best, score
-    elif q.type == "textarea" and len(text) < 3 and text.strip().upper() not in ("NA", "N/A"):  # "put NA" (BorgWarner)
+    elif q.type == "textarea" and len(text) < 3 and text.strip().upper() not in ("NA", "N/A") \
+            and not re.fullmatch(r"\$?\d[\d,.]*", text.strip()):  # "put NA" (BorgWarner); a number is an answer:
+        # Workday's "What is your desired hourly pay rate?" box got "22", the posting's $20 - $24/hr (Marmon, 2026-12-04)
         return {"kind": "unknown" if q.required else "skip", "source": value.source, "note": "needs a written answer"}
     return _finish(q, value, label_conf, text, match_conf, cfg)
 

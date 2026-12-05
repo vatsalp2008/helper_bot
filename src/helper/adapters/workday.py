@@ -153,7 +153,10 @@ def _brand_in_title(title: str, tenant: str, legal_name: str) -> str:
 # PAE's "pae" tenant is Amentum's careers site now ("amentum_careers"); its postings say Amentum (2026-12-01)
 # RaceTrac's "racetrac" tenant hires through its brands ("Gulf, Inc."); the posting is RaceTrac's own (2026-12-01)
 _TENANT_BRANDS = {"ghr": "Bank of America", "globalhr": "RTX", "ngc": "Northrop Grumman", "imh": "Intermountain Health",
-                  "pae": "Amentum", "racetrac": "RaceTrac"}
+                  "pae": "Amentum", "racetrac": "RaceTrac",
+                  # 2026-12-04: no hiring organization, read as "Bankatfirst"; and "CCM iHeartMedia Management
+                  # Services, Inc. |", where the posting says iHeartMedia
+                  "bankatfirst": "First Financial Bank", "iheartmedia": "iHeartMedia"}
 
 
 def _posting_text(data: dict[str, Any]) -> str:
@@ -188,7 +191,7 @@ def company_name(data: dict[str, Any], ref: WorkdayRef) -> str:
     """'ADUS-Adobe Inc.' -> 'Adobe'. Falls back to the tenant name in the link."""
     if ref.tenant.lower() in _TENANT_BRANDS:
         return _TENANT_BRANDS[ref.tenant.lower()]
-    name = ((data.get("hiringOrganization") or {}).get("name") or "").strip()
+    name = ((data.get("hiringOrganization") or {}).get("name") or "").strip().rstrip("|").strip()  # "..., Inc. |"
     brand = _brand_in_title(((data.get("jobPostingInfo") or {}).get("title") or "").strip(), ref.tenant, name)
     if brand:
         return brand
@@ -275,6 +278,7 @@ class FlowContext:
     credentials: Optional[Credentials] = None
     has_account: bool = False  # an earlier application or account at this company's Workday
     on_account: Callable[[str], None] = lambda kind: None  # records an account helper created or signed in to
+    applicant: dict[str, str] = field(default_factory=dict)  # name and country for account forms (unused here)
     go_on: Callable[[], bool] = lambda: False  # Vatsal says go on (after verifying the account email)
     # the code or link a site emailed, read from Gmail by helper (Vatsal, 2026-11-27): (kind, since, host) -> it
     from_email: Optional[Callable[[str, float, str], Optional[str]]] = None
@@ -308,7 +312,10 @@ def is_confirmation(page: Any, form: Optional[Any] = None) -> bool:
         body = page.locator("body").inner_text(timeout=2000)
     except Exception:
         return False
-    return bool(re.search(r"(?i)you(?:'|’)?ve (?:successfully )?applied|application submitted|successfully applied", body))
+    # "Congratulations! Your application has successfully been submitted." (First Financial Bank, 2026-12-04: logged
+    # as submitted_unverified)
+    return bool(re.search(r"(?i)you(?:'|’)?ve (?:successfully )?applied|successfully applied|application (?:has |was )?"
+                          r"(?:been )?(?:successfully )?(?:been )?submitted", body))
 
 
 def is_submit_request(url: str, method: str) -> bool:

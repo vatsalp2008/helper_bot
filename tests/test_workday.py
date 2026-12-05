@@ -129,6 +129,7 @@ def test_hyphen_host_reads_the_underscore_tenant() -> None:  # 2026-11-30: Salli
     ("06F Federal Reserve Bank of Atlanta", "Federal Reserve Bank of Atlanta"),  # a code with a letter (2026-12-01)
     ("3D Systems", "3D Systems"),
     ("Piper Sandler & Co.", "Piper Sandler"), ("Procter & Gamble Co.", "Procter & Gamble"),  # 2026-12-02
+    ("Snap Inc. |", "Snap"),  # a separator left at the end (iHeartMedia's, 2026-12-04)
 ])
 def test_company_names(name: str, expected: str) -> None:
     ref = wd.parse_ref(URL)
@@ -171,6 +172,18 @@ def test_northrops_ngc_tenant_is_northrop_grumman() -> None:  # 2026-11-30: read
     pae = wd.parse_ref("https://pae.wd1.myworkdayjobs.com/amentum_careers/job/US-TX-Houston/"
                        "Spring-2027-Internship---Cybersecurity_R0176150")
     assert wd.company_name({"hiringOrganization": {"name": ""}}, pae) == "Amentum"
+
+
+def test_iheartmedia_and_first_financial_tenants_name_their_brands() -> None:  # 2026-12-04
+    iheart = wd.parse_ref("https://iheartmedia.wd5.myworkdayjobs.com/External_iHM/job/New-York-NY-55th-St/"
+                          "Digital-Product-Management-Intern_Req39758-3")
+    data = {"hiringOrganization": {"name": "CCM iHeartMedia Management Services, Inc. |"},
+            "jobPostingInfo": {"jobDescription": "<p>CCM iHeartMedia Management Services. iHeartMedia, the number one "
+                                                 "audio company in America...</p>"}}
+    assert wd.company_name(data, iheart) == "iHeartMedia"  # type: ignore[arg-type]
+    ffb = wd.parse_ref("https://bankatfirst.wd1.myworkdayjobs.com/ffb/job/OH---Cincinnati---Pictoria-Dr/"
+                       "Intern--Advance-Analytics---Product-Delivery_R9461")
+    assert wd.company_name({"hiringOrganization": {"name": ""}}, ffb) == "First Financial Bank"
     voya = {"hiringOrganization": {"name": "IMG Voya Investment Management LLC"},
             "jobPostingInfo": {"title": "IM Entry Level Analyst Program", "jobDescription": "<p>Voya Investment Management "
                                "is a leading asset manager.</p>"}}
@@ -1320,3 +1333,15 @@ def test_workdays_resume_box_under_another_heading_gets_the_resume(monkeypatch: 
     seen.clear()
     done = wdm.FlowResult(results=[FieldResult("workday:resume", "Resume/CV", True, "VatsalPatel_Resume.pdf")])
     assert wdm._fill_questions(None, [], {}, "My Experience", ctx, done) == [] and seen == []  # type: ignore[arg-type]
+
+
+def test_a_submitted_dialog_over_the_job_list_is_a_confirmation(browser: Any) -> None:  # First Financial, 2026-12-04
+    page = browser.new_page()
+    page.set_content("<div role='dialog'><h2>Congratulations!</h2><p>Your application has successfully been submitted."
+                     "</p></div><ul><li>Intern, Advance Analytics &amp; Product Delivery</li></ul>")
+    assert wd.is_confirmation(page)
+    page.set_content("<p>Your application has been submitted.</p>")
+    assert wd.is_confirmation(page)
+    page.set_content("<h2>Review</h2><p>Check your application before you submit it.</p>")
+    assert not wd.is_confirmation(page)
+    page.close()

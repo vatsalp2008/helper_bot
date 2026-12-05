@@ -97,6 +97,10 @@ def test_sponsorship_follows_the_cpt_opt_rule() -> None:
     f1 = one(q("Will you now or in the future, require sponsorship for employment visa status (ex: F-1 student visa, "
                "H-1B visa status)?", "select", ["Yes", "No"]))
     assert f1.value == "Yes"
+    # Tactile Medical, 2026-12-04: a bare list of visa kinds with F1 in it
+    kinds = one(q("Will you, now or in the future, require sponsorship (H1B, F1, J1, TN, etc.) for employment in the "
+                  "United States?", "select", ["Yes", "No"]))
+    assert kinds.value == "Yes"
     left_out = one(q("Will you require visa sponsorship, not including OPT?", "select", ["Yes", "No"]))
     assert left_out.kind == "unknown"
     authorized = one(q("Are you legally authorized to work in the US without sponsorship?", "select", ["Yes", "No"]))
@@ -185,6 +189,10 @@ def test_sponsorship_choices_that_name_a_student_visa_pause() -> None:
     choices = ["None", "F1 Visa (CPT/OPT/STEM OPT)", "H-1B", "Other"]
     answer = one(q("Will you require any of the below sponsorship for employment?", "radio", choices))
     assert answer.kind == "unknown" and answer.value is None
+    # GE Appliances' wording (2026-12-03): an F-1 student's CPT comes through the school, so "No" isn't safe
+    school = one(q("Will you now or in the future require employer or school sponsorship to maintain your work "
+                   "authorization?", "radio", ["Yes", "No"]))
+    assert school.value is None
 
 
 def test_a_question_in_the_eeo_survey_is_trusted() -> None:
@@ -273,6 +281,37 @@ def test_hispanic_or_latino_follows_the_profile() -> None:
     worded = q("Hispanic or Latino", "select", ["Hispanic or Latino", "Not Hispanic or Latino", "I don't wish to answer"])
     assert one(worded, profile=profile).value == "Not Hispanic or Latino"
     assert one(yes_no).value == "Decline To Self Identify"  # not set in the profile: the decline default
+    # Grainger (2026-12-04): "Ethnicity" offering "Not Hispanic/Latino", then a race question naming Hispanic or Latino
+    slash = q("Ethnicity", "select", ["Hispanic/Latino", "I don't wish to answer", "Not Hispanic/Latino"])
+    assert one(slash, profile=profile).value == "Not Hispanic/Latino"
+    profile.tier2.eeo.race_ethnicity = "Asian"
+    races = ["American Indian or Alaska Native", "Asian", "Black or African American", "White", "Two or more Races"]
+    race = one(q("What is your race if not Hispanic or Latino?", "select", races), profile=profile)
+    assert (race.key, race.value) == ("eeo_race", "Asian")
+    # McKinstry (2026-12-04): a Yes/No Hispanic question that says "regardless of race" is still the Hispanic one
+    regardless = q("Are you Hispanic or Latino (A person of Cuban, Mexican, Chicano, Puerto Rican, South or Central "
+                   "American, or other Spanish culture or origin, regardless of race)?", "radio",
+                   ["Yes", "No", "Decline to Self Identify"])
+    assert key_for(regardless)[0] == "eeo_hispanic" and one(regardless, profile=profile).value == "No"
+
+
+def test_previous_employment_asked_with_previously_at_the_end() -> None:  # Grainger, 2026-12-04
+    worked = q("Have you worked for Grainger, Imperial Supplies or Zoro previously?", "select", ["No", "Yes"])
+    assert key_for(worked)[0] == "previous_employee" and one(worked).value == "No"
+
+
+def test_a_long_country_list_is_searched_for_the_name() -> None:
+    """Grainger's SuccessFactors Country showed 99 countries until typed into, the United States not among them
+    (2026-12-04): the name is searched for at fill time."""
+    shown = [f"Country {n}" for n in range(99)]
+    country = FormQuestion(label="Country", field_name="sf:country", type="select", options=shown, required=True,
+                           searchable=True)
+    assert (one(country).kind, one(country).value) == ("auto", "United States")
+    short = FormQuestion(label="Country", field_name="sf:country", type="select", options=shown[:20], required=True,
+                         searchable=True)
+    assert one(short).kind == "unknown"  # a short list shows every choice: no guessing
+    unsearched = FormQuestion(label="Country", field_name="sf:country", type="select", options=shown, required=True)
+    assert one(unsearched).kind == "unknown"
 
 
 def test_the_runs_cover_letter_goes_wherever_a_form_asks_for_one() -> None:
@@ -357,12 +396,22 @@ def test_gpa_goes_on_forms_only_from_the_grades_file() -> None:
     assert one(q("GPA (10-point scale)"), grades=grades).kind == "unknown"  # another scale stays his
     low = q("Cumulative GPA", "select", ["3.5-4", "3.0-3.49", "Lower than 2.74"])
     assert one(low, grades={"Example University": "2.5"}).value == "Lower than 2.74"
+    # "X or above (out of 4.0)" and "X or below" (Databricks, 2026-12-04: no option fit)
+    databricks = q("What is your GPA?", "select", ["2.4 or below", "2.5 - 2.7 (out of 4.0)", "2.8 - 3.0 (out of 4.0)",
+                                                   "3.1 - 3.3 (out of 4.0)", "3.4 - 3.5 (out of 4.0)",
+                                                   "3.6 or above (out of 4.0)"])
+    assert one(databricks, grades=grades).value == "3.6 or above (out of 4.0)"
+    assert one(databricks, grades={"Example University": "3.45"}).value == "3.4 - 3.5 (out of 4.0)"
+    assert one(databricks, grades={"Example University": "2.2"}).value == "2.4 or below"
     assert one(q("Undergraduate GPA"), grades=grades).kind == "unknown"  # no bachelor's entry in the sample profile
     # a box that asks for the education status as well gets both (S&T Bank, 2026-11-30: it got the GPA alone)
     both = one(q("Please list the status of your educational background (currently enrolled/graduated/did not complete) "
                  "as well as your GPA. If this is not applicable to you, please enter N/A.", "textarea"), grades=grades)
     assert both.value.startswith("Currently enrolled: ") and "Example University" in both.value
     assert both.value.endswith("GPA: 3.6")
+    # "What is your current G.P.A.?" (Motorola Solutions, 2026-12-03): the periods hid it from the rule
+    dotted = one(q("What is your current G.P.A.?", "textarea"), grades=grades)
+    assert (dotted.key, dotted.kind, dotted.value) == ("gpa", "auto", "3.6")
 
 
 def test_choice_answers_are_remembered_for_later_postings(repo: Path) -> None:
@@ -543,6 +592,11 @@ def test_lucid_contractor_sms_and_hours_questions() -> None:  # Lucid and Snowfl
                  ["Currently a contractor", "Previously a contractor", "Previously an employee",
                   "Never been a contractor or an employee"]))
     assert (past.kind, past.value) == ("auto", "Never been a contractor or an employee")
+    # Elevance Health (2026-12-03): "Not Applicable" is the never-worked-here choice
+    elevance = one(q("Have you ever been an employee or a contractor/contingent worker with Elevance Health (formerly known "
+                     "as Anthem, Inc.) or any other Elevance Health affiliated (acquired or merged) companies?", "select",
+                     ["Prior Employee", "Current Employee", "Prior Contractor/Contingent Worker", "Not Applicable"]))
+    assert (elevance.key, elevance.kind, elevance.value) == ("previous_employee", "auto", "Not Applicable")
     sms = one(q("Would you like to receive communications via SMS and/or WhatsApp to the number provided on your "
                 "application? If you select no, we will only communicate with you via email and/or telephone calls.",
                 "select", ["Yes", "No"]))
@@ -714,6 +768,31 @@ def test_returning_to_school_follows_the_graduation_date() -> None:  # T-Mobile,
     summer = dict(employment="internship", season="summer", season_year=2027)
     assert one(back, grad_date="December 2027", **summer).value == "Yes"
     assert one(back, grad_date="May 2027", **summer).value == "No"
+    # Atlanta Fed, 2026-12-03: "continue enrollment" went to the degree key, no option fit, and it was left blank
+    stay = q("Will you continue enrollment in that degree program (if enrolled) at the end of the internship?", "select",
+             ["Yes", "No"])
+    assert key_for(stay)[0] == "returning_to_school"
+    assert one(stay, grad_date="December 2027", **summer).value == "Yes"
+    later = q("Will you be continuing your studies after the internship ends?", "select", ["Yes", "No"])
+    assert key_for(later)[0] == "returning_to_school"
+    someday = q("Do you plan to continue your education in the future?", "select", ["Yes", "No"])
+    assert key_for(someday)[0] != "returning_to_school"
+
+
+def test_a_major_fits_when_the_posting_names_his_field() -> None:  # Atlanta Fed, 2026-12-03
+    fits = q("Does your major correspond with the job posting and the nature of the work?", "select", ["Yes", "No"])
+    assert key_for(fits)[0] == "major_fits"
+
+    def posting(text: str):  # type: ignore[no-untyped-def]
+        return FIGMA.model_copy(update={"description_text": text})
+
+    assert one(fits, job=posting("Pursuing a degree in Computer Science or a related field.")).value == "Yes"
+    assert one(fits, job=posting("Open to all STEM majors.")).value == "Yes"
+    events = posting("PREFERRED MAJORS: Hospitality or Event Management, Business Administration. Delays stem from "
+                     "vendors.")
+    assert one(fits, job=events).value is None  # a judgment call: Claude, or Vatsal
+    listed = q("Please list your major and any coursework relevant to this position", "text")
+    assert one(listed).value == PROFILE.tier1.major
 
 
 def test_unlabelled_upload_boxes_get_the_resume_then_the_letter() -> None:  # Laborie on Jobvite, 2026-11-16
@@ -789,6 +868,21 @@ def test_the_f1_student_question_follows_the_profile() -> None:  # Boston Scient
     sponsor = one(q("Will you require sponsorship now or in the future (including F-1 OPT)?", "select", ["Yes", "No"]),
                   profile=profile)
     assert sponsor.key == "sponsorship"
+    # Blue Cross Blue Shield of Massachusetts (2026-12-03): "a Student Visa" names no F-1, and its follow-up asks the type
+    student = one(q("Are you currently on a Student Visa?", "select", ["Yes", "No"]), profile=profile)
+    assert (student.key, student.value) == ("f1_student", "Yes")
+    kind = one(q("Please specify the type of Visa.", "textarea"), profile=profile)
+    assert (kind.key, kind.value) == ("visa_type", "F-1")
+    assert one(q("Please specify the type of Visa.", "textarea")).value is None  # the sample profile doesn't say
+
+
+def test_unrestricted_unlimited_authorization_is_permanent_work() -> None:  # Motorola Solutions, 2026-12-03
+    label = ("As required by the Immigration Reform and Control Act of 1986 (IRCA), Motorola has a legal obligation to "
+             "employ only persons who can establish identity and authorization to work in the United States. Do you "
+             "currently have unrestricted employment authorization that will allow you to work with any employer in the "
+             "United States for an unlimited duration?")
+    answer = one(q(label, "select", ["Yes", "No"]))
+    assert answer.key == "permanent_work" and answer.value == "No"
 
 
 def test_permit_ai_processing_questions_opt_in() -> None:  # Labcorp, 2026-11-17: "answer yes always"
@@ -1178,6 +1272,11 @@ def test_a_box_for_typing_his_name_is_a_signature_not_the_resume() -> None:  # G
     assert key_for(sign)[0] == "full_name"
     assert key_for(q("Resume/CV", "file"))[0] == "resume"
     assert key_for(q("Link to your resume or portfolio", "text"))[0] != "resume"  # a one-line box takes no document
+    # Hyundai on SuccessFactors (2026-12-03): the box under "By typing my name below, I declare..." is "Typed Signature"
+    typed = one(q("Typed Signature", "text"))
+    assert (typed.key, typed.value) == ("full_name", PROFILE.tier1.full_name)
+    assert key_for(q("Electronic Signature:", "text"))[0] == "full_name"
+    assert key_for(q("Signature date", "text"))[0] != "full_name"
 
 
 def test_a_physical_address_is_his_whole_address() -> None:  # Samsung Semiconductor, 2026-12-01: came to Claude
@@ -1257,6 +1356,10 @@ def test_what_year_in_college_is_masters_when_the_list_has_it() -> None:  # Inte
              ["First Year Undergrad", "Sophomore", "Junior", "Senior", "Senior/ Continuing to Masters", "Masters",
               "Masters / Continuing to Doctorate", "Doctorate", "Postdoctoral Studies"])
     assert one(year).value == "Masters"
+    # Elevance Health (2026-12-03): "Post Graduate" is the graduate choice
+    standing = q("If you are currently in a bachelor’s program, what is your current class standing?", "select",
+                 ["Freshman", "Sophomore", "Junior", "Senior", "Post Graduate", "N/A"])
+    assert one(standing).value == "Post Graduate"
 
 
 def test_boxes_under_relative_and_past_job_questions_are_na() -> None:  # WM, 2026-12-01: came to Claude
@@ -1367,6 +1470,11 @@ def test_currently_employed_is_no_and_pursuing_a_degree_is_yes() -> None:  # The
     assert one(q("Are you currently enrolled in a full-time degree program at a college or university?", "select",
                  ["Yes", "No"])).value == "Yes"
     assert key_for(q("What degree are you currently pursuing?"))[0] == "degree"  # asks which, not whether
+    # Elevance Health (2026-12-03): "studying" a named field went to the degree rule, which gave "Master of Science"
+    studying = one(q("Are you studying computer science, information technology, or another related technology degree?",
+                     "select", ["Yes", "No"]))
+    assert (studying.key, studying.value) == ("enrolled", "Yes")
+    assert one(q("Are you studying nursing or another health-related degree?", "select", ["Yes", "No"])).kind == "unknown"
 
 
 def test_working_from_their_office_is_yes() -> None:  # GoFundMe, 2026-12-02: an on-site question left unanswered
@@ -1376,6 +1484,11 @@ def test_working_from_their_office_is_yes() -> None:  # GoFundMe, 2026-12-02: an
         assert (answer.key, answer.value) == ("onsite_ok", "Yes"), label
     assert key_for(q("Are you able to work in the United States without sponsorship?", "select", ["Yes", "No"]))[0] \
         != "onsite_ok"
+    # Elevance Health (2026-12-03): went to his city ("Seattle, Washington, United States"), which no option fit
+    elevance = one(q("This role requires you to work from the posting location(s) 1 day per week. Are you willing and able "
+                     "to meet this requirement (those who are granted an accommodation by the company as required by law "
+                     "will be excepted)?", "select", ["Yes", "No"]))
+    assert (elevance.key, elevance.value) == ("onsite_ok", "Yes")
 
 
 def test_arch_and_arkansas_blue_cross_questions_answer_themselves() -> None:  # 2026-12-02: all came to Claude
@@ -1423,3 +1536,65 @@ def test_relatives_named_after_a_long_aside_are_none() -> None:  # TriState Capi
                    "currently working for Raymond James or a Raymond James-affiliated company?", "select", ["Yes", "No"]),
                  profile=profile)
     assert (answer.key, answer.value) == ("relatives_at_company", "No")
+
+
+def test_a_short_pay_number_and_the_degree_still_in_progress() -> None:  # Marmon's Workday, 2026-12-04
+    from helper.models import Job
+
+    job = Job(company="Marmon", role_title="Intern", description_text="Pay Range\n$20 - $24/hr.", source="test",
+              fetched_at="now")
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.salary_from_posting = True
+    rate = one(q("What is your desired hourly pay rate?", "textarea"), job=job, profile=profile)
+    assert (rate.key, rate.value) == ("salary", "22") and rate.kind != "unknown"  # a number is an answer, not too short
+    assert one(q("Please explain", "textarea", name="why")).kind != "auto"  # a two-letter word still isn't
+    choices = ["Yes - Undergraduate", "Yes - Graduate", "No - Undergraduate in progress", "No - Graduate in progress"]
+    done = one(q("Have you completed your undergraduate or graduate degree?", "select", choices))
+    assert (done.key, done.kind, done.value) == ("degree_in_progress", "auto", "No - Graduate in progress")
+    # with no in-progress choice it's the question it was before
+    assert key_for(q("Have you completed your undergraduate or graduate degree?", "select", ["Yes", "No"]))[0] == "degree"
+    assert key_for(q("What is the highest level of education you have completed?", "select", choices))[0] == \
+        "degree_completed"
+
+
+def test_a_referring_employees_name_is_never_his_own() -> None:  # Xometry, 2026-12-04
+    label = "If you answered yes to the last question, please provide the employee's first and last name"
+    box = one(q(label, "text", required=False))
+    assert (box.key, box.value) == ("followup_na", "N/A")
+    assert key_for(q("Referring employee's full name", "text"))[0] != "full_name"
+    assert key_for(q("Name of the person who referred you (first and last name)", "text"))[0] != "full_name"
+    # his own name boxes still are
+    assert key_for(q("First and Last Name", "text"))[0] == "full_name"
+    assert key_for(q("Full Name", "text"))[0] == "full_name"
+
+
+def test_pay_per_degree_level_and_the_box_under_how_did_you_hear() -> None:  # TerraPower, Tanium, 2026-12-04
+    from helper.answers import posted_pay
+    from helper.models import Job
+
+    text = ("Job details\nHourly rate range*\nUndergraduate: $23.15-$29.18\nGraduate: $39.07 - $40.22\nJob Type: Intern\n"
+            "**Intern pay rate will be commensurate with degree path and academic year completed at start of Internship.")
+    assert posted_pay(text).low == 23.15  # no level given: the first range, as before
+    assert posted_pay(text, "graduate").low == 39.07 and posted_pay(text, "undergraduate").low == 23.15
+    assert posted_pay("Pay Range\n$20 - $24/hr.", "graduate").low == 20  # one range for everyone stays
+    job = Job(company="TerraPower", role_title="AI Developer Intern", description_text=text, source="test",
+              fetched_at="now")
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.salary_from_posting = True
+    comp = one(q("What is your total compensation requirement (base + bonus/incentives)?", "text"), job=job,
+               profile=profile)
+    assert comp.value == "82000"  # the graduate rate's midpoint, a year at 2080 hours, to the nearest $1,000
+    # Tanium: the box under "How did you hear about this job?" (answered with the career site)
+    spec = one(q("If you selected Employee Referral, Student Organization, University fair or networking event, or "
+                 "Other, please specify below (e.g., name of employee, organization, or event)", "text"))
+    assert (spec.key, spec.value) == ("followup_na", "N/A")
+
+
+def test_a_bare_choose_one_naming_veteran_statuses_is_the_veteran_question() -> None:  # McKinstry, 2026-12-04
+    choices = ["I IDENTIFY AS ONE OR MORE OF THE CLASSIFICATIONS OF PROTECTED VETERAN LISTED ABOVE.",
+               "I AM NOT A PROTECTED VETERAN", "DECLINE SELF-IDENTIFICATION"]
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.eeo.veteran_status = "I am not a protected veteran"
+    vet = one(q("Choose One", "radio", choices), profile=profile)
+    assert (vet.key, vet.value) == ("eeo_veteran", "I AM NOT A PROTECTED VETERAN")
+    assert one(q("Choose One", "radio", ["Red", "Blue"])).key is None  # any other bare pick stays unknown

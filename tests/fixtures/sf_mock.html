@@ -1,0 +1,244 @@
+<!doctype html>
+<!-- A stand-in for SuccessFactors (career8.successfactors.com, company=mockco) and a career site that applies there,
+     modelled on Hyundai HATCI's pages (2026-12-03): sign in, Create an Account (privacy dialog), the emailed passcode,
+     and the application page (My Documents, Profile Information, Employment History, Formal Education, Job-Specific
+     Information) with SuccessFactors' own dropdowns (...:_input + ...:_selectButton) and ARIA radio groups. Fictional
+     company and people only. What helper did is kept in localStorage "recorded" (pages navigate). -->
+<html><head><meta charset="utf-8"><title>Mockco Careers</title>
+<style>.hidden{display:none}.dlg{border:1px solid #333;padding:8px}ul.list{border:1px solid #999;margin:0;padding:2px}
+li{list-style:none;cursor:pointer}.err{color:red}</style></head>
+<body><div id="app"></div>
+<script>
+// SuccessFactors' dates are UI5 web components with their box in a shadow root (Hyundai, 2026-12-04)
+customElements.define('ui5-date-picker-xweb-calendar-widget', class extends HTMLElement {
+  connectedCallback() { if (this.shadowRoot) return; const root = this.attachShadow({mode: 'open'});
+    const i = document.createElement('input'); i.placeholder = 'MM/DD/YYYY'; i.value = this.getAttribute('value') || '';
+    i.oninput = () => { this.setAttribute('value', i.value); this.dispatchEvent(new Event('change')); }; root.append(i); } });
+const R = () => JSON.parse(localStorage.getItem('recorded') || '{}');
+const rec = (k, v) => { const r = R(); r[k] = v; localStorage.setItem('recorded', JSON.stringify(r)); };
+const app = document.getElementById('app');
+const path = location.pathname, query = location.search;
+const el = (tag, attrs, ...kids) => { const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) { if (k === 'text') e.textContent = v; else if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v); }
+  for (const c of kids) e.append(c); return e; };
+
+if (!/successfactors/.test(location.hostname)) {           // the company's career site (Recruiting Marketing)
+  app.append(el('div', {id: 'cookie-banner'}, 'We use cookies.', el('button', {id: 'cookie-accept', text: 'Accept All Cookies',
+    onclick: () => { rec('cookies', true); document.getElementById('cookie-banner').remove(); }})));
+  app.append(el('h1', {text: 'Software Engineering Intern (Summer 2027)'}));
+  app.append(el('p', {text: 'Join Mockco as a software engineering intern. Python and C++.'}));
+  app.append(el('a', {href: 'https://career8.successfactors.com/career?company=mockco&career_job_req_id=123', text: 'Apply now »'}));
+} else if (/applied=1/.test(query)) {
+  app.append(el('h1', {text: 'Thank you for applying!'}));
+} else if (path.startsWith('/portalcareer')) {
+  renderForm();
+} else if (/passcode=1/.test(query)) {
+  app.append(el('h2', {text: 'Career Opportunities: Create an Account'}));
+  app.append(el('p', {text: 'We’ve sent a one-time password to your email address.'}));
+  app.append(el('label', {for: 'otp', text: '*Passcode:'}), el('input', {id: 'otp', type: 'text'}));
+  app.append(el('button', {text: 'Continue', onclick: () => {
+    const v = document.getElementById('otp').value; rec('passcode', v);
+    if (v === '482913') { localStorage.setItem('account', '1'); location.href = '/portalcareer?_s.crb=abc'; }
+    else app.append(el('p', {class: 'err', text: 'The passcode is not valid.'})); }}));
+} else if (/create=1/.test(query)) {
+  app.append(el('h2', {text: 'Career Opportunities: Create an Account'}));
+  const f = (id, label, type) => app.append(el('div', {}, el('label', {for: id, text: label}), el('input', {id, type: type || 'text'})));
+  f('fbclc_userName', 'Email Address: *'); f('fbclc_emailConf', 'Retype Email Address: *');
+  f('fbclc_pwd', 'Choose Password: *', 'password'); f('fbclc_pwdConf', 'Retype Password: *', 'password');
+  f('fbclc_fName', 'First Name: *'); f('fbclc_lName', 'Last Name: *');
+  const sel = el('select', {id: 'fbclc_country'}, el('option', {text: '- Select -'}), el('option', {text: 'Canada'}),
+                 el('option', {text: 'India'}), el('option', {text: 'United States'}));
+  app.append(el('label', {for: 'fbclc_country', text: 'Country/Region of Residence'}), sel);
+  ['Any recruiter from any Mockco subsidiary in the Americas', 'Any recruiter from any Mockco subsidiary in my country of residence',
+   'Only recruiters managing jobs I apply to'].forEach((t, i) => app.append(el('label', {},
+     el('input', {type: 'radio', name: 'fbclc_searPref', id: 'pref' + i}), t)));
+  app.append(el('label', {}, el('input', {type: 'checkbox', id: 'fbclc_campaignEmailEnabled'}), 'Hear more about career opportunities'));
+  const status = el('span', {id: 'privacyStatus'});
+  app.append(el('a', {href: 'javascript:void(0)', id: 'dataPrivacyId', text: 'Read and accept the data privacy statement.', onclick: () => {
+    app.append(el('div', {class: 'dlg', id: 'dlg'}, 'Data privacy statement...',
+      el('button', {id: 'dlgButton_21:', text: 'Accept', onclick: () => { status.textContent = 'Data privacy statement has been accepted.';
+        localStorage.setItem('privacy', '1'); document.getElementById('dlg').remove(); }}),
+      el('button', {id: 'dlgButton_22:', text: 'Decline', onclick: () => document.getElementById('dlg').remove()})));
+  }}), status);
+  app.append(el('button', {id: 'fbclc_createAccountButton', text: 'Create Account', onclick: () => {
+    const v = id => document.getElementById(id).value;
+    const pref = [0, 1, 2].find(i => document.getElementById('pref' + i).checked);
+    rec('create', {email: v('fbclc_userName'), emailConf: v('fbclc_emailConf'), pwdSame: v('fbclc_pwd') === v('fbclc_pwdConf') && !!v('fbclc_pwd'),
+                   first: v('fbclc_fName'), last: v('fbclc_lName'), country: sel.value, pref, campaign: document.getElementById('fbclc_campaignEmailEnabled').checked,
+                   privacy: !!localStorage.getItem('privacy')});
+    if (localStorage.getItem('exists')) { app.append(el('p', {class: 'err', text: 'An account with this email address already exists.'}),
+                                                      el('a', {href: '/career?company=mockco', text: 'Please sign in'})); return; }
+    if (!localStorage.getItem('privacy')) { app.append(el('p', {class: 'err', text: 'Please accept the data privacy statement.'})); return; }
+    location.href = '/career?company=mockco&passcode=1'; }}));
+} else {                                                       // sign in
+  app.append(el('h2', {text: 'Career Opportunities: Sign In'}));
+  app.append(el('label', {for: 'username', text: 'Email Address:*'}), el('input', {id: 'username', name: 'username', type: 'text'}));
+  app.append(el('label', {for: 'password', text: 'Password:*'}), el('input', {id: 'password', name: 'password', type: 'password'}));
+  if (localStorage.getItem('robot')) {                         // Grainger's sign-in: an "I'm not a robot" box
+    const box = el('iframe', {title: 'reCAPTCHA', width: '304', height: '78'});
+    box.src = 'https://www.google.com/recaptcha/api2/anchor?ar=1&k=testkey&hl=en&size=normal';
+    app.append(box);
+  }
+  app.append(el('button', {text: 'Sign In', onclick: () => {
+    rec('signin', {email: document.getElementById('username').value, pwd: !!document.getElementById('password').value});
+    if (localStorage.getItem('account') || localStorage.getItem('exists')) location.href = '/portalcareer?_s.crb=xyz';
+    else app.append(el('p', {class: 'err', text: 'Invalid username or password.'})); }}));
+  app.append(el('p', {}, 'Not a registered user yet? ', el('a', {href: '/career?company=mockco&create=1', text: 'Create an account'})));
+}
+
+// --------------------------------------------------------------------------- the application page
+function renderForm() {
+  const S = JSON.parse(localStorage.getItem('form') || '{}');           // values by stable key; ids renumber per draw
+  const save = () => localStorage.setItem('form', JSON.stringify(S));
+  let n = (S._draw || 0) * 300 + 10; S._draw = (S._draw || 0) + 1; save();
+  const id = () => String(n++) + ':';
+  const G = !!localStorage.getItem('grainger');   // Grainger's layout (2026-12-04)
+  app.innerHTML = '';
+  app.append(el('h1', {text: 'Software Engineering Intern (Summer 2027) (123)'}));
+  app.append(el('p', {text: 'Thank you for your interest in our company.'}));
+  app.append(el('p', {text: 'Please be aware that if you have applied to a specific opening the information you provide here is available to the reviewers of your application.'}));
+  if (S._saved) app.append(el('p', {text: 'The draft application was saved successfully.'}));
+  const expanded = !!S._expanded;
+  app.append(el('a', {href: 'javascript:void(0)', text: 'Expand all sections', onclick: () => { S._expanded = true; save(); renderForm(); }}));
+  const sections = {};
+  const WORK = G ? 'Work Experience' : 'Employment History';
+  for (const name of ['My Documents', 'Profile Information', WORK, 'Formal Education', 'Certifications/Licenses',
+                      'Language Skills', 'Job-Specific Information']) {
+    app.append(el('button', {id: id() + 'topBar', text: name}));
+    const body = el('div', {class: expanded || name === 'My Documents' ? '' : 'hidden'}); app.append(body); sections[name] = body;
+  }
+  const field = (sec, label, required, input) => { const lid = id(); const box = el('div', {class: 'RCMFormField'});
+    const lab = el('label', {id: lid, class: 'rcmFormQuestionLabel'}); if (required) lab.append(el('span', {class: 'requiredField', text: '*'}));
+    lab.append(' ' + label); if (input.id) lab.setAttribute('for', input.id); box.append(lab, input); sec.append(box); return lid; };
+  const text = (sec, key, label, required, name) => { const i = el('input', {type: 'text', id: id() + '_txtFld'});
+    if (name) i.setAttribute('name', name); i.value = S[key] || ''; i.oninput = () => { S[key] = i.value; save(); };
+    field(sec, label, required, i); return i; };
+  const combo = (sec, key, label, required, options, opts) => { const base = id(); const box = el('div', {class: 'RCMFormField'});
+    const lid = base + 'lbl'; const lab = el('label', {id: lid}); if (required) lab.append(el('span', {class: 'requiredField', text: '*'})); lab.append(' ' + label);
+    const input = el('input', {type: 'text', id: base + '_input', placeholder: 'No Selection', 'aria-labelledby': lid, 'aria-controls': base + '_list', autocomplete: 'off'});
+    input.value = S[key] || ''; if (opts && opts.disabled && opts.disabled()) input.disabled = true;
+    if (opts && opts.mark) input.setAttribute('data-school', opts.mark);
+    const list = el('ul', {id: base + '_list', class: 'list hidden', role: 'listbox'});
+    const show = filter => { list.innerHTML = ''; ['No Selection'].concat(options).filter(o => !filter || o.toLowerCase().includes(filter.toLowerCase())).slice(0, 100)
+      .forEach(o => list.append(el('li', {role: 'option', text: o, onclick: () => { input.value = o === 'No Selection' ? '' : o; S[key] = input.value; save();
+        list.classList.add('hidden'); if (G) window._busyUntil = Date.now() + 1500; if (opts && opts.after) opts.after(); }}))); list.classList.remove('hidden'); };
+    // Grainger's lists ignore a click while the last pick's list is still closing (every other answer didn't take)
+    const btn = el('button', {type: 'button', id: base + '_selectButton', 'aria-label': label, onclick: () => {
+      if (G && Date.now() < (window._busyUntil || 0)) return; if (!input.disabled) show(''); }});
+    if (input.disabled) btn.disabled = true;
+    input.onkeyup = e => { if (e.key === 'Escape') list.classList.add('hidden'); else show(input.value); };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') list.classList.add('hidden'); });
+    box.append(lab, input, btn, list); sec.append(box); return input; };
+  const radios = (sec, key, label, required) => { const lid = id(); const box = el('div', {class: 'RCMFormField'});
+    const lab = el('label', {id: lid}); if (required) lab.append(el('span', {class: 'requiredField', text: '*'})); lab.append(' ' + label);
+    const g = el('div', {role: 'radiogroup', 'aria-labelledby': lid, id: id()});
+    for (const o of ['Yes', 'No']) { const b = id(); const anchor = el('span', {role: 'radio', id: b + '_anchor', 'aria-checked': S[key] === o ? 'true' : 'false', 'aria-labelledby': b + '_radiolabel'});
+      g.append(el('div', {}, el('span', {id: b + '_radio', onclick: () => { S[key] = o; save(); g.querySelectorAll('[role=radio]').forEach(r => r.setAttribute('aria-checked', 'false'));
+        anchor.setAttribute('aria-checked', 'true'); }}, anchor, el('label', {id: b + '_radiolabel', text: o})))); }
+    box.append(lab, g); sec.append(box); };
+
+  // My Documents: the upload redraws the page (new ids) and parses the resume into job and school rows
+  const docs = sections['My Documents'];
+  for (const [kind, label, prompt] of (G ? [['resume', 'Resume', 'Upload a Resume']]      // Grainger: the resume only
+                                          : [['resume', 'Resume/CV', 'Upload a Resume'], ['cover', 'Cover Letter', 'Attach a Cover Letter']])) {
+    docs.append(el('div', {text: label}));
+    const holder = el('div', {});
+    if (S['doc_' + kind]) holder.append(el('span', {text: 'Download document ' + S['doc_' + kind]}), el('span', {text: 'Delete document ' + S['doc_' + kind]}));
+    else { const icon = el('span', {id: id() + '_attachIcon', 'aria-label': prompt + ' Opens a dialog', text: prompt, onclick: () => {
+      const f = el('input', {type: 'file', id: id() + '_file'}); f.onchange = () => { S['doc_' + kind] = f.files[0].name; rec(kind, f.files[0].name);
+        if (kind === 'resume') { S.jobs = [{company: 'Example Corp', title: 'Software Intern'}]; S.schools = 2; } save(); renderForm(); };
+      holder.append(el('span', {text: 'Upload from Device'}), f); }});
+      holder.append(icon); }
+    docs.append(holder);
+  }
+  const p = sections['Profile Information'];
+  text(p, 'first', 'First Name:', true, 'firstName'); text(p, 'middle', 'Middle Name:', false, 'middleName');
+  text(p, 'last', 'Last Name:', true, 'lastName'); text(p, 'email', 'Email:', true, 'contactEmail');
+  text(p, 'phone', 'Primary Phone:', true, 'cellPhone'); text(p, 'street', 'Address Line 1:', true, 'address');
+  // Grainger's country list shows its first entries until typed into: the United States isn't among them
+  combo(p, 'country', 'Country:', true, G ? Array.from({length: 120}, (_, k) => 'AAA LAND ' + k).concat(['India', 'United States'])
+                                          : ['United States', 'Canada', 'India']);
+  combo(p, 'state', 'State/Province:', true, ['Alabama', 'Springfield State', 'Washington']);
+  text(p, 'city', 'City:', true, 'city'); text(p, 'zip', 'Zip/Postal Code:', true, 'zip');
+  combo(p, 'military', 'Have you ever served in the military?', false, ['I prefer not to answer', 'No', 'Yes']);
+  const w = sections[WORK];
+  const dates = i => { for (const [k, label] of [['from', 'From Date'], ['end', 'End Date']]) { const key = 'job' + i + k;
+      const box = el('div', {id: id() + '_datepicker', class: 'datePicker'});
+      const dp = el('ui5-date-picker-xweb-calendar-widget', {'ui5-date-picker': '', placeholder: 'MM/DD/YYYY', title: label, 'accessible-name': label, value: S[key] || ''});
+      dp.addEventListener('change', () => { S[key] = dp.getAttribute('value'); save(); }); box.append(dp);
+      const f = el('div', {class: 'RCMFormField'}, el('label', {for: box.id, text: label}), box); w.append(f); } };
+  (S.jobs || []).forEach((j, i) => {
+    combo(w, 'job' + i + 'cur', 'Is this current position?', false, ['No', 'Yes']);
+    if (G) {                                                   // Grainger: Company Name, Industry, Title
+      dates(i);
+      const c = text(w, 'job' + i + 'co', 'Company Name', true, 'VFLD1'); if (!S['job' + i + 'co']) { c.value = j.company; }
+      text(w, 'job' + i + 'ind', 'Industry', false, 'VFLD2');
+      const t = text(w, 'job' + i + 'title', 'Title', true, 'VFLD3'); if (!S['job' + i + 'title']) { t.value = j.title; }
+      return;
+    }
+    const c = text(w, 'job' + i + 'co', 'Company Name', true, 'VFLD2'); if (!S['job' + i + 'co']) { c.value = j.company; }
+    const t = text(w, 'job' + i + 'title', 'Job Title', false, 'VFLD3'); if (!S['job' + i + 'title']) { t.value = j.title; }
+    combo(w, 'job' + i + 'loc', 'Job Location', false, ['United States', 'Canada', 'India']);
+    dates(i);
+  });
+  w.append(el('div', {id: id() + '_addRowBtn', text: 'Add', onclick: () => { S.jobs = (S.jobs || []).concat([{company: '', title: ''}]); save(); renderForm(); }}));
+  const e = sections['Formal Education'];
+  for (let i = 0; i < (S.schools || 0); i++) {
+    if (G) {                                                   // Grainger: each row asks the highest level completed
+      combo(e, 'sch' + i + 'level', 'What is the highest level of education you have completed, if any?', true,
+            ['High School or Equivalent', "Associate's Degree", "Bachelor's Degree", "Master's Degree", 'Doctorate']);
+      text(e, 'sch' + i + 'school', 'School', true, 'school');
+      combo(e, 'sch' + i + 'major', 'Major', false, ['Computer Science', 'Data Science', 'Mathematics', 'Statistics']);
+      combo(e, 'sch' + i + 'done', 'Degree Completed', false, ['No', 'Yes']);
+      continue;
+    }
+    text(e, 'sch' + i + 'year', 'Graduation Year', false, 'VFLD1');
+    combo(e, 'sch' + i + 'level', 'Education Level', true, ['Associates', 'Bachelors', 'Masters', 'Others', 'Ph.D / Doctorate']);
+    combo(e, 'sch' + i + 'loc', 'Location', true, ['United States', 'Canada', 'India'], {after: () => {
+      const s = document.querySelector('[data-school="' + i + '"]'); s.disabled = false;
+      document.getElementById(s.id.replace('_input', '_selectButton')).disabled = false; }});
+    const schools = ['EXAMPLE STATE UNIVERSITY', 'EXAMPLE TECH COLLEGE'].concat(Array.from({length: 120}, (_, k) => 'AAA COLLEGE ' + k)).concat(['EXAMPLE UNIVERSITY', 'Others']);
+    combo(e, 'sch' + i + 'school', "School (If you select 'GED' or 'High School' in Education Level, please choose 'Others' here)", true, schools,
+          {disabled: () => !S['sch' + i + 'loc'], mark: String(i)});
+    text(e, 'sch' + i + 'other', "If you select 'Others' in School, please provide the school name here", false, 'VFLD5');
+    text(e, 'sch' + i + 'major', "Major / Area of Study (If you don't have any majors, please enter N/A)", true, 'VFLD6');
+    combo(e, 'sch' + i + 'status', 'Status', true, ['Completed', 'In Progress']);
+  }
+  e.append(el('div', {id: id() + '_addRowBtn', text: 'Add', onclick: () => { S.schools = (S.schools || 0) + 1; save(); renderForm(); }}));
+  const q = sections['Job-Specific Information'];
+  if (G) {                                                     // Grainger's questions
+    combo(q, 'before', 'Have you worked for Mockco, Imperial Supplies or Zoro previously?', true, ['No', 'Yes']);
+    q.append(el('p', {text: 'For certain positions, our hiring process requires current team members to participate in a criminal and/or employment background check and a test for illegal drug use.'}));
+    combo(q, 'accept', 'Is this acceptable to you?', true, ['No', 'Yes']);
+    const races = ['American Indian or Alaska Native', 'Asian', 'Black or African American', 'White', 'Two or more Races'];
+    const race = () => { if (S.eth === 'Not Hispanic/Latino' && !document.querySelector('[data-race]'))   // appears after the answer
+      combo(q, 'race', 'What is your race if not Hispanic or Latino?', true, races).setAttribute('data-race', '1'); };
+    combo(q, 'eth', 'Ethnicity', true, ['Hispanic/Latino', "I don't wish to answer", 'Not Hispanic/Latino'], {after: race});
+    race();
+    app.append(el('span', {id: id() + '_saveBtn', text: 'Save', onclick: () => { S._saved = true; save(); rec('saved', true); renderForm(); }}));
+    app.append(el('span', {id: id() + '_submitBtn', text: 'Apply', onclick: () => { rec('applied', true); location.href = '/portalcareer?applied=1'; }}));
+    rec('form', S);
+    return;
+  }
+  text(q, 'pref', 'Preferred Name', false, 'customPreferredName');
+  combo(q, 'before', 'Have you ever been employed with Mockco before?', true, ['No', 'Yes']);
+  combo(q, 'hear', 'How did you hear about this position?', true, ['Job Board', 'Social Media', 'Others']);
+  text(q, 'salary', 'Desired annual base salary', true, 'cust_salaryExpect');
+  q.append(el('p', {text: 'By typing my name below, I declare that the information provided in this application is correct.'}));
+  text(q, 'sig', 'Typed Signature', true, 'disclaimerAcknowledge');
+  const dbox = el('div', {id: id() + '_datepicker', class: 'datePicker'});
+  const d = el('ui5-date-picker-xweb-calendar-widget', {'ui5-date-picker': '', placeholder: 'MM/DD/YYYY', title: 'Date', 'accessible-name': 'Date', value: S.date || ''});
+  d.addEventListener('change', () => { S.date = d.getAttribute('value'); save(); }); dbox.append(d);
+  q.append(el('div', {class: 'RCMFormField'}, el('label', {for: dbox.id}, el('span', {class: 'requiredField', text: '*'}), ' Date'), dbox));
+  const ta = el('textarea', {id: id() + '_txtArea'}); ta.value = S.referred || ''; ta.oninput = () => { S.referred = ta.value; save(); };
+  field(q, '1. Were you referred by an employee? if yes, please enter their name.', true, ta);
+  radios(q, 'auth', '3. Are you legally authorized to work in the United States?', true);
+  radios(q, 'sponsor', '4. Will you now or in the future require visa sponsorship for employment at Mockco, Inc.?', true);
+  const broken = el('div', {class: 'RCMFormField'}, el('label', {}, el('span', {class: 'requiredField', text: '*'}), ' Do you have a GPA of 3.0 or higher?'),
+                    el('div', {text: 'No answer options are available for this question.'}));
+  q.append(broken);
+  app.append(el('span', {id: id() + '_saveBtn', text: 'Save', onclick: () => { S._saved = true; save(); rec('saved', true); renderForm(); }}));
+  app.append(el('span', {id: id() + '_submitBtn', text: 'Apply', onclick: () => { rec('applied', true); location.href = '/portalcareer?applied=1'; }}));
+  rec('form', S);
+}
+</script></body></html>

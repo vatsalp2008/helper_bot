@@ -260,6 +260,8 @@ def on_fill_outcome(paths: Paths, cfg: Any, run_id: str, application_id: Optiona
             queue.remove_sent(conn, run_id=run_id, application_id=application_id)
         elif outcome == "posting_closed" and queue.find(conn, run_id) is not None:  # HPE, 2026-11-19
             queue.set_status(conn, run_id, "skipped", detail or "posting closed; nothing was sent")
+        elif outcome == "site_down" and queue.find(conn, run_id) is not None:  # Workday's maintenance, 2026-12-04
+            queue.set_status(conn, run_id, "applying", detail)
         elif outcome == "rejected" and queue.find(conn, run_id) is not None:  # Vatsal, 2026-11-17: apply manually
             queue.set_status(conn, run_id, "apply_manually", "not sent: the site rejected the submit from helper's "
                              f"window. Apply in your normal browser (`helper assist {run_id}`), then "

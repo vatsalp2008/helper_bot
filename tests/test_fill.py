@@ -344,3 +344,78 @@ def test_a_replan_message_never_shows_his_private_values() -> None:  # Disney, 2
     assert ap._shown(phone) == "<your phone>" and "555" not in ap._shown(phone)
     plain = phone.model_copy(update={"key": None, "value": "Yes"})
     assert ap._shown(plain) == "'Yes'"
+
+
+def test_workdays_outage_page_stops_the_fill_before_anything_is_typed(repo: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """NVIDIA and Invesco (2026-12-04, a Friday night): Workday sent the posting to its outage page, which sent the
+    window on to the company's careers page, and helper said it couldn't find Workday's application pages. Now it says
+    Workday is down, fills nothing, and leaves the run for a later fill."""
+    import http.server
+    import threading
+
+    from helper import adapters
+    from helper.adapters import workday
+
+    monkeypatch.setattr(adapters, "adapter_for", lambda url, *args, **kwargs: workday)  # a local stand-in for Workday
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            hops = {"/job": "/wday/drs/outage?t=acme&s=External", "/wday/drs/outage": "/careers"}
+            to = hops.get(self.path.split("?")[0])
+            if to:
+                self.send_response(302)
+                self.send_header("Location", to)
+                self.end_headers()
+                return
+            body = b"<html><body><h1>Careers at Acme</h1><a href='/jobs'>Search open positions</a></body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        from helper.convert import run_convert
+
+        (repo / "data" / "profile.yaml").write_text(SEATTLE, encoding="utf-8")
+        paths = Paths(repo)
+        cfg = load_config(paths)
+        run_convert(paths, cfg)  # the Workday flow plans answers from the master list
+        run_id = "20261204-225419-acme-agentic-ai-intern"
+        folder = paths.runs / run_id
+        folder.mkdir(parents=True)
+        pdf = paths.resumes / run_id / "AlexExample_Resume.pdf"
+        pdf.parent.mkdir(parents=True)
+        pdf.write_bytes(b"%PDF-1.4 test")
+        url = f"http://127.0.0.1:{server.server_port}/job"
+        job = Job(url=url, ats="workday", company="Acme", role_title="Agentic AI Intern", description_text="x",
+                  source="workday_api", fetched_at="now", questions=[], apply_url=url)
+        write_json(folder / "job.json", job.model_dump(mode="json"))
+        write_json(folder / "answers_plan.json", {"answers": []})  # Workday's questions come page by page
+        write_json(folder / "eligibility.json", {"recommendation": "build", "flags": [], "grad_date": "May 2027"})
+        conn = open_db(paths, cfg)
+        app_id = tracker_repo.insert(conn, company="Acme", role_title="Agentic AI Intern", job_url=url, run_id=run_id,
+                                     resume_path=f"resumes/{run_id}/AlexExample_Resume.pdf")
+        conn.commit()
+        conn.close()
+        state = RunState(run_id=run_id, created_at="now", command="apply", url=url, application_id=app_id,
+                         options={"run": {"projects_per_resume": 5, "bullets_per_item": 2, "grad_date": "May 2027"},
+                                  "result": {"pdf": f"resumes/{run_id}/AlexExample_Resume.pdf"}})
+        set_step(state, "answers", "done")
+        save_state(paths, state)
+
+        outcome = fill_run(paths, cfg, run_id, headless=True, wait_minutes=0.5, poll_seconds=0.3)
+    finally:
+        server.shutdown()
+    assert outcome.status == "site_down", outcome.message
+    assert "Workday is down for maintenance" in outcome.message and f"helper fill {run_id}" in outcome.message
+    conn = open_db(paths, cfg)
+    row = tracker_repo.get(conn, app_id)
+    conn.close()
+    assert row["status"] not in ("filled", "submitted_unverified", "applied")

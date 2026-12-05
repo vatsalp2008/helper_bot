@@ -190,7 +190,7 @@ def test_build_content_errors(built) -> None:  # type: ignore[no-untyped-def]
     with pytest.raises(RenderError, match="experience section"):
         build_content(with_project("ta"), master, meta, header)
     no_location = tailor.model_copy(
-        update={"experience": [tailor.experience[0].model_copy(update={"entry_id": "event_assistant"})]}
+        update={"experience": [tailor.experience[0].model_copy(update={"entry_id": "student_proctor"})]}
     )
     with pytest.raises(RenderError, match="no location"):
         build_content(no_location, master, meta, header)

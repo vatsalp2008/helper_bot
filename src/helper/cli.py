@@ -272,6 +272,8 @@ def fill(
     typer.echo(outcome.message)
     if outcome.status == "filled":
         raise typer.Exit(EXIT_NEEDS_USER)
+    if outcome.status == "site_down":  # nothing was filled: a plain failure that says when to try again
+        raise typer.Exit(EXIT_ERROR)
 
 
 @app.command()

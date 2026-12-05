@@ -1,0 +1,312 @@
+"""SuccessFactors (Vatsal, 2026-12-03: "yes build successfactors support"; Hyundai HATCI's pages): the career site's
+Apply, the account (created with the application login, or signed in to), the emailed passcode read from Gmail, the
+application page filled (documents, the resume's job and school rows, the questions) and a stop at Apply."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Any, Iterator
+
+import pytest
+import yaml
+
+from helper import mailcodes
+from helper.adapters import adapter_for, successfactors as sf
+from helper.adapters.workday_page import SchoolEntry, WorkEntry
+from helper.answers import AnswerContext, plan_answers
+from helper.ats import detect_ats
+from helper.autosubmit import REVIEW_ONLY, STOPPED, site_kind
+from helper.dates import MonthYear
+from helper.find import YOU_APPLY
+from helper.models import Config, Job, Profile
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+PROFILE = Profile.model_validate(yaml.safe_load((FIXTURES / "profile_sample.yaml").read_text(encoding="utf-8")))
+POSTING = "https://careers.mockco.example/site/job/Software-Intern/123/?ats=successfactors"
+SF_HOME = "https://career8.successfactors.com/career?company=mockco"
+LOGIN = sf.Credentials("alex@mockmail.test", "not-a-real-password-1")
+
+
+# --------------------------------------------------------------------------- links, routing and lists
+
+
+def test_links_and_routing() -> None:
+    assert sf.parse_ref(SF_HOME) == sf.SFRef("career8.successfactors.com", "mockco")
+    assert sf.parse_ref(SF_HOME).account_key == "successfactors:mockco"
+    # a company career site that applies on SuccessFactors, as Simplify's lists tag it (Hyundai, 2026-12-03)
+    assert sf.parse_ref(POSTING) == sf.SFRef("careers.mockco.example", "")
+    assert sf.parse_ref("https://careers.mockco.example/site/job/Software-Intern/123/") is None
+    assert detect_ats(POSTING) == "successfactors" and detect_ats(SF_HOME) == "successfactors"
+    assert adapter_for(POSTING) is sf and adapter_for(SF_HOME) is sf
+    # filled now, review-only while new; no longer a "you apply" site
+    assert "successfactors" not in STOPPED and site_kind("successfactors") == "successfactors"
+    assert "successfactors" in REVIEW_ONLY and "successfactors" not in YOU_APPLY
+    assert sf.is_sf_host("https://career41.sapsf.com/portalcareer") and not sf.is_sf_host(POSTING)
+
+
+def test_small_helpers() -> None:
+    assert sf._country("Seattle, WA") == "United States" and sf._country("Mumbai, India") == "India"
+    assert sf._country(None) is None
+    levels = ["Associates", "Bachelors", "Masters", "Others", "Ph.D / Doctorate"]
+    assert sf._level("Master of Science", levels) == "Masters"
+    assert sf._level("Bachelor of Engineering", levels) == "Bachelors"
+    assert sf._level("Doctor of Philosophy", levels) == "Ph.D / Doctorate"
+    fields = [{"section": "Formal Education", "label": label} for label in ("Graduation Year", "Education Level",
+                                                                             "Graduation Year", "Education Level")]
+    assert [len(r) for r in sf._rows(fields, "Formal Education")] == [2, 2]
+
+
+def _mail(sender: str, subject: str, body: str, at: float) -> bytes:
+    msg = EmailMessage()
+    msg["From"], msg["Subject"] = sender, subject
+    msg["Date"] = datetime.fromtimestamp(at, tz=timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
+    msg.set_content(body)
+    return msg.as_bytes()
+
+
+def test_the_passcode_email_is_matched_to_this_company_only() -> None:
+    now = 1_800_000_000.0
+    good = _mail("Mockco Recruiting Team <noreply@successfactors.com>",
+                 "One-Time Password for Candidate Account Verification",
+                 "Dear Alex, Your one-time password is 48291375. It expires in 10 minutes. Mockco Recruiting", now + 20)
+    req = mailcodes.Request("successfactors", now, "career8.successfactors.com", "Mockco")
+    assert mailcodes.match(good, req) == "48291375"
+    assert mailcodes.match(good, mailcodes.Request("successfactors", now, "career8.successfactors.com",
+                                                   "Othercorp")) is None
+    # the company's own domain counts too: "Grainger Careers <noreply@grainger.com>" (2026-12-04)
+    own = _mail("Mockco Careers <noreply@mockco.example>", "One-Time Password for Candidate Account Verification",
+                "Your one-time password is 48291375.", now + 20)
+    assert mailcodes.match(own, req) == "48291375"
+    elsewhere = _mail("Othercorp <noreply@othercorp.example>", "One-Time Password",
+                      "Your one-time password is 48291375.", now + 20)
+    assert mailcodes.match(elsewhere, req) is None
+    old = _mail("Mockco Recruiting Team <noreply@successfactors.com>", "One-Time Password",
+                "Your one-time password is 48291375.", now - 3600)
+    assert mailcodes.match(old, req) is None
+    assert "successfactors" in mailcodes.KINDS
+
+
+# --------------------------------------------------------------------------- the flow in a browser
+
+
+@pytest.fixture
+def page() -> Iterator[Any]:
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    with playwright_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chromium isn't installed: {exc}")
+        context = browser.new_context()
+        body = (FIXTURES / "sf_mock.html").read_text(encoding="utf-8")
+        for host in ("https://career8.successfactors.com/**", "https://careers.mockco.example/**"):
+            context.route(host, lambda route: route.fulfill(status=200, content_type="text/html", body=body))
+        yield context.new_page()
+        browser.close()
+
+
+def flow(said: list[str], pdf: Path, *, has_account: bool = False, code: str = "482913", eeo: bool = False) -> Any:
+    job = Job(company="Mockco", role_title="Software Engineering Intern", description_text="x", source="page",
+              fetched_at="now")
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier1.address.state = "WA"
+    profile.tier1.how_did_you_hear = "Job Board"
+    if eeo:
+        profile.tier2.eeo.auto_answer = True
+        profile.tier2.eeo.hispanic_latino, profile.tier2.eeo.race_ethnicity = "No", "Asian"
+    actx = AnswerContext(profile=profile, cfg=Config(), job=job, grad_date="December 2027", employment="internship",
+                         season="summer", season_year=2027)
+
+    def ask_claude(answers: list[Any], moved_on: Any) -> None:
+        for a in answers:
+            if a.kind in ("free_text", "unknown", "confirm") and a.value is None:
+                if "referred" in a.label:
+                    a.kind, a.value = "auto", "No"
+                if "acceptable" in a.label:  # Grainger's background check and drug test (Claude, 2026-12-04)
+                    a.kind, a.value = "auto", "Yes"
+
+    work = [WorkEntry(title="Software Intern", company="Example Corp", location="Springfield, ST",
+                      start=MonthYear(2024, 1), end=MonthYear(2024, 4), current=False, description="- built things"),
+            WorkEntry(title="Data Intern", company="Mock Labs", location="Mumbai, India", start=MonthYear(2023, 5),
+                      end=MonthYear(2023, 8), current=False, description="- data")]
+    schools = [SchoolEntry(school="Example University", degree="Master of Science", field_of_study="Computer Science",
+                           start=MonthYear(2025, 9), end=MonthYear(2027, 12), location="Springfield, ST"),
+               SchoolEntry(school="Mock Institute of Technology", degree="Bachelor of Engineering",
+                           field_of_study="Computer Engineering", start=MonthYear(2021, 10), end=MonthYear(2025, 5),
+                           location="Mumbai, India")]
+    return sf.FlowContext(company="Mockco", plan=lambda qs: plan_answers(qs, actx).answers, ask_claude=ask_claude,
+                          resume_pdf=pdf, work=work, schools=schools, say=said.append, pause=lambda: None,
+                          credentials=LOGIN, has_account=has_account,
+                          from_email=lambda kind, since, host: code if kind == "successfactors" else None,
+                          applicant={"first": "Alex", "last": "Example", "country": "United States"},
+                          wait_seconds=1, poll_seconds=0.2)
+
+
+def _files(tmp_path: Path) -> Path:
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    (tmp_path / "AlexExample_CoverLetter.pdf").write_bytes(b"%PDF-1.4 test")
+    return pdf
+
+
+def _recorded(page: Any) -> dict[str, Any]:
+    return page.evaluate("() => JSON.parse(localStorage.getItem('recorded') || '{}')")
+
+
+def test_a_new_account_is_made_and_the_application_filled_up_to_apply(page: Any, tmp_path: Path) -> None:
+    pdf = _files(tmp_path)
+    said: list[str] = []
+    page.goto(POSTING)
+    result = sf.run_flow(page, flow(said, pdf))
+    rec = _recorded(page)
+    create = rec["create"]
+    assert (create["email"], create["emailConf"], create["pwdSame"]) == ("alex@mockmail.test", "alex@mockmail.test", True)
+    assert (create["first"], create["last"], create["country"]) == ("Alex", "Example", "United States")
+    # the widest search preference (his keep_for_other_roles rule), no marketing email, the privacy statement accepted
+    assert (create["pref"], create["campaign"], create["privacy"]) == (0, False, True)
+    assert rec["passcode"] == "482913" and result.account == "created"
+    assert (rec["resume"], rec["cover"]) == ("AlexExample_Resume.pdf", "AlexExample_CoverLetter.pdf")
+    f = rec["form"]
+    assert (f["first"], f["last"], f["email"], f["country"], f["state"]) == ("Alex", "Example", PROFILE.tier1.email,
+                                                                            "United States", "Washington")
+    assert f["military"] == "No" and f["before"] == "No" and f["salary"] == "Negotiable"
+    assert f["hear"] == "Job Board"
+    assert (f["auth"], f["sponsor"]) == ("Yes", "No")
+    assert f["sig"] == PROFILE.tier1.full_name and f["date"] == date.today().strftime("%m/%d/%Y")
+    assert f["referred"] == "No"
+    # the parsed job row is completed and the second job gets its own row
+    assert (f["job0loc"], f["job0cur"]) == ("United States", "No")
+    assert (f["job1co"], f["job1title"], f["job1loc"]) == ("Mock Labs", "Data Intern", "India")
+    # the job dates are UI5 date pickers whose box sits in a shadow root (Hyundai, 2026-12-04: all were missed)
+    assert (f["job0from"], f["job0end"], f["job1from"], f["job1end"]) == ("01/01/2024", "04/01/2024", "05/01/2023",
+                                                                         "08/01/2023")
+    # schools: the long list is searched; a school it lacks is "Others" with its name
+    assert (f["sch0year"], f["sch0level"], f["sch0loc"], f["sch0school"]) == ("2027", "Masters", "United States",
+                                                                             "EXAMPLE UNIVERSITY")
+    assert (f["sch0major"], f["sch0status"]) == ("Computer Science", "In Progress")
+    assert (f["sch1year"], f["sch1level"], f["sch1loc"], f["sch1school"], f["sch1other"]) == (
+        "2025", "Bachelors", "India", "Others", "Mock Institute of Technology")
+    assert f["sch1status"] == "Completed"
+    assert rec["saved"] is True and not rec.get("applied")  # helper never clicks Apply
+    stop = next(s for s in said if "click 'Apply' yourself" in s)
+    assert "Do you have a GPA of 3.0 or higher?" in stop and "no answer options" in stop
+    assert result.reached_review
+    assert not any("482913" in s for s in said)  # the code is never shown
+
+
+def test_a_known_account_signs_in_instead(page: Any, tmp_path: Path) -> None:
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    result = sf.run_flow(page, flow(said, pdf, has_account=True))
+    rec = _recorded(page)
+    assert rec["signin"] == {"email": "alex@mockmail.test", "pwd": True} and "create" not in rec
+    assert result.account == "signed in" and rec["saved"] is True
+
+
+def test_a_sign_in_with_a_not_a_robot_box_is_typed_and_left_to_vatsal(page: Any, tmp_path: Path) -> None:
+    """Grainger, 2026-12-04: the sign-in had a reCAPTCHA box; helper clicked Sign In and it failed, emptying the form.
+    Now the login is typed and the box and the click are his (rule 6)."""
+    page.context.route("https://www.google.com/recaptcha/**",
+                       lambda route: route.fulfill(status=200, content_type="text/html", body="<p>robot box</p>"))
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); localStorage.setItem('robot', "
+                  "'1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    result = sf.run_flow(page, flow(said, pdf, has_account=True))
+    assert "signin" not in _recorded(page)  # Sign In was never clicked
+    assert page.locator("#username").input_value() == "alex@mockmail.test"
+    assert page.locator("#password").input_value()  # typed, never shown
+    assert any("\"I'm not a robot\" box" in s and "click Sign In" in s for s in said)
+    assert not result.reached_review
+
+
+def test_grainger_s_layout_is_filled_too(page: Any, tmp_path: Path) -> None:
+    """Grainger (2026-12-04): a resume box only, a Country list that shows 99 entries until typed into, the jobs under
+    "Work Experience", school rows asking the highest level completed with a School box and a Major list, lists that
+    ignore a click while the last one closes (every other answer didn't take), and a race question that appears after
+    the ethnicity answer."""
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); "
+                  "localStorage.setItem('grainger', '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    result = sf.run_flow(page, flow(said, pdf, has_account=True, eeo=True))
+    rec = _recorded(page)
+    assert rec["resume"] == "AlexExample_Resume.pdf" and "cover" not in rec
+    f = rec["form"]
+    assert f["country"] == "United States"  # searched for: past the entries the list shows
+    assert (f["job0cur"], f["job0from"], f["job0end"]) == ("No", "01/01/2024", "04/01/2024")
+    assert (f["job1co"], f["job1title"], f["job1from"], f["job1end"]) == ("Mock Labs", "Data Intern", "05/01/2023",
+                                                                         "08/01/2023")
+    assert (f["sch0level"], f["sch0school"], f["sch0major"], f["sch0done"]) == (
+        "Master's Degree", "Example University", "Computer Science", "No")
+    # Computer Engineering isn't in Grainger's list of majors: Computer Science (Vatsal, 2026-12-02)
+    assert (f["sch1level"], f["sch1school"], f["sch1major"], f["sch1done"]) == (
+        "Bachelor's Degree", "Mock Institute of Technology", "Computer Science", "Yes")
+    assert (f["before"], f["accept"], f["eth"], f["race"]) == ("No", "Yes", "Not Hispanic/Latino", "Asian")
+    assert [r.label for r in result.results if not r.ok] == []  # no cover letter to miss, nothing left undone
+    stop = next(s for s in said if "click 'Apply' yourself" in s)
+    assert "Answer these first" not in stop and "couldn't finish" not in stop
+    assert rec["saved"] is True and not rec.get("applied")
+
+
+def test_an_account_that_already_exists_is_signed_in_to(page: Any, tmp_path: Path) -> None:
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('exists', '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    result = sf.run_flow(page, flow(said, pdf))
+    rec = _recorded(page)
+    assert "create" in rec and rec["signin"]["email"] == "alex@mockmail.test"
+    assert result.account == "signed in"
+
+
+def test_a_wrong_passcode_is_left_to_vatsal(page: Any, tmp_path: Path) -> None:
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => localStorage.clear()")
+    said: list[str] = []
+    page.goto(POSTING)
+    sf.run_flow(page, flow(said, pdf, code="111111"))
+    assert _recorded(page)["passcode"] == "111111"
+    assert any(s.startswith("Paused for you") and "passcode" in s for s in said), said
+
+
+def test_the_login_goes_only_into_successfactors_own_pages(page: Any) -> None:
+    page.goto(POSTING)
+    page.evaluate("() => { const i = document.createElement('input'); i.id = 'username'; document.body.append(i); }")
+    assert sf._type_secret(page, "#username", "secret") is False
+    assert page.input_value("#username") == ""
+
+
+def test_a_company_page_that_applies_on_successfactors_becomes_a_successfactors_run(monkeypatch: Any) -> None:
+    from helper import apply
+    from helper.adapters import generic
+
+    page = "https://careers.mockco.example/site/job/Software-Intern/123/"  # no Simplify tag: read by the generic adapter
+    monkeypatch.setattr(generic, "fetch_job", lambda url, session=None: Job(
+        company="Mockco", role_title="Software Engineering Intern", description_text="x", source="page",
+        fetched_at="now", url=url, ats="generic", apply_url="https://career8.successfactors.com/career?company=mockco"))
+    job = apply.fetch_job(page)
+    assert job.ats == "successfactors" and job.url == page
+    assert generic._applies_elsewhere("https://career8.successfactors.com/career?company=mockco")
+
+
+def test_the_application_page_is_never_a_confirmation(page: Any) -> None:
+    # Hyundai (2026-12-04): the page's intro says "if you have applied to a specific opening", and the unsent form was
+    # logged as applied
+    page.goto("https://career8.successfactors.com/portalcareer?_s.crb=abc")
+    page.wait_for_timeout(300)
+    assert "if you have applied" in page.inner_text("body")
+    assert sf.is_confirmation(page) is False
+    page.goto("https://career8.successfactors.com/portalcareer?applied=1")
+    assert sf.is_confirmation(page) is True

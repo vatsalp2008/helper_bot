@@ -793,6 +793,36 @@ def test_ashbys_success_banner_is_a_confirmation(browser: Any) -> None:  # Paral
     page.close()
 
 
+def test_jobvite_and_lifeattiktok_pages_name_the_employer_and_the_role(browser: Any) -> None:  # 2026-12-04
+    # McKinstry's Jobvite page was read as company "Jobvite", role "McKinstry Careers"; TikTok's own site as "Lifeattiktok"
+    body = "<p>" + "Acme Widgets builds better buildings. " * 8 + "</p>"
+    jobvite = ('<html><head><title>Acme Widgets Careers - AI Intern</title>'
+               '<meta property="og:title" content="Acme Widgets Co., LLC is looking for AI Intern."></head><body>'
+               '<h1>Acme Widgets Careers</h1><h2 class="jv-header">AI Intern</h2>'
+               f'<p class="jv-job-detail-meta">Internships Seattle, Washington</p><div class="jv-job-detail-description">'
+               f'{body}</div></body></html>')
+    tiktok = ('<html><head><title>Data Project Intern - 2027 Start</title></head><body><h2>Data Project Intern - 2027 Start'
+              '</h2><div class="description">' + "<p>TikTok builds AI data for model training at TikTok.</p>" * 6
+              + "</div></body></html>")
+    page = browser.new_page()
+    page.route("https://jobs.jobvite.com/**", lambda route: route.fulfill(status=200, content_type="text/html",
+                                                                       body=jobvite))
+    page.route("https://lifeattiktok.com/**", lambda route: route.fulfill(status=200, content_type="text/html",
+                                                                        body=tiktok))
+    page.goto("https://jobs.jobvite.com/acmewidgets/job/oAbCdEf")
+    title, company, _ = generic.read_posting(page)
+    assert (title, company) == ("AI Intern", "Acme Widgets")
+    page.goto("https://lifeattiktok.com/search/7715241627905100037")
+    title, company, _ = generic.read_posting(page)
+    assert (title, company) == ("Data Project Intern - 2027 Start", "TikTok")
+    page.close()
+    # a heading that names no employer: og:title's "<entity> is looking for", without its legal tail
+    assert generic.jobvite_title({"h1": "Open Positions", "ogtitle": "McKinstry Co., LLC is looking for AI Intern.",
+                                  "jv": "AI Intern"}, "Open Positions", "Jobvite") == ("AI Intern", "McKinstry")
+    assert generic.jobvite_title({"h1": "Careers at Acme", "title": "Acme - Data Intern"}, "Careers at Acme",
+                                 "Jobvite") == ("Data Intern", "Acme")
+
+
 def test_comeet_titles_name_the_employer_and_capitals_read_as_names() -> None:  # VAST Data, Meyer, 2026-11-30
     from helper.adapters.generic import comeet_title, shout_to_title
 
@@ -928,4 +958,79 @@ def test_an_address_list_without_zips_still_takes_his_city_and_a_plain_box_keeps
     assert page.input_value("#a1") == "1200 Example Ave NE, Springfield, ST, USA"
     plain = fill(PlannedAnswer(field="generic:a2", **base))[0]
     assert plain.ok and page.input_value("#a2") == "1200 Example Ave NE"
+    page.close()
+
+
+def test_an_upload_the_site_takes_its_time_with_is_waited_for(browser: Any, tmp_path: Path) -> None:
+    """McKinstry's Jobvite form (2026-12-04): the resume uploads and parses in the background, and Next clicked before
+    it finished answered "The above information is required"."""
+    from helper.adapters import dom
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><div><label for="cv">Resume*</label><input id="cv" type="file"></div><p id="shown"></p>
+      <script>document.getElementById('cv').addEventListener('change', e => setTimeout(() => {
+        document.getElementById('shown').textContent = e.target.files[0].name + ' remove'; }, 1500));</script></form>""")
+    upload = next(q for q in generic.discover(page) if q.type == "file")
+    pdf = tmp_path / "VatsalPatel_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    results = generic.fill_form(page, [PlannedAnswer(field=upload.field_name, label=upload.label, type="file",
+                                                     required=True, kind="auto", value=str(pdf), confidence=1.0,
+                                                     source="resume")],
+                                pdf, country=None, city=None, pause=lambda: None)
+    assert [r.ok for r in results] == [True], [r.detail for r in results]
+    assert page.inner_text("#shown") == "VatsalPatel_Resume.pdf remove"  # the site had it before fill_form returned
+    assert not dom.wait_for_upload(page, "Never_Shown.pdf", timeout_ms=300)  # a name that never shows: no hang
+    page.close()
+
+
+def test_a_date_box_is_filled_without_sending_its_form(browser: Any, tmp_path: Path) -> None:
+    """McKinstry's Jobvite form (2026-12-04): Enter after typing "Today's Date" (a type=date box on the last page)
+    sent the form, so two review-mode fills submitted the applications themselves. Enter stays only where no form can
+    be sent (Ashby's date picker sits in no <form>)."""
+    from helper.adapters import dom
+    from helper.answers import PlannedAnswer
+
+    pdf = tmp_path / "VatsalPatel_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    page = browser.new_page()
+    page.set_content("""<form onsubmit="event.preventDefault(); window.sent = true">
+      <div><label for="d">Today's Date</label><input id="d" type="date" required></div>
+      <button type="submit">Send Application</button></form>""")
+    q = next(q for q in generic.discover(page) if q.type == "date")
+    results = generic.fill_form(page, [PlannedAnswer(field=q.field_name, label=q.label, type="date", required=True,
+                                                     kind="auto", value="12/04/2026", confidence=1.0, source="rule")],
+                                pdf, country=None, city=None, pause=lambda: None)
+    assert [r.ok for r in results] == [True], [r.detail for r in results]
+    assert page.input_value("#d") == "2026-12-04"
+    assert not page.evaluate("window.sent === true")
+
+    def keys_after_filling(html: str) -> list[str]:
+        page.set_content(html + """<script>window.keys = [];
+          document.addEventListener('keydown', e => window.keys.push(e.key), true);</script>""")
+        a = PlannedAnswer(field="x", label="Start date", type="date", required=True, kind="auto", value="06/01/2027",
+                          confidence=1.0, source="rule")
+        ok, _, detail = dom._fill_one(page, page.locator("#wrap"), a, pdf, None, lambda v: v)
+        assert ok, detail
+        assert page.input_value("#wrap input") == "06/01/2027"
+        return page.evaluate("window.keys")
+
+    picker = '<div id="wrap"><input type="text" placeholder="Pick date..." class="ashby-application-form-input-date">'
+    assert keys_after_filling(picker + "</div>") == ["Enter"]  # no form to send: Enter commits the picked date
+    in_form = keys_after_filling('<form onsubmit="event.preventDefault(); window.sent = true">' + picker
+                                 + '</div><button type="submit">Submit</button></form>')
+    assert in_form == ["Tab"] and not page.evaluate("window.sent === true")
+    page.close()
+
+
+def test_jobvites_application_sent_page_is_a_confirmation(browser: Any) -> None:  # McKinstry, 2026-12-04
+    """Jobvite ends on "Application Sent! We will review your application and will contact you if it's a good match.",
+    which helper didn't know, so it waited on after the application had gone."""
+    page = browser.new_page()
+    page.set_content("<body><h1>McKinstry Careers</h1><div class='jv-alert'><h3>Application Sent!</h3><p>We will "
+                     "review your application and will contact you if it's a good match.</p></div></body>")
+    assert generic.is_confirmation(page) is True
+    page.set_content("<body><h1>AI Intern</h1><p>Before your application is sent, review each step.</p>"
+                     "<button type='submit'>Send Application</button></body>")
+    assert generic.is_confirmation(page) is False
     page.close()

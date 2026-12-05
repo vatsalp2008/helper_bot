@@ -7,14 +7,15 @@ from types import ModuleType
 from ..ats import detect_ats
 from ..errors import NeedsUser
 
-MANUAL = {"smartrecruiters": "SmartRecruiters", "taleo": "Taleo", "successfactors": "SuccessFactors",
+# SuccessFactors left this list on 2026-12-03 (Vatsal: "yes build successfactors support")
+MANUAL = {"smartrecruiters": "SmartRecruiters", "taleo": "Taleo",
           "ukg": "UKG"}  # UKG Pro (recruiting.ultipro.com): Apply needs an account (CAS, Melaleuca, 2026-11-20)
 
 
 def adapter_for(url: str, purpose: str = "apply") -> ModuleType:
     """The adapter for a posting link. `purpose` "resume" only reads the posting (no form), so sites helper never
     fills can still give their job description for a resume and cover letter."""
-    from . import ashby, generic, greenhouse, icims, lever, oracle, workday
+    from . import ashby, generic, greenhouse, icims, lever, oracle, successfactors, workday
 
     ats = detect_ats(url)
     if ats == "greenhouse" or greenhouse.parse_ref(url):
@@ -29,6 +30,8 @@ def adapter_for(url: str, purpose: str = "apply") -> ModuleType:
         return icims
     if oracle.parse_ref(url):  # Oracle's Candidate Experience, page by page (2026-11-19)
         return oracle
+    if successfactors.parse_ref(url):  # SuccessFactors, or a career site tagged ?ats=successfactors (2026-12-03)
+        return successfactors
     if ats == "workday":
         raise NeedsUser("This Workday link isn't a job posting (it should contain /job/<location>/<title>_<id>). Open "
                         "the posting on Workday and use that link.")
@@ -50,7 +53,7 @@ def adapter_for(url: str, purpose: str = "apply") -> ModuleType:
 
 def manual_stop(site: str, url: str) -> NeedsUser:
     return NeedsUser(f"helper doesn't fill {site} applications: they need an account at each company, and helper never "
-                     "creates one there (rule 8; the account exceptions cover Workday and iCIMS only). Apply in your "
+                     "creates one there (rule 8; the account exceptions cover Workday, iCIMS and SuccessFactors only). Apply in your "
                      "own browser. "
                      f"helper still builds the tailored resume and cover letter from this posting: `helper resume {url}`. "
                      "After you apply, `helper mark <id> applied` logs it.")

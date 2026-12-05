@@ -34,12 +34,12 @@ GRACE = 120  # seconds: an email dated a little before the page asked still coun
 USED = Path.home() / ".helper" / "used_code_emails.txt"  # hashes of the Message-IDs whose code or link was used
 WAIT = 240  # seconds to wait for the email
 POLL = 6
-KINDS = ("oracle", "greenhouse", "workday")
+KINDS = ("oracle", "greenhouse", "workday", "successfactors")
 
 
 @dataclass
 class Request:
-    kind: str  # oracle | greenhouse | workday
+    kind: str  # oracle | greenhouse | workday | successfactors
     since: float  # when the page asked (epoch seconds)
     host: str  # the window's host
     company: str = ""
@@ -129,7 +129,8 @@ def _own_domain(company: str, domain: str) -> bool:
 
 
 def match(raw: bytes, req: Request) -> Optional[str]:
-    """The code (Oracle, Greenhouse) or the link (Workday) in this email, if it's the one this page asked for."""
+    """The code (Oracle, Greenhouse, SuccessFactors) or the link (Workday) in this email, if it's the one this page
+    asked for."""
     msg = email.message_from_bytes(raw, policy=email.policy.default)
     when = _when(msg)
     if when is None or when < req.since - GRACE:
@@ -159,6 +160,20 @@ def match(raw: bytes, req: Request) -> Optional[str]:
             if not (own or (req.company and (_names(req.company, f"{name} {text}") or _initials(req.company, name)))):
                 return None
         m = re.search(r"(?i)(?:pass ?code|verification code|confirm your identity[^:]{0,80})\s*:?\s*(\d{4,8})\b", text)
+        return m.group(1) if m else None
+    if req.kind == "successfactors":
+        # "One-Time Password for Candidate Account Verification" from <company>'s SuccessFactors, sent as "Hyundai
+        # Recruiting Team" (2026-12-03): the code is the first 6 to 8 digit number after the words. Or from the
+        # company's own domain: Grainger's came as "Grainger Careers <noreply@grainger.com>" (2026-12-04)
+        own = _own_domain(req.company, domain)
+        if not re.search(r"(?:^|\.)(successfactors|sapsf)\.(com|eu)$", domain) and not own:
+            return None
+        if not re.search(r"(?i)one[- ]time password|pass ?code|verification code", f"{subject} {text}"):
+            return None
+        if req.company and not (own or _names(req.company, f"{name} {subject} {text}") or _initials(req.company, name)):
+            return None
+        m = re.search(r"(?i)(?:one[- ]time password|pass ?code|verification code)[\s\S]{0,200}?(?<!\d)(\d{6,8})(?!\d)",
+                      text)
         return m.group(1) if m else None
     if req.kind == "workday":
         if not re.search(r"(?i)verify|activate|confirm", subject):

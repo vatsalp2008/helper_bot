@@ -395,3 +395,13 @@ def test_a_page_that_names_no_employer_takes_the_list_company(repo: Path) -> Non
     named = page.model_copy(update={"company": "Acuity"})
     assert hunt.named_job(paths, cfg, named, url).company == "Acuity"  # a page's own name stays
     assert hunt.named_job(paths, cfg, page, "https://example.com/not-listed").company == "Unknown"
+
+
+def test_a_site_down_for_maintenance_keeps_the_posting_for_a_later_fill(repo: Path) -> None:
+    """Workday's maintenance on a Friday night (NVIDIA, 2026-12-04): nothing was filled, so the posting stays on the
+    list for the next session, with what to run, instead of 'Filled 0 of 0 field(s).'"""
+    paths, cfg = _setup(repo)
+    hunt.on_run_started(paths, cfg, URL, SimpleNamespace(run_id="r4", application_id=14, options={}))
+    hunt.on_fill_outcome(paths, cfg, "r4", 14, "site_down", "not filled yet: Workday is down for maintenance")
+    row = _row(paths, cfg)
+    assert (row["status"], row["reason"]) == ("applying", "not filled yet: Workday is down for maintenance")

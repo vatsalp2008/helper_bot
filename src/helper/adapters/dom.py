@@ -403,11 +403,27 @@ def _inside(block: Any, css: str) -> Any:
     return block.locator(css).first
 
 
+UPLOAD_WAIT_MS = 12000
+
+
+def wait_for_upload(root: Any, name: str, timeout_ms: int = UPLOAD_WAIT_MS) -> bool:
+    """Wait until the page shows an uploaded file's name, so the form has the file before helper moves on: Jobvite
+    uploads and parses the resume in the background, and Next clicked meanwhile answered "The above information is
+    required" though the resume showed up a moment later (McKinstry, 2026-12-04). A form that never shows the name
+    costs this wait once per file."""
+    try:
+        root.get_by_text(name, exact=False).first.wait_for(state="visible", timeout=timeout_ms)
+        return True
+    except Exception:
+        return False
+
+
 def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
               date_text: Callable[[str], str]) -> tuple[bool, Optional[str], str]:
     if a.type == "file":
         upload = Path(a.value) if a.key in ("transcript", "cover_letter") and a.value else pdf
         _inside(block, "input[type=file]").set_input_files(str(upload))
+        wait_for_upload(root, upload.name)
         return True, upload.name, ""
     if a.type == "textarea":
         _inside(block, "textarea").fill(a.value)
@@ -469,7 +485,12 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         field = _inside(block, _ANSWER_INPUTS)
         field.click()
         field.fill(date_text(a.value))
-        keyboard(root).press("Enter")
+        # Enter commits a date typed into a picker (Ashby's "Pick date...", which sits in no <form>). In a box that
+        # belongs to a form, Enter sends the form: Jobvite's "Today's Date" (a type=date box on the last page) sent
+        # both McKinstry applications during review-mode fills (2026-12-04). A native date box needs no key once
+        # filled, and Tab commits a picker's date in a form without sending anything.
+        if (field.get_attribute("type") or "").lower() not in ("date", "month", "datetime-local"):
+            keyboard(root).press("Tab" if field.evaluate("e => !!e.form") else "Enter")
         return True, date_text(a.value), ""
     field = _inside(block, _ANSWER_INPUTS)
     if a.key == "address_street" and (field.get_attribute("aria-autocomplete") == "list"

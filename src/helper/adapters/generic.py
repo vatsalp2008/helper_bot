@@ -285,6 +285,24 @@ def comeet_title(title: str, company: str) -> tuple[str, str]:
     return (" ".join(m.group(1).split()), m.group(2).strip()) if m else (title, company)
 
 
+def jobvite_title(data: dict[str, Any], title: str, company: str) -> tuple[str, str]:
+    """(role, employer) on a Jobvite page (McKinstry, 2026-12-04): the h1 is the site's heading ("McKinstry Careers"),
+    the role sits in .jv-header (the page title reads "McKinstry Careers - AI Intern"), and the host is Jobvite's own.
+    og:title says "McKinstry Co., LLC is looking for AI Intern." when the heading names no employer."""
+    role = " ".join((data.get("jv") or "").split())
+    if not role:
+        m = re.match(r"(?s).+?\s[-|]\s(.+)$", data.get("title") or "")
+        role = m.group(1).strip() if m else ""
+    head = " ".join((data.get("h1") or "").split())
+    m = re.fullmatch(r"(?i)(?:careers?|jobs?)\s+(?:at|with)\s+(.+)|(.+?)\s+(?:careers?|jobs?)", head)
+    employer = next((g for g in m.groups() if g), "") if m else ""
+    if not employer:
+        m = re.match(r"(?s)(.+?)\s+is looking for\b", data.get("ogtitle") or "")
+        employer = re.sub(r"(?i)[,\s]+(?:co|company)\.?$", "", _LEGAL_TAIL_RE.sub("", m.group(1)).strip(" ,.")) if m \
+            else ""
+    return role or title, employer or company
+
+
 def shout_to_title(name: str) -> str:
     """A company name in capitals with two or more long words reads as a name: "MEYER DISTRIBUTING" is "Meyer
     Distributing"; short acronyms ("IBM", "SAIC") and mixed case stay as they are."""
@@ -447,11 +465,13 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
       const foot = t(document.querySelector('footer')) || (t(document.body) || '').slice(-3000);
       return {h1: t(document.querySelector('h1')), title: document.title, site: meta('og:site_name'),
               ogtitle: meta('og:title'), text: t(main) || (blocks[0] ? t(blocks[0][1]) : t(document.body)),
-              footer: foot, homepage: (document.querySelector('.copyright a[href]') || {}).href || ''};
+              footer: foot, homepage: (document.querySelector('.copyright a[href]') || {}).href || '',
+              jv: t(document.querySelector('.jv-header'))};
     }""")
     title = data["h1"] or data["ogtitle"] or data["title"]
     host = (urlparse(page.url).hostname or "").removeprefix("www.").removeprefix("careers.").removeprefix("jobs.")
     label = host.split(".")[0].replace("-", " ") if host else ""
+    label = re.sub(r"^lifeat(?=[a-z0-9]{3})", "", label)  # lifeattiktok.com is TikTok's own site (2026-12-04)
     company = site_employer(data["site"] or "") or (as_spelled(label, data.get("text") or "") if label else "")
     if _GENERIC_SITE_NAME.match(company) or "oraclecloud" in host:
         # Oracle's "Candidate Experience site" is no employer (Fortinet, 2026-11-16): use the copyright line
@@ -463,6 +483,8 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
         company = ukg_employer(data.get("homepage") or "", data["text"])
     if host.endswith("comeet.com"):  # Comeet is the hiring site: "Job opportunity: <role> at VAST Data" (2026-11-30)
         title, company = comeet_title(title, company)
+    if host.endswith("jobvite.com"):  # Jobvite is the hiring site: its h1 is "McKinstry Careers" (2026-12-04)
+        title, company = jobvite_title(data, title, company)
     company = shout_to_title(company)  # "MEYER DISTRIBUTING" on Paylocity (2026-11-30)
     text = data["text"].strip()
     try:
@@ -627,7 +649,7 @@ def robot_check(page: Any) -> bool:
 
 
 def _manual_site(url: str) -> Optional[str]:
-    """Taleo, SmartRecruiters or SuccessFactors: sites helper never fills (rule 8)."""
+    """Taleo, SmartRecruiters or UKG: sites helper never fills (rule 8)."""
     from ..ats import detect_ats
     from . import MANUAL
 
@@ -635,10 +657,11 @@ def _manual_site(url: str) -> Optional[str]:
 
 
 def _applies_elsewhere(url: str) -> bool:
-    """An Apply button that leads to a site with accounts: iCIMS (helper fills it) or one helper never fills."""
-    from . import icims
+    """An Apply button that leads to a site with accounts: iCIMS or SuccessFactors (helper fills them) or one helper
+    never fills."""
+    from . import icims, successfactors
 
-    return bool(_manual_site(url) or icims.parse_ref(url))
+    return bool(_manual_site(url) or icims.parse_ref(url) or successfactors.is_sf_host(url))
 
 
 def _settle(page: Any) -> None:

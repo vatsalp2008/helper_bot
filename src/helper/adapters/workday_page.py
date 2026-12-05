@@ -136,6 +136,13 @@ _GONE = re.compile(r"the page you are looking for (?:doesn.t|does not) exist|(?:
                    r"(?:been filled|been closed|expired)", re.IGNORECASE)
 
 
+def went_down(addresses: list[str]) -> bool:
+    """Workday is down for maintenance: it sends every page to its outage page (.../wday/drs/outage?t=<tenant>), which
+    can send the window on to the company's own site. NVIDIA's and Invesco's postings did both on a Friday night
+    (2026-12-04), and helper said only that it couldn't find Workday's application pages."""
+    return any("/wday/drs/outage" in (a or "") for a in addresses)
+
+
 def posting_gone(page: Any) -> Optional[str]:
     """The site's words when the posting has been taken down, else None. Only asked off the application's pages."""
     try:
@@ -534,6 +541,7 @@ class SchoolEntry:
     start: Optional[MonthYear]
     end: Optional[MonthYear]
     gpa: Optional[str] = None  # forms only (data/grades.yaml); never on a resume
+    location: Optional[str] = None  # "Seattle, WA" (the profile's education entry)
 
 
 def entry_ids(page: Any, kind: str) -> list[str]:

@@ -1,0 +1,1017 @@
+"""SAP SuccessFactors Recruiting (Vatsal, 2026-12-03: "yes build successfactors support"; Hyundai HATCI's form).
+
+- A company's career site (SuccessFactors Recruiting Marketing: careers-<company>.com/<site>/job/<slug>/<id>/) has an
+  "Apply now" link to SuccessFactors itself (career8.successfactors.com/career?company=<id>...), which asks the
+  candidate to sign in or create an account. helper does either with the application login from .env (rule 8's
+  SuccessFactors exception, 2026-12-03) and reads the one-time passcode SuccessFactors emails from Gmail (used once,
+  never shown).
+- The application is one long page (/portalcareer): My Documents, Profile Information, Employment History, Formal
+  Education and the job's own questions. helper uploads the resume and cover letter (SuccessFactors parses the resume
+  into job and school rows, which helper completes from the tailored resume and the profile), answers the rest by its
+  rules and Claude's drafts, saves the draft, and stops at Apply for Vatsal (review-only while this adapter is new).
+- A required question showing "No answer options are available for this question." is the employer's broken setup
+  (Hyundai, 2026-12-03): helper names it and leaves the window to Vatsal.
+- SuccessFactors' own widgets: a dropdown is a text box (id ...:_input) with a button (...:_selectButton) that opens its
+  list; long lists (schools) filter as you type. Yes/no questions are ARIA radio groups. Field ids renumber whenever the
+  page redraws (after each upload), so fields are found again by name or label.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import parse_qs, urlparse
+
+from ..browser import captcha_visible, checkbox_captcha
+from ..errors import HelperError
+from ..models import FormQuestion, Job
+from .. import mailcodes
+from . import common, generic
+from .icims import Credentials, FlowContext  # noqa: F401  (the same shapes, so apply.py drives every flow alike)
+from .workday import FlowResult
+
+HOST_RE = re.compile(r"(?i)(^|\.)(successfactors|sapsf)\.(com|eu)$")
+MAX_PAGES = 12
+DEBUG_DIR: Optional[Path] = None  # set per run by apply.py: each page's markup goes there
+
+
+@dataclass(frozen=True)
+class SFRef:
+    host: str
+    company: str  # SuccessFactors' company id (career?company=hmc1), or "" on the company's own career site
+
+    @property
+    def account_key(self) -> str:
+        return f"successfactors:{self.company or self.host}"
+
+
+def is_sf_host(url: str) -> bool:
+    return bool(HOST_RE.search(urlparse(url or "").hostname or ""))
+
+
+def parse_ref(url: str) -> Optional[SFRef]:
+    """A SuccessFactors page, or a company career site that applies on SuccessFactors: Simplify's lists tag those
+    links ?ats=successfactors (Hyundai, Grainger, Paccar)."""
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    query = {k.lower(): v for k, v in parse_qs(parsed.query).items()}
+    if HOST_RE.search(host):
+        return SFRef(host, (query.get("company") or [""])[0])
+    if (query.get("ats") or [""])[0].lower() == "successfactors":
+        return SFRef(host, "")
+    return None
+
+
+def fetch_job(url: str, session: Optional[Any] = None) -> Job:
+    """The posting from its page. The window starts there and clicks its Apply button (start_url)."""
+    if parse_ref(url) is None:
+        raise HelperError(f"{url} isn't a SuccessFactors posting link")
+    job = generic.fetch_job(url, session)
+    job.company = generic.site_employer(job.company) or job.company
+    job.ats = "successfactors"
+    # the application's questions come with the application page, after the account step
+    job.questions = []
+    return job
+
+
+def start_url(job: Job) -> Optional[str]:
+    """The posting itself: its Apply button carries the session SuccessFactors wants (a saved apply link expires)."""
+    return job.url or job.apply_url
+
+
+# --------------------------------------------------------------------------- the page in front of helper
+
+_SIGNATURE_JS = r"""() => {
+  const visible = el => !!(el.offsetParent || el.getClientRects().length);
+  const heads = [...document.querySelectorAll('h1, h2, h3, [id$="topBar"]')].filter(visible)
+    .map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 10).join('/');
+  const ids = ['#username', '#fbclc_userName', '[id$="_submitBtn"]'].map(s => [...document.querySelectorAll(s)].filter(visible).length);
+  return location.pathname + '|' + heads + '|' + ids.join(',');
+}"""
+
+
+def signature(page: Any) -> str:
+    try:
+        return str(page.main_frame.evaluate(_SIGNATURE_JS))
+    except Exception:
+        return ""
+
+
+def _visible(page: Any, selector: str) -> list[Any]:
+    try:
+        loc = page.main_frame.locator(selector)
+        return [loc.nth(i) for i in range(loc.count()) if loc.nth(i).is_visible()]
+    except Exception:
+        return []
+
+
+def _text(page: Any, limit: int = 6000) -> str:
+    try:
+        return page.main_frame.locator("body").inner_text(timeout=3000)[:limit]
+    except Exception:
+        return ""
+
+
+# never "if you have applied to a specific opening...", the application page's own intro (Hyundai, 2026-12-04: the
+# unsent form was logged as applied)
+_CONFIRM_RE = re.compile(r"(?i)\bthank you for (applying|your application|submitting)\b|\byour application (has been|was) "
+                         r"(successfully )?(submitted|received|sent)\b|\byou have successfully applied\b|"
+                         r"\bapplication (was |has been )?submitted successfully\b")
+_PASSCODE_RE = re.compile(r"(?i)\bone[- ]time password\b|\bpass ?code\b")
+_NO_OPTIONS = "No answer options are available for this question."
+
+
+def is_confirmation(page: Any, form: Optional[Any] = None) -> bool:
+    """SuccessFactors' thank-you page. The application page itself (its Apply button showing) never is one."""
+    if _visible(page, '[id$="_submitBtn"]') or _visible(page, '[id$="_attachIcon"]'):
+        return False
+    return bool(_CONFIRM_RE.search(_text(page, 4000)))
+
+
+def is_submit_request(url: str, method: str) -> bool:
+    return False  # helper never clicks Apply here yet; is_confirmation reads the page after Vatsal's click
+
+
+def _stage(page: Any) -> str:
+    if _visible(page, "#fbclc_userName"):
+        return "create"
+    if _visible(page, "#username") and _visible(page, "input[type=password]"):
+        return "sign_in"
+    text = _text(page)
+    if _PASSCODE_RE.search(text) and _visible(page, "input[type=text], input[type=password], input:not([type])"):
+        if not _visible(page, '[id$="_submitBtn"]'):
+            return "passcode"
+    if _visible(page, '[id$="_submitBtn"]') or _visible(page, '[id$="_attachIcon"]'):
+        return "form"
+    if not is_sf_host(page.url) and _apply_link(page) is not None:
+        return "posting"
+    return "unknown"
+
+
+def _settle(page: Any, seconds: float = 20) -> None:
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=15000)
+    except Exception:
+        pass
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if _stage(page) != "unknown" or is_confirmation(page):
+            break
+        page.wait_for_timeout(500)
+    page.wait_for_timeout(600)
+
+
+def _moved(page: Any, before: str, seconds: float = 15) -> str:
+    """After a click: 'changed' (another page), 'captcha' (a check appeared) or 'same'."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        page.wait_for_timeout(500)
+        if captcha_visible(page):
+            return "captcha"
+        if signature(page) != before or is_confirmation(page):
+            return "changed"
+    return "same"
+
+
+def _wait_for_change(page: Any, before: str, ctx: FlowContext) -> str:
+    """Wait while Vatsal acts in the window: 'confirmed', 'changed' (a new page) or 'timeout'."""
+    deadline = time.monotonic() + ctx.wait_seconds
+    while time.monotonic() < deadline:
+        if is_confirmation(page):
+            return "confirmed"
+        if signature(page) != before or ctx.go_on():
+            return "changed"
+        page.wait_for_timeout(int(ctx.poll_seconds * 1000))
+    return "timeout"
+
+
+def _hand_over(page: Any, ctx: FlowContext, message: str) -> str:
+    ctx.say(f"Paused for you: {message}")
+    return _wait_for_change(page, signature(page), ctx)
+
+
+def _dump(page: Any, n: int | str) -> None:
+    if DEBUG_DIR is None:
+        return
+    try:
+        (DEBUG_DIR / f"sf_page_{n}.html").write_text(page.content(), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _apply_link(page: Any) -> Optional[Any]:
+    for sel in ("a", "button", "[role=button]"):
+        try:
+            loc = page.main_frame.locator(sel, has_text=re.compile(r"^\s*apply( now)?\b", re.IGNORECASE))
+            for i in range(loc.count()):
+                if loc.nth(i).is_visible():
+                    return loc.nth(i)
+        except Exception:
+            continue
+    return None
+
+
+# --------------------------------------------------------------------------- the flow
+
+
+def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
+    out = FlowResult()
+    for n in range(1, MAX_PAGES + 1):
+        if _one_page(page, ctx, out, n):
+            return out
+    ctx.say(f"helper stopped after {MAX_PAGES} pages; finish the application in the window.")
+    return out
+
+
+def _one_page(page: Any, ctx: FlowContext, out: FlowResult, n: int) -> bool:
+    """Handle the page in front of helper. True when the flow is over (confirmed, or left to Vatsal for good)."""
+    _settle(page)
+    if is_confirmation(page):
+        out.reached_review = True
+        return True
+    if captcha_visible(page):
+        return _hand_over(page, ctx, "SuccessFactors is showing a CAPTCHA check. Solve it in the window; helper never "
+                                     "does (rule 6), and carries on when the page moves.") == "timeout"
+    stage = _stage(page)
+    _dump(page, n)
+    if stage == "posting":
+        return not _posting(page, ctx)
+    if stage == "sign_in":
+        return not _sign_in(page, ctx, out)
+    if stage == "create":
+        return not _create(page, ctx, out)
+    if stage == "passcode":
+        return not _passcode(page, ctx, out)
+    if stage == "form":
+        return _form(page, ctx, out)
+    return _hand_over(page, ctx, "helper doesn't recognise this SuccessFactors page. Go on to the application in the "
+                                 "window; helper carries on when the page moves.") == "timeout"
+
+
+def _posting(page: Any, ctx: FlowContext) -> bool:
+    for sel in ("#cookie-accept", "button#onetrust-accept-btn-handler"):  # the career site's cookie banner
+        for b in _visible(page, sel):
+            try:
+                b.click(timeout=3000)
+            except Exception:
+                pass
+    before = signature(page)
+    link = _apply_link(page)
+    pages = len(page.context.pages)
+    if link is None:
+        return _hand_over(page, ctx, "click Apply on the posting in the window.") != "timeout"
+    link.click(timeout=15000)
+    page.wait_for_timeout(1500)
+    if len(page.context.pages) > pages:  # opened in a new tab: helper keeps working in its own window
+        new = page.context.pages[-1]
+        url = new.url
+        new.close()
+        page.goto(url, wait_until="domcontentloaded")
+    return _moved(page, before) != "same" or _hand_over(page, ctx, "the posting's Apply button didn't open "
+                                                                   "SuccessFactors. Open it in the window.") != "timeout"
+
+
+def _type_secret(page: Any, selector: str, value: str) -> bool:
+    """The application login goes only into SuccessFactors' own pages."""
+    if not is_sf_host(page.url):
+        return False
+    boxes = _visible(page, selector)
+    if not boxes:
+        return False
+    boxes[0].fill(value)
+    return True
+
+
+def _sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
+    creds = ctx.credentials
+    if not (creds and creds.email and creds.password):
+        return _hand_over(page, ctx, "sign in to SuccessFactors in the window (no application login in .env).") \
+            != "timeout"
+    if not (ctx.has_account or {"created", "exists"} & out.done):
+        link = _visible(page, "a:has-text('Create an account')")
+        if link:  # no account known here: make one (one attempt)
+            out.done.add("create")
+            link[0].click(timeout=10000)
+            page.wait_for_timeout(1500)
+            return True
+    if "sign in" in out.done:  # never retried
+        return _hand_over(page, ctx, "SuccessFactors still asks you to sign in. Sign in in the window; helper "
+                                     "carries on when the page moves.") != "timeout"
+    out.done.add("sign in")
+    before = signature(page)
+    if not (_type_secret(page, "#username", creds.email) and _type_secret(page, "#password", creds.password)):
+        return _hand_over(page, ctx, "sign in to SuccessFactors in the window.") != "timeout"
+    buttons = _visible(page, "button:has-text('Sign In'), input[type=submit][value*='Sign']")
+    if not buttons:
+        return _hand_over(page, ctx, "click Sign In in the window.") != "timeout"
+    if checkbox_captcha(page):  # Grainger's sign-in (2026-12-04): the login is typed, the box and the click are his
+        return _hand_over(page, ctx, "SuccessFactors' sign-in has an \"I'm not a robot\" box. The login is typed in: "
+                                     "tick the box (and solve any picture check), then click Sign In. helper never "
+                                     "does (rule 6) and carries on when the page moves.") != "timeout"
+    buttons[0].click(timeout=10000)
+    if _moved(page, before) == "same":
+        errors = common.visible_errors(page.main_frame)
+        why = f" ({'; '.join(errors[:2])})" if errors else ""
+        return _hand_over(page, ctx, f"SuccessFactors didn't take the sign-in{why}. helper never retries it; sign in "
+                                     "in the window and it carries on.") != "timeout"
+    out.account = "signed in"
+    ctx.on_account("signed_in")
+    return True
+
+
+_ALREADY_RE = re.compile(r"(?i)\balready (exists|registered|in use)\b|\balready have an account\b|\bis already\b")
+
+
+def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
+    """SuccessFactors' Create an Account form with the application login (rule 8's exception, 2026-12-03)."""
+    creds = ctx.credentials
+    if not (creds and creds.email and creds.password) or "created" in out.done or not is_sf_host(page.url):
+        return _hand_over(page, ctx, "create the SuccessFactors account in the window.") != "timeout"
+    root = page.main_frame
+    profile = ctx.applicant or {}
+    for sel in ("#fbclc_userName", "#fbclc_emailConf"):
+        _type_secret(page, sel, creds.email)
+    for sel in ("#fbclc_pwd", "#fbclc_pwdConf"):
+        _type_secret(page, sel, creds.password)
+    first, last = profile.get("first", ""), profile.get("last", "")
+    if first and _visible(page, "#fbclc_fName"):
+        root.locator("#fbclc_fName").fill(first)
+    if last and _visible(page, "#fbclc_lName"):
+        root.locator("#fbclc_lName").fill(last)
+    country = profile.get("country") or "United States"
+    try:
+        if _visible(page, "#fbclc_country"):
+            root.locator("#fbclc_country").select_option(label=country)
+    except Exception:
+        pass
+    # who may see the profile: the widest choice (his keep_for_other_roles rule: yes to other roles)
+    prefs = _visible(page, "input[name=fbclc_searPref]")
+    if prefs:
+        common.tick(prefs[0])
+    _accept_privacy(page)
+    before = signature(page)
+    button = _visible(page, "#fbclc_createAccountButton")
+    if not button:
+        return _hand_over(page, ctx, "click Create Account in the window.") != "timeout"
+    out.done.add("created")  # one attempt, whatever happens
+    if checkbox_captcha(page):
+        return _hand_over(page, ctx, "SuccessFactors' Create an Account form has an \"I'm not a robot\" box. The form is "
+                                     "filled in: tick the box (and solve any picture check), then click Create Account. "
+                                     "helper never does (rule 6) and carries on when the page moves.") != "timeout"
+    button[0].click(timeout=10000)
+    if _moved(page, before) == "same":
+        text = _text(page)
+        if _ALREADY_RE.search(text):
+            out.done.add("exists")
+            link = _visible(page, "a:has-text('sign in'), a:has-text('Sign in'), a:has-text('Sign In')")
+            if link:
+                link[0].click(timeout=10000)
+                page.wait_for_timeout(1500)
+                return True
+        errors = common.visible_errors(root)
+        why = f" ({'; '.join(errors[:2])})" if errors else ""
+        return _hand_over(page, ctx, f"SuccessFactors didn't create the account{why}. Finish it in the window; helper "
+                                     "never retries it.") != "timeout"
+    out.account = "created"
+    ctx.on_account("created")
+    return True
+
+
+def _accept_privacy(page: Any) -> None:
+    """"Read and accept the data privacy statement": a dialog with Accept (Vatsal accepts these, 2026-11-28)."""
+    if "has been accepted" in _text(page):
+        return
+    link = _visible(page, "#dataPrivacyId")
+    if not link:
+        return
+    link[0].click(timeout=10000)
+    page.wait_for_timeout(1500)
+    for b in _visible(page, "button, input[type=button]"):
+        try:
+            label = (b.inner_text() or b.get_attribute("value") or "").strip()
+        except Exception:
+            continue
+        if re.fullmatch(r"(?i)accept|i accept|agree|i agree", label):
+            b.click(timeout=5000)
+            page.wait_for_timeout(800)
+            return
+
+
+_CONTINUE_RE = re.compile(r"(?i)^\s*(continue|verify|submit|next)\s*$")
+
+
+def _passcode(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
+    """The one-time passcode SuccessFactors emails for a new account, read from Gmail and typed in (once a run; a
+    second code page is Vatsal's)."""
+    if ctx.from_email is None or "emailed code" in out.done:
+        return _hand_over(page, ctx, "SuccessFactors emailed you a one-time passcode. Enter it in the window; helper "
+                                     "carries on when the page moves.") != "timeout"
+    out.done.add("emailed code")
+    ctx.say("SuccessFactors emailed a one-time passcode; helper is reading it from Gmail (up to 4 minutes).")
+    code = ctx.from_email("successfactors", time.time() - 300, urlparse(page.url).hostname or "")
+    if not code:
+        ctx.say("No passcode email came from this company's SuccessFactors site.")
+        return _hand_over(page, ctx, "enter the passcode SuccessFactors emailed you in the window.") != "timeout"
+    if not mailcodes.enter_code(page.main_frame, code):
+        return _hand_over(page, ctx, "helper couldn't type the passcode into SuccessFactors' box; enter it in the "
+                                     "window.") != "timeout"
+    before = signature(page)
+    for b in _visible(page, "button, input[type=submit], input[type=button], a[role=button]"):
+        try:
+            label = (b.inner_text() or b.get_attribute("value") or "").strip()
+        except Exception:
+            continue
+        if _CONTINUE_RE.match(label):
+            b.click(timeout=10000)
+            break
+    if _moved(page, before) == "same" and _stage(page) == "passcode":
+        return _hand_over(page, ctx, "SuccessFactors still asks for the passcode after helper typed it in; finish it "
+                                     "in the window.") != "timeout"
+    ctx.say("helper typed in the passcode SuccessFactors emailed (read from Gmail, never shown), and it was taken.")
+    return True
+
+
+# --------------------------------------------------------------------------- the application page
+
+_FIELDS_JS = r"""() => {
+  const vis = e => !!(e.offsetParent || e.getClientRects().length);
+  const txt = s => (s || '').replace(/\s+/g, ' ').trim();
+  const byIds = ids => txt((ids || '').split(/\s+/).filter(Boolean).map(i => (document.getElementById(i) || {}).innerText || '').join(' '));
+  const fieldBox = e => e.closest('.RCMFormField, .rcmFormQuestionElement');
+  const labelOf = e => {
+    let t = byIds(e.getAttribute('aria-labelledby'));
+    if (!t && e.hasAttribute('ui5-date-picker')) {  // a UI5 date picker: its own name, or the label of its box
+      const box = e.closest('.datePicker'); const l = box && box.id && document.querySelector(`label[for="${CSS.escape(box.id)}"]`);
+      t = txt((l && l.innerText) || e.getAttribute('accessible-name') || e.title || '');
+    }
+    if (!t && e.id) { const l = document.querySelector(`label[for="${CSS.escape(e.id)}"]`); if (l) t = txt(l.innerText); }
+    if (!t) { const b = fieldBox(e); const l = b && b.querySelector('label'); if (l) t = txt(l.innerText); }
+    if (!t) t = txt(e.getAttribute('aria-label') || e.title || '');
+    return t;
+  };
+  const heads = [...document.querySelectorAll('[id$="topBar"]')].map(h => [h, txt(h.innerText)]);
+  const sectionOf = e => { let s = ''; for (const [h, name] of heads) { if (h.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) s = name; } return s; };
+  document.querySelectorAll('[data-sf-key]').forEach(e => e.removeAttribute('data-sf-key'));
+  const out = []; const seen = {}; const done = new Set();
+  const add = (el, kind, extra) => {
+    if (!vis(el) || done.has(el)) return;
+    done.add(el);
+    let label = labelOf(el);
+    const box = fieldBox(el);
+    const required = /^\*/.test(label) || !!(box && box.querySelector('.requiredField')) || el.getAttribute('aria-required') === 'true';
+    label = label.replace(/^\*\s*/, '').trim();
+    const section = sectionOf(el);
+    const name = el.getAttribute('name') || '';
+    let key = (name && !/^\d/.test(name) ? name : 'lbl:' + label.toLowerCase().slice(0, 80)) + '@' + section;
+    seen[key] = (seen[key] || 0) + 1;
+    if (seen[key] > 1) key += '#' + seen[key];
+    el.setAttribute('data-sf-key', key);
+    out.push(Object.assign({key, kind, label, required, section, name, id: el.id || '',
+      value: kind === 'radio' ? '' : (el.value || ''), disabled: !!el.disabled}, extra || {}));
+  };
+  // one query, so the fields come in page order: a job's or a school's fields are read as one entry
+  // SuccessFactors' dates are UI5 web components (<ui5-date-picker-...>, the box inside their shadow DOM; Hyundai,
+  // 2026-12-04: the signature date and every job's From and End Date were missed)
+  document.querySelectorAll('[ui5-date-picker], input[placeholder="MM/DD/YYYY"], input[id$="_txtFld"], input[name^="VFLD"], textarea, input[id$="_input"], [role=radiogroup]').forEach(e => {
+    if (e.getAttribute('role') === 'radiogroup') {
+      const options = [...e.querySelectorAll('[role=radio]')].map(r => byIds(r.getAttribute('aria-labelledby')) || txt(r.innerText));
+      const checked = [...e.querySelectorAll('[role=radio]')].find(r => r.getAttribute('aria-checked') === 'true');
+      add(e, 'radio', {options, value: checked ? (byIds(checked.getAttribute('aria-labelledby')) || '') : ''});
+    } else if (e.hasAttribute('ui5-date-picker')) add(e, 'date', {value: e.getAttribute('value') || ''});
+    else if (e.getAttribute('placeholder') === 'MM/DD/YYYY' && !e.getRootNode().host) add(e, 'date');
+    else if (e.tagName === 'TEXTAREA') add(e, 'textarea');
+    else if (/_input$/.test(e.id)) {
+      const base = e.id.slice(0, -'_input'.length);
+      if (document.getElementById(base + '_selectButton')) add(e, 'select', {base});
+    } else add(e, 'text');
+  });
+  // a question SuccessFactors draws with no choices at all (Hyundai, 2026-12-03): the employer's broken setup
+  const broken = [...document.querySelectorAll('*')].filter(e => e.childElementCount === 0 && vis(e) && txt(e.innerText) === 'No answer options are available for this question.')
+    .map(e => { const b = e.closest('.RCMFormField, .rcmFormQuestionElement') || e.parentElement; const l = b && b.querySelector('label');
+                return txt(l ? l.innerText : '').replace(/^\*\s*/, ''); });
+  return {fields: out, broken};
+}"""
+
+# the jobs' section: Hyundai's "Employment History", Grainger's "Work Experience" (2026-12-04)
+_WORK_SECTIONS = ("Employment History", "Work Experience")
+_ROW_SECTIONS = _WORK_SECTIONS + ("Formal Education",)
+_SKIP_SECTIONS = ("My Documents", "Certifications/Licenses", "Language Skills") + _ROW_SECTIONS
+_EEO_RE = re.compile(r"(?i)\b(gender|race|ethnic|hispanic|latino|veteran|disabilit|sexual orientation|pronoun)")
+
+
+def _read(page: Any) -> dict[str, Any]:
+    try:
+        return dict(page.main_frame.evaluate(_FIELDS_JS))
+    except Exception:
+        return {"fields": [], "broken": []}
+
+
+def _expand(page: Any) -> None:
+    for link in _visible(page, "a:has-text('Expand all sections')"):
+        try:
+            link.click(timeout=5000)
+            page.wait_for_timeout(1500)
+        except Exception:
+            pass
+
+
+def _el(page: Any, key: str) -> Any:
+    return page.main_frame.locator(f"[data-sf-key={json.dumps(key)}]").first
+
+
+def _list_options(page: Any, field: dict[str, Any]) -> list[str]:
+    """A dropdown's choices: its list opens with its button (and the page's list is read through aria-controls)."""
+    js = r"""(id) => { const e = document.getElementById(id); const ctl = e && e.getAttribute('aria-controls');
+      let list = ctl && document.getElementById(ctl);
+      const items = list ? [...list.querySelectorAll('li, [role=option]')] : [];
+      return items.filter(i => i.offsetParent || i.getClientRects().length).map(i => (i.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean); }"""
+    options: list[str] = []
+    for attempt in range(2):  # a list still closing from the last pick can swallow the click (Grainger, 2026-12-04)
+        try:
+            page.main_frame.locator(f"[id={json.dumps(field['base'] + '_selectButton')}]").click(timeout=5000)
+            page.wait_for_timeout(900)
+            options = list(page.main_frame.evaluate(js, field["id"]))
+            if not options:  # no aria-controls: the list that just opened
+                options = list(page.main_frame.evaluate(r"""() => [...document.querySelectorAll('ul[role=listbox] li, [role=listbox] [role=option]')]
+                  .filter(i => i.offsetParent).map(i => (i.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean)"""))
+        except Exception:
+            options = []
+        finally:
+            try:
+                page.keyboard.press("Escape")
+            except Exception:
+                pass
+            page.wait_for_timeout(300)
+        if options:
+            break
+        page.wait_for_timeout(700)
+    return [o for o in dict.fromkeys(options) if o.lower() != "no selection"]
+
+
+def _pick(page: Any, field: dict[str, Any], option: str, search: Optional[str] = None) -> bool:
+    """Choose an option in a SuccessFactors dropdown (typing `search` first when its list is long)."""
+    target = " ".join(option.lower().split())
+    item_js = r"""([id, want]) => { const e = document.getElementById(id); const ctl = e && e.getAttribute('aria-controls');
+      const scope = (ctl && document.getElementById(ctl)) || document;
+      const items = [...scope.querySelectorAll('li, [role=option]')].filter(i => i.offsetParent || i.getClientRects().length);
+      const hit = items.find(i => (i.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase() === want);
+      if (!hit) return false; hit.setAttribute('data-sf-pick', '1'); return true; }"""
+    root = page.main_frame
+    clear = "() => document.querySelectorAll('[data-sf-pick]').forEach(e => e.removeAttribute('data-sf-pick'))"
+    # two tries: right after a pick, a list still closing swallowed the next dropdown's click, so every other answer
+    # on Grainger's page didn't take (2026-12-04)
+    for attempt in range(2):
+        try:
+            if attempt:
+                field = _current_fields(page).get(field.get("key", ""), field)  # the page may have redrawn
+            box = root.locator(f"[id={json.dumps(field['id'])}]")
+            if box.is_disabled():
+                return False
+            if search:
+                box.click(timeout=5000)
+                box.fill("")
+                box.press_sequentially(search, delay=60)
+                page.wait_for_timeout(1200)
+            else:
+                root.locator(f"[id={json.dumps(field['base'] + '_selectButton')}]").click(timeout=5000)
+                page.wait_for_timeout(500)
+            deadline = time.monotonic() + 3
+            found = False
+            while True:
+                root.evaluate(clear)
+                if root.evaluate(item_js, [field["id"], target]):
+                    found = True
+                    break
+                if time.monotonic() >= deadline:
+                    break
+                page.wait_for_timeout(300)
+            if not found:
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(700)
+                continue
+            root.locator("[data-sf-pick='1']").first.click(timeout=5000)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if " ".join(box.input_value(timeout=2000).lower().split()) == target:
+                    page.wait_for_timeout(300)
+                    return True
+                page.wait_for_timeout(300)
+        except Exception:
+            page.wait_for_timeout(700)
+    return False
+
+
+def _choose_radio(page: Any, key: str, option: str) -> bool:
+    js = r"""([key, want]) => { const g = document.querySelector(`[data-sf-key="${CSS.escape(key)}"]`); if (!g) return null;
+      const txt = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      for (const r of g.querySelectorAll('[role=radio]')) {
+        const by = (r.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => (document.getElementById(i) || {}).innerText || '').join(' ');
+        if (txt(by || r.innerText) === want) { const click = document.getElementById(r.id.replace(/_anchor$/, '_radio')) || r;
+          click.setAttribute('data-sf-pick', '1'); return r.id; } }
+      return null; }"""
+    root = page.main_frame
+    try:
+        root.evaluate("() => document.querySelectorAll('[data-sf-pick]').forEach(e => e.removeAttribute('data-sf-pick'))")
+        rid = root.evaluate(js, [key, " ".join(option.lower().split())])
+        if not rid:
+            return False
+        root.locator("[data-sf-pick='1']").first.click(timeout=5000)
+        page.wait_for_timeout(500)
+        return root.locator(f"[id={json.dumps(rid)}]").get_attribute("aria-checked") == "true"
+    except Exception:
+        return False
+
+
+def _type(page: Any, key: str, value: str, slow: bool = False) -> bool:
+    el = _el(page, key)
+    try:
+        inner = el.locator("input")  # a UI5 date picker's own box, inside its shadow DOM (locators reach it)
+        box = inner.first if inner.count() else el
+        if slow:  # SuccessFactors' date box keeps only typed keys
+            box.click(timeout=5000)
+            box.fill("")
+            box.press_sequentially(value, delay=50)
+            box.press("Tab")
+        else:
+            box.fill(value)
+        return box.input_value() == value
+    except Exception:
+        return False
+
+
+def _questions(page: Any) -> tuple[list[FormQuestion], dict[str, dict[str, Any]], list[str]]:
+    """The application's own questions (not the job and school rows, which come from the resume and profile)."""
+    seen = _read(page)
+    fields: dict[str, dict[str, Any]] = {}
+    questions: list[FormQuestion] = []
+    for f in seen.get("fields", []):
+        if f["section"] in _SKIP_SECTIONS or not f["label"] or f.get("disabled"):
+            continue
+        options = list(f.get("options") or [])
+        if f["kind"] == "select":
+            options = _list_options(page, _current_fields(page).get(f["key"], f))
+            if not options:  # "No answer options are available": nothing to choose
+                continue
+        fields["sf:" + f["key"]] = f
+        questions.append(FormQuestion(
+            label=f["label"], field_name="sf:" + f["key"],
+            type={"select": "select", "radio": "radio", "textarea": "textarea", "date": "date"}.get(f["kind"], "text"),
+            required=bool(f["required"]), options=options, section="eeoc" if _EEO_RE.search(f["label"]) else "questions",
+            searchable=f["kind"] == "select" and len(options) >= 90))
+    return questions, fields, [b for b in seen.get("broken", []) if b]
+
+
+def _fill(page: Any, answers: list[Any], fields: dict[str, dict[str, Any]], ctx: FlowContext) -> list[common.FieldResult]:
+    results: list[common.FieldResult] = []
+    _read(page)  # tag the fields again: an upload or a pick redraws the page
+    for a in answers:
+        if a.kind in ("skip", "unknown") or a.value is None or a.field not in fields:
+            continue
+        f = fields[a.field]
+        key = f["key"]
+        current = _current_fields(page).get(key)
+        if current is None:
+            results.append(common.FieldResult(a.field, a.label, False, a.value, "not found"))
+            continue
+        if f["kind"] == "select":
+            if a.searchable and a.value not in (a.options or []):  # past the entries a long list shows: search
+                ok = _pick(page, current, a.value, search=a.value[:24])
+            else:
+                ok = _pick(page, current, a.value) or (a.searchable and _pick(page, current, a.value,
+                                                                              search=a.value[:24]))
+        elif f["kind"] == "radio":
+            ok = _choose_radio(page, key, a.value)
+        elif f["kind"] == "date":
+            ok = _type(page, key, a.value, slow=True)
+        else:
+            ok = _type(page, key, a.value)
+        results.append(common.FieldResult(a.field, a.label, ok, a.value, "" if ok else "not taken"))
+        ctx.pause()
+    return results
+
+
+def _current_fields(page: Any) -> dict[str, dict[str, Any]]:
+    return {f["key"]: f for f in _read(page).get("fields", [])}
+
+
+# --------------------------------------------------------------------------- documents and the resume's rows
+
+_UPLOADED_JS = r"""() => { const t = document.body.innerText;
+  const part = (a, b) => { const i = t.indexOf(a); if (i < 0) return ''; const j = b ? t.indexOf(b, i + a.length) : -1; return t.slice(i, j > i ? j : i + 400); };
+  return {resume: /Download document|Delete document/.test(part('Resume/CV', 'Cover Letter')),
+          cover: /Download document|Delete document/.test(part('Cover Letter', 'Additional Document'))}; }"""
+
+
+def _upload_documents(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
+    results: list[common.FieldResult] = []
+    letter = ctx.resume_pdf.with_name(ctx.resume_pdf.name.replace("_Resume", "_CoverLetter"))
+    for kind, label, path in (("resume", "Resume/CV", ctx.resume_pdf), ("cover", "Cover Letter", letter)):
+        try:
+            done = dict(page.main_frame.evaluate(_UPLOADED_JS)).get(kind)
+        except Exception:
+            done = False
+        if done:
+            continue
+        if not path.is_file():
+            results.append(common.FieldResult(f"sf:{kind}", label, False, path.name, "file missing"))
+            continue
+        ok = _upload(page, label, path)
+        if ok is None and kind == "cover":  # the form has no box for a letter: Grainger's asks for the resume only
+            continue
+        results.append(common.FieldResult(f"sf:{kind}", label, bool(ok), path.name, "" if ok else
+                                          ("no box for it on the page" if ok is None else "upload failed")))
+    return results
+
+
+_ATTACH_JS = r"""(label) => { const icons = [...document.querySelectorAll('[id$="_attachIcon"]')];
+  const txt = s => (s || '').replace(/\s+/g, ' ').trim();
+  for (const i of icons) { const near = txt((i.closest('div') || i).parentElement ? (i.closest('div').parentElement || i).innerText : '');
+    const want = label === 'Resume/CV' ? /Upload a Resume/i : /Attach a Cover Letter/i;
+    if (want.test(near) || want.test(txt(i.innerText) + ' ' + txt(i.getAttribute('aria-label')))) { i.setAttribute('data-sf-attach', '1'); return true; } }
+  return false; }"""
+
+
+def _upload(page: Any, label: str, path: Path) -> Optional[bool]:
+    """True when the file is up, False when the upload failed, None when the page has no box for it."""
+    root = page.main_frame
+    try:
+        root.evaluate("() => document.querySelectorAll('[data-sf-attach]').forEach(e => e.removeAttribute('data-sf-attach'))")
+        if not root.evaluate(_ATTACH_JS, label):
+            return None
+        before = root.locator("input[type=file]").count()
+        root.locator("[data-sf-attach='1']").first.click(timeout=5000)
+        page.wait_for_timeout(1200)
+        inputs = root.locator("input[type=file]")
+        if inputs.count() == 0:
+            return False
+        inputs.nth(inputs.count() - 1 if inputs.count() > before else 0).set_input_files(str(path))
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            page.wait_for_timeout(1000)
+            if path.name in _text(page, 20000):
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def _country(location: Optional[str]) -> Optional[str]:
+    parts = [p.strip() for p in (location or "").split(",") if p.strip()]
+    if len(parts) >= 2 and re.fullmatch(r"[A-Z]{2}", parts[-1]):
+        return "United States"
+    return parts[-1] if len(parts) >= 2 else None
+
+
+def _rows(fields: list[dict[str, Any]], section: str) -> list[list[dict[str, Any]]]:
+    """A section's entries: a field whose label is already in the current entry starts the next one."""
+    rows: list[list[dict[str, Any]]] = []
+    for f in fields:
+        if f["section"] != section:
+            continue
+        if not rows or any(g["label"] == f["label"] for g in rows[-1]):
+            rows.append([])
+        rows[-1].append(f)
+    return rows
+
+
+def _field(row: list[dict[str, Any]], pattern: str) -> Optional[dict[str, Any]]:
+    return next((f for f in row if re.search(pattern, f["label"], re.IGNORECASE)), None)
+
+
+def _add_row(page: Any, section: str) -> bool:
+    """The section's Add button (the one after its heading)."""
+    js = r"""(section) => { const heads = [...document.querySelectorAll('[id$="topBar"]')];
+      const h = heads.find(x => (x.innerText || '').trim() === section); if (!h) return false;
+      const next = heads[heads.indexOf(h) + 1];
+      const adds = [...document.querySelectorAll('[id$="_addRowBtn"]')].filter(a =>
+        (h.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING) && (!next || (a.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING)));
+      if (!adds.length) return false; adds[0].setAttribute('data-sf-add', '1'); return true; }"""
+    try:
+        page.main_frame.evaluate("() => document.querySelectorAll('[data-sf-add]').forEach(e => e.removeAttribute('data-sf-add'))")
+        if not page.main_frame.evaluate(js, section):
+            return False
+        page.main_frame.locator("[data-sf-add='1']").first.click(timeout=5000)
+        page.wait_for_timeout(1500)
+        return True
+    except Exception:
+        return False
+
+
+def _same(a: str, b: str) -> bool:
+    x, y = " ".join((a or "").lower().split()), " ".join((b or "").lower().split())
+    return bool(x and y and (x in y or y in x))
+
+
+def _set_text(page: Any, field: Optional[dict[str, Any]], value: Optional[str], results: list[Any], label: str,
+              overwrite: bool = False) -> None:
+    if field is None or not value or (field.get("value") and not overwrite):
+        return
+    ok = _type(page, field["key"], value)
+    results.append(common.FieldResult(f"sf:{field['key']}", label, ok, value, "" if ok else "not taken"))
+
+
+def _set_pick(page: Any, field: Optional[dict[str, Any]], value: Optional[str], results: list[Any], label: str,
+              search: Optional[str] = None) -> bool:
+    if field is None or not value:
+        return False
+    current = _current_fields(page).get(field["key"], field)
+    if " ".join((current.get("value") or "").lower().split()) == " ".join(value.lower().split()):
+        return True
+    ok = _pick(page, current, value) or bool(search and _pick(page, current, value, search=search))
+    results.append(common.FieldResult(f"sf:{field['key']}", label, ok, value, "" if ok else "not taken"))
+    return ok
+
+
+_OTHER_SCHOOL = r"^if you select .?others"  # the box for a school the list doesn't have (not School's own label)
+_SCHOOL_WORDS = {"university", "college", "institute", "of", "the", "school", "and", "at", "state"}
+
+
+def _sections(page: Any) -> list[str]:
+    try:
+        return list(page.main_frame.evaluate(
+            "() => [...document.querySelectorAll('[id$=\"topBar\"]')].map(h => (h.innerText || '').trim())"))
+    except Exception:
+        return []
+
+
+def _fill_work(page: Any, ctx: FlowContext) -> list[Any]:
+    results: list[Any] = []
+    heads = _sections(page)
+    section = next((s for s in _WORK_SECTIONS if s in heads), None)
+    if section is None:  # no jobs section on this application
+        return results
+    for entry in ctx.work:
+        rows = _rows(_read(page).get("fields", []), section)
+        row = next((r for r in rows if _same((_field(r, r"company") or {}).get("value", ""), entry.company)), None)
+        if row is None:
+            row = next((r for r in rows if not (_field(r, r"company") or {}).get("value")), None)
+        if row is None and _add_row(page, section):
+            rows = _rows(_read(page).get("fields", []), section)
+            row = next((r for r in rows if not (_field(r, r"company") or {}).get("value")), None)
+        if row is None:
+            results.append(common.FieldResult("sf:work", entry.company, False, entry.title, "no row for it"))
+            continue
+        _set_text(page, _field(row, r"company"), entry.company, results, "Company Name")
+        _set_text(page, _field(row, r"title"), entry.title, results, "Job Title")
+        _set_pick(page, _field(row, r"location"), _country(entry.location), results, "Job Location")
+        _set_pick(page, _field(row, r"current"), "Yes" if entry.current else "No", results, "Is this current position?")
+        for f in row:  # dates, when the company asks for them
+            when = None
+            if f["kind"] == "date" and re.search(r"(?i)\b(start|from|begin)", f["label"]):
+                when = entry.start
+            elif f["kind"] == "date" and not entry.current and re.search(r"(?i)\b(end|to)\b", f["label"]):
+                when = entry.end
+            if when is not None and not f.get("value"):
+                text = f"{when.month:02d}/01/{when.year}"
+                ok = _type(page, f["key"], text, slow=True)
+                results.append(common.FieldResult(f"sf:{f['key']}", f["label"], ok, text, "" if ok else "not taken"))
+    return results
+
+
+def _level(degree: str, options: list[str]) -> Optional[str]:
+    for pattern, want in ((r"\bmaster", r"\bmaster"), (r"\bbachelor|\bb\.?\s?(e|s|a|tech)\b", r"\bbachelor"),
+                          (r"\bph\.?\s?d|\bdoctor", r"\bph\.?\s?d|\bdoctor"), (r"\bassociate", r"\bassociate")):
+        if re.search(pattern, degree or "", re.IGNORECASE):
+            return next((o for o in options if re.search(want, o, re.IGNORECASE)), None)
+    return None
+
+
+def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
+    results: list[Any] = []
+    done: set[int] = set()
+    for entry in ctx.schools:
+        rows = _rows(_read(page).get("fields", []), "Formal Education")
+
+        def school_of(r: list[dict[str, Any]]) -> str:
+            return (_field(r, r"^school") or {}).get("value", "") or (_field(r, _OTHER_SCHOOL) or {}).get("value", "")
+
+        pick = next((i for i, r in enumerate(rows) if i not in done and _same(school_of(r), entry.school)), None)
+        if pick is None:
+            pick = next((i for i, r in enumerate(rows) if i not in done and not school_of(r)), None)
+        if pick is None and _add_row(page, "Formal Education"):
+            rows = _rows(_read(page).get("fields", []), "Formal Education")
+            pick = next((i for i, r in enumerate(rows) if i not in done and not school_of(r)), None)
+        if pick is None:
+            results.append(common.FieldResult("sf:school", entry.school, False, entry.degree, "no row for it"))
+            continue
+        done.add(pick)
+        row = rows[pick]
+        finished = entry.end is not None and (entry.end.year, entry.end.month) <= (date.today().year, date.today().month)
+        if entry.end:
+            _set_text(page, _field(row, r"graduation year"), str(entry.end.year), results, "Graduation Year", True)
+        # Hyundai's "Education Level"; Grainger's "What is the highest level of education you have completed, if
+        # any?" asked in each school's row, so each row gets its own degree, with Degree Completed beside it
+        level = _field(row, r"education level|highest level of education")
+        if level is not None:
+            _set_pick(page, level, _level(entry.degree, _list_options(page, _current_fields(page).get(level["key"], level))),
+                      results, "Education Level")
+        _set_pick(page, _field(row, r"^location"), _country(getattr(entry, "location", None)), results, "Location")
+        page.wait_for_timeout(800)
+        school = _field(row, r"^school")
+        if school is not None and not school_of(row):
+            if school["kind"] != "select":  # a plain box (Grainger, 2026-12-04)
+                _set_text(page, school, entry.school, results, "School")
+            else:
+                words = [w for w in re.findall(r"[A-Za-z]+", entry.school) if w.lower() not in _SCHOOL_WORDS]
+                search = max(words, key=len) if words else entry.school
+                if not _set_pick(page, school, entry.school, [], "School", search=search):
+                    if _set_pick(page, school, "Others", results, "School", search="Other"):
+                        _set_text(page, _field(row, _OTHER_SCHOOL), entry.school, results, "School name")
+                else:
+                    results.append(common.FieldResult(f"sf:{school['key']}", "School", True, entry.school))
+        major = _field(row, r"major|area of study")
+        if major is not None and major["kind"] == "select" and entry.field_of_study:
+            # a list of majors (Grainger): one without Computer Engineering takes Computer Science (Vatsal, 2026-12-02)
+            wants = [entry.field_of_study] + (["Computer Science"] if re.search(
+                r"(?i)\bcomputer engineering\b", entry.field_of_study) else [])
+            took = next((w for w in wants if _set_pick(page, major, w, [], "Major", search=w[:24])), None)
+            results.append(common.FieldResult(f"sf:{major['key']}", "Major", took is not None, took or entry.field_of_study,
+                                              "" if took else "not in the list"))
+        else:
+            _set_text(page, major, entry.field_of_study, results, "Major", True)
+        _set_pick(page, _field(row, r"^status"), "Completed" if finished else "In Progress", results, "Status")
+        _set_pick(page, _field(row, r"^degree completed"), "Yes" if finished else "No", results, "Degree Completed")
+    return results
+
+
+# --------------------------------------------------------------------------- the form, start to the Apply button
+
+
+def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
+    """Fill the application page and stop at Apply. True when the flow is over."""
+    _expand(page)
+    out.results += _upload_documents(page, ctx)
+    _expand(page)
+    out.results += _fill_work(page, ctx)
+    out.results += _fill_schools(page, ctx)
+    before = signature(page)
+    questions, fields, broken = _questions(page)
+    answers = ctx.plan(questions) if questions else []
+    if answers:
+        ctx.ask_claude(answers, lambda: signature(page) != before)
+        out.results += _fill(page, answers, fields, ctx)
+        out.answers += answers
+    # questions that show up after the first answers (a "Yes" that opens a follow-up)
+    more, more_fields, broken = _questions(page)
+    new = [q for q in more if q.field_name not in fields]
+    if new:
+        extra = ctx.plan(new)
+        if extra:
+            ctx.ask_claude(extra, lambda: signature(page) != before)
+            out.results += _fill(page, extra, more_fields, ctx)
+            out.answers += extra
+            answers += extra
+    saved = _save_draft(page)
+    out.reached_review = True
+    missing = [a.label for a in answers if a.required and (a.kind == "unknown" or a.value is None)]
+    failed = [r.label for r in out.results if not r.ok]
+    note = ""
+    if broken:
+        note += (f" {ctx.company}'s form has required question(s) with no answer options, so it can't be sent until "
+                 "they fix it: " + "; ".join(dict.fromkeys(broken)) + ".")
+    if missing:
+        note += " Answer these first: " + "; ".join(missing[:6]) + "."
+    if failed:
+        note += " helper couldn't finish: " + "; ".join(dict.fromkeys(failed[:6])) + "."
+    if saved:
+        note += " The draft is saved."
+    ctx.say("helper stops here: review the application in the window and click 'Apply' yourself (helper never clicks "
+            f"Apply on SuccessFactors yet).{note}")
+    return _wait_at_apply(page, ctx) != "changed"
+
+
+def _save_draft(page: Any) -> bool:
+    save = _visible(page, '[id$="_saveBtn"]')
+    if not save:
+        return False
+    try:
+        save[0].click(timeout=10000)
+    except Exception:
+        return False
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        page.wait_for_timeout(800)
+        if re.search(r"(?i)draft application was saved", _text(page, 3000)):
+            return True
+    return False
+
+
+def _wait_at_apply(page: Any, ctx: FlowContext) -> str:
+    """At Apply, Vatsal reviews and applies: 'confirmed', 'changed' (he left the page) or 'timeout'."""
+    path = urlparse(page.url).path
+    deadline = time.monotonic() + ctx.wait_seconds
+    while time.monotonic() < deadline:
+        if is_confirmation(page):
+            return "confirmed"
+        if ctx.go_on():
+            return "changed"
+        if urlparse(page.url).path != path and _stage(page) != "form":
+            page.wait_for_timeout(2000)
+            return "confirmed" if is_confirmation(page) else "changed"
+        page.wait_for_timeout(int(ctx.poll_seconds * 1000))
+    return "timeout"

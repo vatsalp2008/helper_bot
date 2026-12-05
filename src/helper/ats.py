@@ -39,6 +39,8 @@ def detect_ats(url: Optional[str]) -> str:
             return name
     if re.match(r"(?i)/hcmUI/CandidateExperience/", urlparse(url).path or ""):
         return "oracle"  # Oracle Candidate Experience on a company's own domain (Dell, 2026-11-23)
+    if re.search(r"(?i)(^|&)ats=successfactors(&|$)", urlparse(url).query or ""):
+        return "successfactors"  # a company career site Simplify tags as applying on SuccessFactors (Hyundai, 2026-12-03)
     return "unknown"
 
 

@@ -149,6 +149,8 @@ class FlowContext:  # the same shape as Workday's, so apply.py drives both
     # apply.py passes it to both adapters (Workday's sign-in-first memory); iCIMS has no use for it yet. Missing here,
     # every iCIMS fill crashed before opening (Constellation, 2026-11-18).
     on_account: Callable[[str], None] = lambda kind: None
+    # first and last name and country for a site's create-account form (SuccessFactors, 2026-12-03)
+    applicant: dict[str, str] = field(default_factory=dict)
 
 
 def app_frame(page: Any) -> Optional[Any]:

@@ -651,7 +651,7 @@ Python, Java, TypeScript, JavaScript, Swift, Kotlin, C++, C, Rust, Go, Ruby, **C
 **Note:** C# and PowerShell are confirmed genuine hands-on skills, not yet tied to a specific master-list project entry. Rust now appears in two places (Seattle Transit + spiceai contribution). Go appears via E-commerce Platform's Notification service. Ruby appears via the chef/chef open-source contribution.
 
 ### Frontend Development
-React, Next.js, Angular (confirmed real for at least one application — verify current status before reuse), Vue.js (confirmed real for the PathAI application), Django (confirmed real for the PathAI application), GitLab CI (confirmed real for the PathAI application), Vite, Zustand, Three.js, Tailwind CSS, D3.js, Recharts, Material-UI, shadcn/ui, SwiftUI
+React, Next.js, Angular (confirmed real for at least one application — verify current status before reuse), Vue.js (confirmed real for the PathAI application), Django (confirmed real for the PathAI application), GitLab CI (confirmed real for the PathAI application), Vite, Zustand, Three.js, **HTML (new)**, Tailwind CSS, D3.js, Recharts, Material-UI, shadcn/ui, SwiftUI
 
 ### Mobile Development (iOS)
 Swift 5.9, SwiftUI, UIKit (interactive animations/gesture-driven transitions), Vision Framework, Core ML, Core Data, AVFoundation, Combine, WeatherKit, CryptoKit, PhotosUI, UserNotifications, WebSocket, gRPC
@@ -682,7 +682,9 @@ Microservices, Kafka, Event-Driven Architecture, Saga Pattern, Docker, Kubernete
 AWS, Google Cloud (including BigQuery), Azure (Cosmos DB), Vercel, Fly.io, Docker, Kubernetes, Terraform, CI/CD, GitHub Actions
 
 ### Data Science & Visualization
-Pandas, NumPy, Apache Spark, Matplotlib, Seaborn, Folium, Arcade, Tableau, Power BI, D3.js (geographic/choropleth mapping), Recharts
+Pandas, NumPy, Apache Spark, Matplotlib, Seaborn, Folium, Arcade, Tableau, Power BI, **Excel (new)**, D3.js (geographic/choropleth mapping), Recharts
+
+**Note:** HTML and Excel are confirmed genuine hands-on skills (Vatsal, 2026-12-03), not yet tied to a specific master-list project entry, like C# and PowerShell.
 
 ### Public Data & Policy Analytics
 U.S. Census Bureau, Statistics Canada, BLS, BEA, Bank of Canada, Federal Register — public-data-only pipelines for trade/tariff/economic policy analysis (PNWER)

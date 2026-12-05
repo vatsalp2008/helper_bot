@@ -404,13 +404,29 @@ def _hand_over(page: Any, ctx: FlowContext, message: str) -> str:
     return _wait_for_change(page, signature(page), ctx)
 
 
-def _dump(page: Any, n: int) -> None:
+def _dump(page: Any, n: int | str) -> None:
     if DEBUG_DIR is None:
         return
     try:
         (DEBUG_DIR / f"oracle_page_{n}.html").write_text(page.content(), encoding="utf-8")
     except Exception:
         pass
+
+
+PAGINATION_WAIT_MS = 6000
+_QUICK_MANUAL = "a.quick-apply-flow__manually--link"  # "Let's make this quick": fill it out by hand
+
+
+def _pagination(page: Any) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+    """The page's Submit and Next buttons. With neither showing, helper gives Oracle a few seconds to draw them again
+    (Staples, 2026-12-02: "couldn't find a Next button" after filling a page whose Submit was there before)."""
+    waited = 0
+    while True:
+        submit, nxt = _button(page, _SUBMIT_RE), _button(page, _NEXT_RE)
+        if submit is not None or nxt is not None or waited >= PAGINATION_WAIT_MS or _visible(page, _QUICK_MANUAL):
+            return submit, nxt
+        page.wait_for_timeout(500)
+        waited += 500
 
 
 # --------------------------------------------------------------------------- the flow
@@ -532,8 +548,7 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
     out.results += _fill_history(page, ctx)
     answers += _fill_new_fields(page, ctx, out, {q.field_name for q in found}, before)
     missing = [a for a in answers if a.required and (a.kind == "unknown" or a.value is None) and a.type != "file"]
-    submit = _button(page, _SUBMIT_RE)
-    nxt = _button(page, _NEXT_RE)
+    submit, nxt = _pagination(page)
     if submit is not None and nxt is None:
         out.reached_review = True
         note = (" Answer these first: " + "; ".join(a.label for a in missing[:6]) + ".") if missing else ""
@@ -559,7 +574,7 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
     if nxt is None:
         # Oracle's "Let's make this quick" (WM, 2026-12-01): a resume import, Indeed, or a link to fill the form by
         # hand, and no Next button. helper fills it by hand, as on every other Oracle site
-        manual = page.locator("a.quick-apply-flow__manually--link")
+        manual = page.locator(_QUICK_MANUAL)
         try:
             if manual.count() and manual.first.is_visible():
                 manual.first.click()
@@ -567,7 +582,10 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
                     return True
         except Exception:
             pass
-        return _hand_over(page, ctx, "helper couldn't find a Next button on this page. Go on in the window.") \
+        _dump(page, "stuck")  # the page as helper saw it, for tuning
+        entry = (" An Experience or Education entry is still open (helper couldn't save it); save or cancel it first."
+                 if _open_form(page) else "")
+        return _hand_over(page, ctx, f"helper couldn't find a Next button on this page.{entry} Go on in the window.") \
             == "changed"
     if not _click(page, nxt):
         return _hand_over(page, ctx, "Oracle's Next button stays disabled (a box to tick first?). Tick it and click "

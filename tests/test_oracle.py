@@ -465,6 +465,29 @@ def test_the_page_is_read_once_oracle_has_drawn_it(page: Any, tmp_path: Path) ->
     assert result.reached_review and not any("couldn't find a Next button" in s for s in said), said
 
 
+def test_a_submit_button_oracle_draws_again_is_waited_for(page: Any, tmp_path: Path) -> None:
+    # Staples (2026-12-02): "couldn't find a Next button" after filling a page whose Submit was there before
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    page.goto(POSTING + "/apply/email#blink")
+    result = oracle.run_flow(page, flow(said, pdf))
+    assert result.reached_review and not any("couldn't find a Next button" in s for s in said), said
+    assert any("click 'Submit' yourself" in s for s in said), said
+
+
+def test_a_page_with_no_way_on_is_saved_for_tuning(page: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    monkeypatch.setattr(oracle, "DEBUG_DIR", tmp_path)
+    monkeypatch.setattr(oracle, "PAGINATION_WAIT_MS", 1000)
+    page.goto(POSTING + "/apply/email#no-submit")
+    result = oracle.run_flow(page, flow(said, pdf))
+    assert not result.reached_review and any("couldn't find a Next button" in s for s in said), said
+    assert "Review and Submit" in (tmp_path / "oracle_page_stuck.html").read_text(encoding="utf-8")
+
+
 def test_a_site_named_for_a_division_takes_the_posting_s_own_employer_name() -> None:
     # Honeywell (2026-11-20): its Oracle site is "Aerospace", so the runs, tracker and list said "Aerospace", and the
     # earlier-applications note matched GE Aerospace and Heart Aerospace

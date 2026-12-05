@@ -10,7 +10,7 @@ experience:
   kalini_ml:
     location: Mumbai, India        # confirmed by Vatsal (same employer)
   event_assistant:
-    location: null                 # set before using --include-experience
+    location: Seattle, WA          # the master list's "Northeastern University, Seattle Campus" (2026-12-03)
   student_proctor:
     location: null                 # set before using --include-experience
   baps:

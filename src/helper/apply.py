@@ -46,7 +46,8 @@ ANSWER_RULES = [
 ]
 
 
-MULTI_PAGE = {"workday": "Workday", "icims": "iCIMS", "oracle": "Oracle"}  # questions appear page by page
+MULTI_PAGE = {"workday": "Workday", "icims": "iCIMS", "oracle": "Oracle",  # questions appear page by page
+              "successfactors": "SuccessFactors"}
 
 
 def fetch_job(url: str, jd_text: Optional[str] = None, purpose: str = "apply") -> Job:
@@ -56,7 +57,7 @@ def fetch_job(url: str, jd_text: Optional[str] = None, purpose: str = "apply") -
     url = clean_url(url)
     job: Job = adapter_for(url, purpose).fetch_job(url)
     if job.apply_url and job.ats != "icims":  # a company page whose Apply button leads to iCIMS, Taleo...
-        from .adapters import MANUAL, icims, manual_stop
+        from .adapters import MANUAL, icims, manual_stop, successfactors
         from .ats import detect_ats
 
         site = MANUAL.get(detect_ats(job.apply_url))
@@ -64,6 +65,9 @@ def fetch_job(url: str, jd_text: Optional[str] = None, purpose: str = "apply") -
             raise manual_stop(site, url)
         if icims.parse_ref(job.apply_url):  # Jibe pages apply on iCIMS: that's the form helper fills
             job = job.model_copy(update={"ats": "icims"})
+        elif job.ats != "successfactors" and successfactors.is_sf_host(job.apply_url):
+            # a company career site whose Apply goes to SuccessFactors (2026-12-03): that's the form helper fills
+            job = job.model_copy(update={"ats": "successfactors"})
     if jd_text:  # rule 12: a job description Vatsal gave is used as is
         job = job.model_copy(update={"description_text": jd_text, "description_html": None})
     return job
@@ -426,10 +430,17 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
         if job.ats == "icims":
             return FillOutcome("dry_run", f"Would fill {job.apply_url or job.url} page by page: sign in or create the "
                                           "iCIMS account, then every application page, stopping at the Submit button.")
+        if job.ats == "successfactors":
+            return FillOutcome("dry_run", f"Would open {job.url or job.apply_url}, click Apply, sign in or create the "
+                                          "SuccessFactors account (its emailed passcode read from Gmail), then fill the "
+                                          "application page and stop at Apply.")
         return FillOutcome("dry_run", f"Would fill {job.apply_url or job.url} with:\n{format_plan(plan)}")
     if not pdf.is_file():
         raise HelperError(f"the resume PDF is missing: {rel(paths, pdf)}")
-    adapter = adapter_for(job.apply_url if job.ats == "icims" and job.apply_url else job.url or job.apply_url or "")
+    if job.ats == "successfactors":  # a company career site that applies on SuccessFactors
+        from .adapters import successfactors as adapter
+    else:
+        adapter = adapter_for(job.apply_url if job.ats == "icims" and job.apply_url else job.url or job.apply_url or "")
     profile = Profile.model_validate(load_yaml(paths.profile))
     wait = cfg.fill_wait_timeout_minutes if wait_minutes is None else wait_minutes
     mode = state.options.get("submit_mode") or cfg.submit_mode
@@ -786,24 +797,36 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
     with browser_session(paths, cfg, headless=headless) as context:
         page = context.pages[0] if context.pages else context.new_page()
         page.on("request", _submit_watcher(adapter, submit_seen, folder))
+        hops: list[str] = []  # every address the window's navigations went through, redirects too
+        page.on("request", lambda req: hops.append(req.url) if req.is_navigation_request() else None)
         start = getattr(adapter, "start_url", None)  # iCIMS: the posting, then its Apply button (2026-11-28)
         page.goto((start(job) if start else None) or job.apply_url or job.url, wait_until="domcontentloaded")
         if job.ats == "workday":
             from .adapters import workday_page
 
             workday_page.DEBUG_DIR = folder
+            if workday_page.went_down(hops + [page.url]):
+                return _site_down(paths, cfg, state, "Workday is down for maintenance (it sends the posting to its "
+                                                     "outage page)")
         if job.ats == "oracle":
             from .adapters import oracle
 
             oracle.DEBUG_DIR = folder
+        if job.ats == "successfactors":
+            from .adapters import successfactors
+
+            successfactors.DEBUG_DIR = folder
         flow = adapter.FlowContext(
             company=job.company, plan=plan_page, ask_claude=ask_claude, resume_pdf=pdf, work=work, schools=schools,
             skills=_resume_skills(folder), certifications=_certifications(paths) if cfg.fill_certifications else [],
             websites=[profile.tier1.linkedin_url, profile.tier1.github_url, profile.tier1.portfolio_url],
             say=say, pause=make_pause(cfg), credentials=_credentials(paths, job.ats, job),
-            has_account=job.ats == "workday" and _has_workday_account(paths, cfg, state, job), go_on=go_on,
+            has_account=(_has_workday_account(paths, cfg, state, job) if job.ats == "workday"
+                         else _has_sf_account(paths, job) if job.ats == "successfactors" else False), go_on=go_on,
             from_email=mailcodes.fetcher(paths, job.company, say),
             on_account=lambda kind: _note_account(paths, job),
+            applicant={"first": profile.tier1.first_name or "", "last": profile.tier1.last_name or "",
+                       "country": profile.tier1.address.country or ""},
             wait_seconds=wait * 60,
             poll_seconds=poll_seconds,
         )
@@ -873,6 +896,19 @@ def _posting_closed(paths: Paths, cfg: Config, state: Any, words: str, results: 
     save_state(paths, state)
     return FillOutcome("skipped", f"Nothing was sent: this posting is closed ({why}). The "
                                   "application is marked skipped and is off the job hunt's list.", results)
+
+
+def _site_down(paths: Paths, cfg: Config, state: Any, why: str) -> FillOutcome:
+    """The site itself is down (Workday's maintenance on a Friday night, 2026-12-04): nothing was filled or sent, the
+    window closes, and the posting stays on the job hunt's list for a later session to fill."""
+    from .hunt import on_fill_outcome
+
+    again = f"helper fill {state.run_id} --keep-open"
+    on_fill_outcome(paths, cfg, state.run_id, state.application_id, "site_down",
+                    f"not filled yet: {why}. The next session fills it (`{again}`)")
+    set_step(state, "fill", "pending", f"not filled: {why}")
+    save_state(paths, state)
+    return FillOutcome("site_down", f"Nothing was filled or sent: {why}. Run `{again}` again later.")
 
 
 def _flow_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, planned: list[PlannedAnswer], result: Any,
@@ -1061,7 +1097,7 @@ def _history(paths: Paths, cfg: Config, state: Any, folder: Path, profile: Profi
     gpa = grades(paths)
     schools = [SchoolEntry(school=ed.school, degree=ed.degree, field_of_study=ed.major, start=parse_month_year(ed.start),
                            end=parse_month_year(run.grad_date if ed.end == "per_run" else ed.end),
-                           gpa=gpa.get(ed.school))
+                           gpa=gpa.get(ed.school), location=ed.location)
                for ed in profile.education]
     return work, schools
 
@@ -1085,6 +1121,11 @@ def _credentials(paths: Paths, ats: str, job: Optional[Job] = None) -> Optional[
 
         email, password = env_value(paths, "ICIMS_EMAIL"), env_value(paths, "ICIMS_PASSWORD")
         return Credentials(email, password, env_value(paths, "ICIMS_USERNAME")) if email and password else None
+    if ats == "successfactors":  # the application login, as on Workday (Vatsal, 2026-12-03)
+        from .adapters.icims import Credentials
+
+        email, password = env_value(paths, "WORKDAY_EMAIL"), env_value(paths, "WORKDAY_PASSWORD")
+        return Credentials(email, password) if email and password else None
     if ats == "oracle":  # Oracle asks only for the application email, then emails Vatsal a code (no password)
         from .adapters.icims import Credentials
 
@@ -1127,13 +1168,34 @@ def _write_accounts_file(paths: Paths, data: dict[str, Any]) -> None:
 
     (paths.data / "accounts.yaml").write_text(
         "# Application accounts helper knows about (git-ignored, no secrets). long_password: made with\n"
-        "# APPLICATION_PASSWORD_LONG; workday: accounts that exist, so helper signs in first.\n"
+        "# APPLICATION_PASSWORD_LONG; workday, successfactors: accounts that exist, so helper signs in first.\n"
         + yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _sf_account_key(job: Job) -> Optional[str]:
+    """A SuccessFactors account is the company's: keyed by its career site (or SuccessFactors company id)."""
+    from .adapters import successfactors
+
+    ref = successfactors.parse_ref(job.url or "") or successfactors.parse_ref(job.apply_url or "")
+    return ref.account_key if ref else None
+
+
+def _has_sf_account(paths: Paths, job: Job) -> bool:
+    key = _sf_account_key(job)
+    return bool(key and key in _accounts_file(paths).get("successfactors", []))
 
 
 def _note_account(paths: Paths, job: Job) -> None:
     from .adapters.workday import parse_ref
 
+    if job.ats == "successfactors":
+        key = _sf_account_key(job)
+        data = _accounts_file(paths)
+        known = set(data.get("successfactors", []))
+        if key and key not in known:
+            data["successfactors"] = sorted(known | {key})
+            _write_accounts_file(paths, data)
+        return
     ref = parse_ref(job.url or "") or parse_ref(job.apply_url or "")
     if ref is None:
         return
@@ -1166,8 +1228,9 @@ def _has_workday_account(paths: Paths, cfg: Config, state: Any, job: Job) -> boo
     return row is not None
 
 
-ACCOUNT_LABELS = {"oracle": "Oracle sign-in", "icims": "iCIMS account"}  # Ralliant's Oracle run said "Workday account"
-SITE_NAMES = {"oracle": "Oracle", "icims": "iCIMS"}
+ACCOUNT_LABELS = {"oracle": "Oracle sign-in", "icims": "iCIMS account",  # Ralliant's Oracle run said "Workday account"
+                  "successfactors": "SuccessFactors account"}
+SITE_NAMES = {"oracle": "Oracle", "icims": "iCIMS", "successfactors": "SuccessFactors"}
 
 
 def _flow_summary(result: Any, planned: list[PlannedAnswer], wait: float, ats: str = "workday") -> str:

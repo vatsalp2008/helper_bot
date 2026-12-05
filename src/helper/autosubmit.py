@@ -23,10 +23,11 @@ from .tracker.db import now_iso
 
 REVIEW_ONLY = {"icims": "iCIMS runs always stop before Submit for you",
                "oracle": "Oracle runs stop at Submit for you while helper's Oracle filling is new",
+               "successfactors": "SuccessFactors runs stop at Apply for you while helper's SuccessFactors filling is new",
 }
 AUTO_CAPABLE = ("greenhouse", "lever", "ashby", "workday", "generic")  # Workday and company sites from 2026-11-16
-DEDICATED = ("greenhouse", "lever", "ashby", "workday", "icims", "oracle")  # sites with their own adapter
-STOPPED = ("taleo", "smartrecruiters", "successfactors")  # never filled (rule 8)
+DEDICATED = ("greenhouse", "lever", "ashby", "workday", "icims", "oracle", "successfactors")  # their own adapter
+STOPPED = ("taleo", "smartrecruiters")  # never filled (rule 8); SuccessFactors is filled since 2026-12-03
 
 
 def site_kind(ats: Optional[str]) -> str:

@@ -983,3 +983,77 @@ synonyms:
       - "already approved: Workflow Automation, Business Process Automation, Coding Agents"
     approved: true
     note: Added 2026-12-02 for T-Mobile's Summer 2027 Software Engineering Internship (Digital Fraud Protection Service, Overland Park) ("The intern will contribute to fraud-related projects, AI automation, and operational improvements"). Automation built from AI agents and LLM pipelines in his own projects; no fraud or security operations automation.
+
+  - term: Modular Design
+    evidence:
+      - "recommendation_engine: modular architecture (data loading, preprocessing, training, evaluation) with a benchmarking suite"
+      - "themanager: 7-package monorepo"
+      - "afterglow: pnpm/Turborepo monorepo of 3 apps and 5 shared packages (core, tracking, render, collab, ui) around a framework-free TypeScript core"
+      - "ecommerce_platform: 9 independent microservices, each with its own dedicated database"
+      - "already approved: Software Design, Software Architecture, Design Patterns"
+    approved: true
+    note: Added 2026-12-03 for Nike's Software Engineer I (CP&I Reporting & Intelligence, Beaverton) ("Familiarity with common architectural ideas such as REST APIs, modular design, and how services fit together"). The master list's own words are "Modular architecture"; this is the posting's name for it.
+
+  - term: Customer Service
+    evidence:
+      - "event_assistant: delivers campus tours for prospective students and families as a direct point of contact"
+      - "event_assistant: operational support across Seattle Campus Operations, including the front desk and AV/video conferencing equipment"
+      - "kalini_ml and kalini_sde: worked with external clients and customers, talking with them about the products we delivered"
+    approved: true
+    note: Added 2026-12-03 for the Federal Reserve Bank of Atlanta's 2027 Summer Internship Program, Events Business Analyst Intern ("providing customer service"; "committed to delivering excellent customer service"). Front desk support, campus tours as a direct point of contact for visitors, and talking with Kalini's external clients and customers; no retail, call-center or support-ticket work.
+
+  - term: Software Engineering
+    evidence:
+      - "kalini_sde: Software Development Intern (full-stack React and Flask dashboard, 8 automated Python and Bash workflows)"
+      - "chef: one fix taken from issue triage (~200 open issues) through 4 RSpec tests, a contested code review and CI on 13 unit-spec jobs to release in Chef Infra Client v19.4.22"
+      - "spiceai: merged a data-correctness fix (PR #13507) into a Rust query engine with 2 regression tests, validated against 2,299 passing tests"
+      - "already claimable: Software Development; already approved: SDLC, Software Design, Software Testing"
+    approved: true
+    note: Added 2026-12-03 for CIBC's 2027 Summer Intern - Software Engineering (Chicago), whose only listed skill is "Software Engineering". The master list's own words are "Software Development" (Kalini's Software Development Intern); this is the posting's name for it.
+
+  - term: Application Support
+    evidence:
+      - "pnwer: keeps a live client site running: a daily GitHub Actions automation that refreshes trade news, opens a GitHub issue for each new U.S. tariff action on Canada and redeploys to Vercel; 2 production incidents (Statistics Canada source outages) diagnosed and fixed; data-integrity checks that block publishing; the site's visual identity redesigned at the client's request; a setup guide and a 28-decision log"
+      - "chef: triaged ~200 open issues in Chef Infra Client, a configuration management tool used in production across enterprise fleets, and fixed one that broke every resource given an integer umask (PR #16260, merged)"
+      - "kalini_sde: full-stack dashboard for 5 production lines; worked with external clients and customers, talking with them about the products we delivered"
+      - "event_assistant: operational support across Seattle Campus Operations, including the front desk and AV/video conferencing equipment"
+      - "already approved: Troubleshooting, Incident Investigation, Root Cause Analysis, Customer Service"
+    approved: true
+    note: Added 2026-12-03 for Jabil's IT Advanced Planning Intern ("Support governance activities and general application service support for the team's portfolio"; "Interest in application support, process improvement, and technology solutions"). Running and fixing his own live client application and an open-source tool's issues; no help-desk tickets, and no support of enterprise packages such as SAP or Kinaxis.
+
+  - term: Agent-Based Simulation
+    evidence:
+      - "forum: Multi-Agent Civic Deliberation Simulator, an open-source research artifact simulating civic deliberation via demographically-grounded AI agents, run as Fishkin's Deliberative Polling protocol in a LangGraph node graph"
+      - "forum: synthetic agents built from ACS PUMS census data (k-anonymity ≥5), seeded with ANES 2020 priors"
+      - "forum: backtest harness against resolved WA ballot measures (I-1631, I-1639), scored with Brier scores, MAE and per-segment error"
+      - "already claimable: Multi-agent systems (Skills section)"
+    approved: true
+    note: Added 2026-12-03 for T-Mobile's Summer 2027 Data Science Internship ("Design and build an agent-based simulation with a household choice model and competitor responses"; "simulation (agent-based, Monte Carlo, or system dynamics)"). FORUM is a simulation whose agents are synthetic people drawn from census microdata, backtested against real outcomes; no Monte Carlo, system dynamics, market or consumer choice simulation.
+
+  - term: Identity and Access Management
+    evidence:
+      - "ecommerce_platform: Terraform modules provisioning AWS infrastructure with scoped IAM roles per service (plus a VPC with segmented subnets/security groups); JWT authentication"
+      - "already claimable: IAM, OAuth, OIDC, JWT; already approved: Access Control, Authorization"
+    approved: true
+    note: Added 2026-12-03 for Visa's Associate Cybersecurity Engineer Intern 2027, Ashburn VA ("Exposure to one or more cloud platforms, such as AWS, Microsoft Azure, or Google Cloud Platform (GCP), including cloud security or Identity and Access Management (IAM)"). IAM is the master list's own name; this is the posting's spelled-out form of it. Scoped IAM roles in his own Terraform-provisioned AWS stack; no enterprise identity platform or IAM administration work.
+
+  - term: Key Driver Analysis
+    evidence:
+      - "traffic_accident: SHAP explainability on a tuned XGBoost severity classifier over 7.7M US accident records (stratified 772,840-row sample, ROC-AUC 0.818): Shapley-value attributions of how much each factor drives predicted severity, with a Tableau dashboard translating the findings for non-technical stakeholders"
+      - "experimentiq: causal inference (DiD/PSM via DoWhy/EconML) estimating treatment effects on experiment metrics"
+      - "already approved: Explainable AI, Statistical Analysis, Predictive Modeling"
+    approved: true
+    note: Added 2026-12-03 for Johnson Controls' (York International) Digital Engineering Intern ("Key Driver Analysis" on the Chiller Digital Thread). Driver attribution from post-hoc SHAP explanations of a severity model, plus causal effect estimates; no survey-based or relative-weights driver studies.
+
+  - term: ONNX Runtime
+    evidence:
+      - "afterglow: a small CNN quantized and exported to ONNX, served on-device via onnxruntime-web, ONNX Runtime's web package (tech_lexicon.yaml already reads onnxruntime as onnxruntime-web)"
+      - "skills: ONNX, onnxruntime-web (Machine Learning & AI)"
+    approved: true
+    note: Added 2026-12-04 for General Motors' 2027 Summer Intern - AI Acceleration Engineering ("model deployment, compilation, or porting. Tools include ONNX Runtime, OpenVINO, AIMET, and OpenCV"). The posting's name for the runtime behind onnxruntime-web; in-browser inference of a small quantized CNN; no native ONNX Runtime execution providers or server deployment.
+
+  - term: Spreadsheets
+    evidence:
+      - "skills: Excel (Data Science & Visualization), a confirmed hands-on skill (Vatsal, 2026-12-03)"
+    approved: true
+    note: Added 2026-12-04 for TikTok's Product Operations Project Intern (Search Model Data), 2027 Start ("data analysis skills with spreadsheets, SQL, or Python"; "use spreadsheets or scripts to check data completeness and consistency"). The posting's general name for Excel, which the master Skills section lists without a project tie; no named spreadsheet project.

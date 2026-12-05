@@ -74,6 +74,16 @@ def levels(e: Eligibility) -> dict[str, str]:
     # withholds sponsorship
     "Work visa sponsorship is not available for this role. This includes participation in Curricular Practical "
     "Training (CPT), Optional Practical Training (OPT), and F-1 Visa programs.",
+    # CME Group's Data & Analytics Intern, 2026-12-03: the statuses in parentheses, with no "including" or "e.g."
+    "Please note that our company is unable to provide employment sponsorship for this position and can only consider "
+    "candidates who are legally authorized to work in the United States without sponsorship assistance (CPT, H1B, F1, "
+    "L etc.).",
+    # Vertiv's Software Engineering Intern, 2026-12-03: F-1 sat more than 80 characters before "are not eligible"
+    "Individuals with temporary visas such as E, F-1, H-1, H-2, L, B, J, or TN or who need sponsorship for work "
+    "authorization now or in the future, are not eligible for hire.",
+    # GE Appliances' AI Lab Co-op, 2026-12-03: an F-1 student's CPT comes through the school
+    "Candidates must be legally authorized to work in the United States at the time of hire and must be able to "
+    "maintain such authorization without current or future employer or school sponsorship.",
 ])
 def test_named_visa_exclusions_block(text: str) -> None:
     e = check(text)
@@ -103,6 +113,16 @@ def test_no_sponsorship_with_cpt_opt_welcome_is_not_an_exclusion() -> None:  # t
     assert "visa_excluded" not in levels(cvs)
     authorized = check("Candidates must be authorized to work in the U.S. This includes F-1 students on OPT.")
     assert "visa_excluded" not in levels(authorized)
+    # the CME rule's near miss: the parentheses welcome student statuses
+    cme = check("You must be able to work without sponsorship (CPT and OPT students are welcome).")
+    assert "visa_excluded" not in levels(cme)
+    # the Vertiv rule's near miss: the visa list names only work visas
+    vertiv = check("Individuals with temporary visas such as H-1B, L-1 or TN who need sponsorship now or in the future "
+                   "are not eligible for hire. F-1 students on CPT are welcome.")
+    assert "visa_excluded" not in levels(vertiv)
+    # the GE Appliances rule's near miss: school-sponsored practical training welcomed
+    ge = check("We will not provide employer sponsorship; school-sponsored CPT is welcome.")
+    assert "visa_excluded" not in levels(ge)
 
 
 def test_cpt_opt_welcome_and_unclear_mentions() -> None:
@@ -206,6 +226,12 @@ def test_degree_level() -> None:
     assert "undergrad_only" not in levels(higher)  # Honeywell Aerospace, 2026-11-20
     gpa = check("Currently pursuing a bachelor's degree in Computer Science with a GPA of 3.0 or higher.")
     assert levels(gpa)["undergrad_only"] == "note" and "grad_students_considered" not in levels(gpa)
+    # Western Digital's supply chain internship (2026-12-03): "seeking" rather than "pursuing"
+    seeking = check("Students who are currently seeking a Bachelor's degree in Industrial Engineering, Supply Chain "
+                    "Management, Business Administration, or related fields who are graduating from between December "
+                    "2027 - June 2028.")
+    assert levels(seeking)["undergrad_only"] == "note"
+    assert "undergrad_only" not in levels(check("We are seeking a B.S. graduate with 2 years of experience."))
     pay = check("Hourly rate: Bachelor's students $40/hr, Master's students $45/hr, PhD students $50/hr.")
     assert levels(pay)["grad_students_considered"] == "note"
 
@@ -738,6 +764,11 @@ def test_a_summer_start_named_only_by_its_date_is_summer() -> None:  # Illumio a
             "6/14/2027")
     assert _season("Internship - Data Analyst", asml) == ("summer", 2027)
     assert _season("Data Analyst", "Start date: June 1, 2027. A full-time role.") == (None, None)  # not an internship
+    # the month alone (Veolia, 2026-12-04): a summer internship, so December 2027
+    veolia = "Ability to commit to a full-time, on-site internship starting in May 2027. Must be able to be on-site."
+    assert _season("Manufacturing Software Engineer Intern", veolia) == ("summer", 2027)
+    assert check(veolia, title="Manufacturing Software Engineer Intern").grad_date == "December 2027"
+    assert _season("Data Analyst", "Start date: June 2027. A full-time role.") == (None, None)
 
 
 @pytest.mark.parametrize("title", [
@@ -778,6 +809,38 @@ def test_a_june_to_august_program_with_no_year_is_the_coming_summer() -> None:  
     assert _season("Software Engineer", "Our busy season runs from June to August.", date(2026, 11, 24)) == (None, None)
 
 
+def test_summers_with_no_season_named_and_project_interns_still_in_school() -> None:  # 2026-12-04
+    from helper.eligibility import _employment
+
+    today = date(2026, 12, 4)
+    # First Financial Bank: "over an 11 week period (end of May through August )" got May 2027 (default)
+    ffb = check("Through our robust internship program, you will be immersed into our culture over an 11 week period "
+                "(end of May through August ) through a variety of professional development opportunities.",
+                title="Intern, Advance Analytics & Product Delivery", today=today)
+    assert (ffb.season, ffb.grad_date) == ("summer", "December 2027")
+    # TerraPower: a table of start dates with no year
+    tp = check("Our internships typically run between 12 and 15 weeks, depending on your availability. Please see the "
+               "details below for start dates and duration.\nStart Date\nEnd Date 12 Weeks\nEnd Date 13 Weeks\n10-May\n"
+               "30-Jul\n6-Aug\n24-May\n13-Aug\n7-Jun\n27-Aug\n21-Jun\n10-Sep", title="Digital Twin Developer Intern",
+               today=today)
+    assert (tp.season, tp.grad_date) == ("summer", "December 2027")
+    # Live Nation: a "College Associate" summer program its posting calls full-time
+    ln_text = ("The College Associate Program is a full-time, immersive experience designed to deliver real-world "
+               "learning.\nProgram Dates: June 2 – August 13, 2027\nThis role will be based in the New York City office.")
+    assert _employment("Product Management - Festiverse, College Associate", ln_text) == "internship"
+    assert check(ln_text, title="Product Management - Festiverse, College Associate", today=today).grad_date == \
+        "December 2027"
+    # TikTok: a project internship "for current students who are not yet graduating"
+    tt = check("Project Intern: for current students who are not yet graduating, looking to gain practical hands-on "
+               "experience.", title="Product Operations Project Intern (Search Model Data) - 2027 Start", today=today)
+    assert tt.grad_date == "December 2027"
+    # a job's busy season, or a full-time role's start, stays as it was
+    assert check("Our peak season runs from the end of May through August.", title="Data Analyst", today=today
+                 ).grad_date == "May 2027"
+    assert check("Start date: 10-May. A full-time role.", title="Software Engineer I", today=today).grad_date == \
+        "May 2027"
+
+
 def test_internship_experience_asked_for_isnt_an_internship() -> None:  # Meyer Distributing, 2026-11-30
     from helper.eligibility import _employment
 
@@ -793,6 +856,16 @@ def test_internship_experience_asked_for_isnt_an_internship() -> None:  # Meyer 
     assert _employment("Deep Learning Software Engineer - New College Grad 2027", "") == "full_time"  # NVIDIA
     assert _employment("Associate Equipment Software Engineer (Early Career / New Graduate)",
                        "Whether your experience comes from coursework, internships, personal projects") == "full_time"
+    # Nike (2026-12-03): a level title, and internships named only as ways to show the skills
+    nike = ("Senior Software I - CP&I WHO WE ARE LOOKING FOR We're looking for an entry-level Software Engineer. "
+            "WHAT YOU BRING Bachelor's degree in Computer Science or a related field, or equivalent coursework, "
+            "bootcamp, internship, or personal projects that show you can learn technical work 0-2+ years of "
+            "professional software development experience (internships, side projects )")
+    assert _employment("Software Engineer I", nike) == "full_time"
+    assert _employment("Software Engineer", nike) == "full_time"  # the text alone: entry-level
+    assert _employment("Data Analyst 1", "") == "full_time"
+    assert _employment("Software Engineer Intern I", "") == "internship"  # the title's intern still decides
+    assert _employment("Engineer in Training", "This internship runs 12 weeks.") == "internship"
 
 
 def test_a_window_counted_in_months_from_today() -> None:  # Intel's Automation and ServiceNow Intern, 2026-12-02

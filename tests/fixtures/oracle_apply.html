@@ -227,6 +227,14 @@
         }, 1200);
       }, 300);
     }
+    // Staples (2026-12-02): Submit is gone for a moment once the page is filled (#blink), or for good (#no-submit)
+    if ((location.hash === '#blink' || location.hash === '#no-submit') && name === 'review') {
+      document.getElementById('sig').addEventListener('input', () => {
+        const go = document.getElementById('go');
+        go.style.display = 'none';
+        if (location.hash === '#blink') setTimeout(() => { go.style.display = ''; }, 2500);
+      });
+    }
     // TI (2026-12-01): the address block shows only once the phone number is in, after helper first read the page
     if (location.hash === '#late-address' && name === 'contact') {
       const ph = document.getElementById('ph');

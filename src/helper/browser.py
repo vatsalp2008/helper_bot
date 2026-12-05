@@ -145,6 +145,28 @@ def make_pause(cfg: Config, sleep: Callable[[float], None] = time.sleep) -> Call
 _CHALLENGE_URL_RE = re.compile(r"recaptcha/(api2|enterprise)/bframe|hcaptcha\.com/captcha/.*frame=challenge|"
                                 r"challenges\.cloudflare\.com", re.I)
 
+# an "I'm not a robot" box a person ticks (a reCAPTCHA or hCaptcha checkbox; never the invisible reCAPTCHA badge)
+CHECKBOX_CAPTCHA_SELECTORS = (
+    "iframe[src*='recaptcha/api2/anchor']:not([src*='size=invisible'])",
+    "iframe[src*='recaptcha/enterprise/anchor']:not([src*='size=invisible'])",
+    "iframe[src*='hcaptcha.com'][src*='frame=checkbox']",
+)
+
+
+def checkbox_captcha(page: Any) -> bool:
+    """An "I'm not a robot" box showing on the page. It's Vatsal's to tick (rule 6), so a sign-in that needs one waits
+    for him instead of failing: Grainger's SuccessFactors sign-in has one (2026-12-04)."""
+    for selector in CHECKBOX_CAPTCHA_SELECTORS:
+        boxes = page.locator(selector)
+        for i in range(boxes.count()):
+            try:
+                box = boxes.nth(i).bounding_box()
+                if box and box["width"] > 60 and box["height"] > 60 and boxes.nth(i).is_visible():
+                    return True
+            except Exception:
+                continue
+    return False
+
 
 def captcha_visible(page: Any) -> bool:
     """A CAPTCHA challenge showing anywhere on the page, including inside an embedded application frame (iCIMS puts
