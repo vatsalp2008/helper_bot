@@ -21,5 +21,15 @@ def same_company(a: str, b: str) -> bool:
     return bool(na and nb) and (na == nb or contains_word(na, nb) or contains_word(nb, na))
 
 
+def mask_company(text: str, company: str, placeholder: str = "the company") -> str:
+    """The text with the company's own name ("Seven Research", or "Acme Robotics" for "Acme Robotics, Inc.") swapped
+    for a placeholder, so the number words in a name aren't read as claims: "Seven Research" read as the number 7 and
+    every sentence that named the company was refused (2026-12-05)."""
+    forms = {company.strip(), " ".join(_SUFFIX_RE.sub(" ", company).replace(",", " ").split())}
+    for name in sorted((f for f in forms if f), key=len, reverse=True):
+        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", placeholder, text, flags=re.IGNORECASE)
+    return text
+
+
 def norm_title(title: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9+#]+", " ", title.lower()).split())

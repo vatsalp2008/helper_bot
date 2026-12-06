@@ -12,6 +12,7 @@ import yaml
 from typer.testing import CliRunner
 
 from helper.cli import app
+from helper.companies import mask_company
 from helper.config import Paths, load_config
 from helper.convert import run_convert
 from helper.cover_letter import (cover_letter_step, is_northeastern_campus, plain_letter, prose_numbers, salutation,
@@ -269,6 +270,33 @@ def test_a_company_name_with_a_digit_can_be_named(ready: Path) -> None:  # micro
         "I'm applying for the 5G vRAN Automation Intern role. " + P[0], *P[1:]]})
     report = validate_letter(letter, ctx, items, posting, TAILOR, profile)
     assert not any("'5G'" in str(e) for e in report.errors), report.errors
+
+
+def test_a_number_word_in_the_company_name_is_not_a_number(ready: Path) -> None:  # Seven Research, 2026-12-05
+    # "Seven Research" read as the number 7, so every sentence naming the company was refused (these items have no 6,
+    # so "Six Labs" stands in for it here)
+    paths = Paths(ready)
+    ctx = load_context(paths, load_config(paths), RunOptions(projects_per_resume=5, bullets_per_item=2,
+                                                             grad_date="May 2027"))
+    items = [ctx.master.item(i) for i in [e.entry_id for e in TAILOR.experience] + [p.project_id for p in TAILOR.projects]]
+    profile = Profile.model_validate(yaml.safe_load((FIXTURES / "profile_sample.yaml").read_text(encoding="utf-8")))
+    posting = job("Six Labs")
+    letter = CoverLetterOutput.model_validate({**LETTER, "paragraphs": [
+        *P[:3], P[3] + " Thank you, Six Labs, and I look forward to Six Labs' reply."]})
+    report = validate_letter(letter, ctx, items, posting, TAILOR, profile)
+    assert not any("'Six'" in str(e) for e in report.errors), report.errors
+    # only the name is hidden: a number in the same sentence is still checked against the items
+    letter = CoverLetterOutput.model_validate({**LETTER, "paragraphs": [
+        *P[:3], P[3] + " Thank you, Six Labs, for reading about my six experiments."]})
+    report = validate_letter(letter, ctx, items, posting, TAILOR, profile)
+    assert any("'six'" in str(e) for e in report.errors), report.errors
+    letter = CoverLetterOutput.model_validate({**LETTER, "paragraphs": [
+        *P[:3], P[3] + " Thank you, Six Labs, for reading about my 4,321 experiments."]})
+    report = validate_letter(letter, ctx, items, posting, TAILOR, profile)
+    assert any("'4,321'" in str(e) for e in report.errors), report.errors
+    # and a company with a legal suffix is hidden by its plain name too
+    assert mask_company("Thanks, Two Sigma Investments.", "Two Sigma Investments, LLC") == "Thanks, the company."
+    assert mask_company("Two Sigma Investments, LLC's team", "Two Sigma Investments, LLC") == "the company's team"
 
 
 def test_a_title_s_trailing_place_and_year_can_be_left_out(ready: Path) -> None:  # Citi, 2026-11-20

@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from pydantic import ValidationError
 
-from .companies import same_company
+from .companies import mask_company, same_company
 from .config import Paths, load_yaml
 from .errors import HelperError, WaitingForClaude
 from .latex import compile_tex
@@ -409,7 +409,8 @@ def _check_paragraph(paragraph: str, n: int, items: list[MasterItem], ctx: Conte
         current = named or current
         about = current or items
         label = ", ".join(i.id for i in about) if len(about) < len(items) else "this resume's items"
-        _check_numbers(sentence, about, ctx, where, r, label, given or [])
+        # the company's own name holds no claim, even when it has a number word in it ("Seven Research", 2026-12-05)
+        _check_numbers(mask_company(sentence, job.company), about, ctx, where, r, label, given or [])
         for token in sorted(find_identifier_tokens(sentence)):
             if same_company(token, job.company) or in_text(token, job.role_title):
                 # the company's own name ("micro1") or a word of the role's title ("5G" in "5G vRAN Automation Intern",
