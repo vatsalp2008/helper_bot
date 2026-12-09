@@ -45,6 +45,14 @@ STAPLES = _mail("Staples Careers <NoReply@staples-careers.com>",
                 "Hi Vatsal, There is just one small step before you get started! Please confirm your identity using "
                 "this one-time code: 552019 Please Note: this code will expire in 10 minutes. Best Regards, Staples "
                 "Inc.")
+# GM Financial's Oracle code comes from an Oracle sender on its own domain (2026-12-07)
+GMF = _mail("exvu.fa.sender@oracle.gmfinancial.com", "Confirm your identity",
+            "Hello Vatsal, Before you get started, confirm your identity using the one-time pass code : 640213 Note : "
+            "This code will expire in 10 minutes. GM Financial Talent Acquisition")
+# Dell's comes from its recruiting subdomain, and its first word is short (2026-12-08)
+DELL = _mail("Dell Recruiting Team <dellrecruiting@recruiting.dell.com>", "Confirm your identity",
+             "Hello Vatsal, Before you get started, confirm your identity using the one-time pass code : 318274 Note : "
+             "This code will expire in 10 minutes.")
 WD = _mail("Postman <people-support@postman.com>", "Verify your candidate account", "Click this link",
            html='<p>Click this link to confirm your email address</p><a href="https://postman.wd5.myworkdayjobs.com/'
                 'careers/activate/tok123?redirect=%2Fjob&amp;x=1">Verify</a>')
@@ -78,6 +86,11 @@ WD_TEXT = _html_only("trustage@otp.workday.com", "Verify your candidate account"
     (WM, Request("oracle", NOW, "egup.fa.us6.oraclecloud.com", "Vertiv"), None),  # another company's domain
     (STAPLES, Request("oracle", NOW, "fa-exhh-saasfaprod1.fa.ocs.oraclecloud.com", "Staples"), "552019"),  # careers
     (STAPLES, Request("oracle", NOW, "fa-exhh-saasfaprod1.fa.ocs.oraclecloud.com", "Vertiv"), None),  # domain
+    (GMF, Request("oracle", NOW, "fa-exvu-saasfaprod1.fa.ocs.oraclecloud.com", "GM Financial United States"),
+     "640213"),  # its tenant's sender, on an oracle. subdomain of its own domain
+    (GMF, Request("oracle", NOW, "fa-exhh-saasfaprod1.fa.ocs.oraclecloud.com", "Staples"), None),  # another tenant
+    (DELL, Request("oracle", NOW, "iawmqy.fa.ocs.oraclecloud.com", "Dell Technologies"), "318274"),
+    (DELL, Request("oracle", NOW, "iawmqy.fa.ocs.oraclecloud.com", "Delta Air Lines"), None),  # not its domain
     (WD, Request("workday", NOW, "postman.wd5.myworkdayjobs.com", "Postman"),
      "https://postman.wd5.myworkdayjobs.com/careers/activate/tok123?redirect=%2Fjob&x=1"),
     (WD, Request("workday", NOW, "evil.wd5.myworkdayjobs.com", "Postman"), None),  # only this window's own site

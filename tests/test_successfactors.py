@@ -310,3 +310,19 @@ def test_the_application_page_is_never_a_confirmation(page: Any) -> None:
     assert sf.is_confirmation(page) is False
     page.goto("https://career8.successfactors.com/portalcareer?applied=1")
     assert sf.is_confirmation(page) is True
+
+
+def test_documents_already_attached_are_not_uploaded_again(page: Any) -> None:
+    # Armstrong (2026-12-07): its boxes say "Resume" and "Cover letter", and the attached resume read as missing
+    def docs(resume: str, letter: str) -> dict[str, bool]:
+        page.set_content(
+            "<h2>My Documents</h2><div>Accepted file types: DOCX, PDF (not accepted for resume or cover letters)</div>"
+            f"<label>* Resume</label><div>{resume}</div><label>Cover letter</label><div>{letter}</div>"
+            "<div>Please attach any past performance appraisals</div><h2>Profile Information</h2>")
+        return dict(page.evaluate(sf._UPLOADED_JS))
+
+    attached = docs("Download document Example_Resume.pdf (12/08/2026) Edit document Example_Resume.pdf",
+                    "Download document Example_CoverLetter.pdf Delete document Example_CoverLetter.pdf")
+    assert attached == {"resume": True, "cover": True}
+    assert docs("Upload a Resume", "Attach a Cover Letter") == {"resume": False, "cover": False}
+    assert docs("Example_Resume.pdf (12/08/2026)", "Attach a Cover Letter") == {"resume": True, "cover": False}

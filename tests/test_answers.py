@@ -123,6 +123,9 @@ def test_start_date_by_season() -> None:
                today=date(2026, 11, 17)).value == "January 1, 2027"
     assert one(q("Date Available to Start:", "date"), season=None, season_year=None,
                today=date(2027, 2, 10)).value == "February 10, 2027"
+    # Little Caesars (2026-12-07): a written box that asks it as "how soon", which went to Claude
+    soon = one(q("How soon after accepting an offer would you be able to start working?", "textarea"))
+    assert (soon.key, soon.kind, soon.value) == ("start_date", "auto", "May 1, 2027")
 
 
 def test_gpa_and_cover_letters_are_never_filled() -> None:
@@ -157,6 +160,9 @@ def test_label_keys() -> None:
     assert key_for(q("Preferred First Name"))[0] == "preferred_first_name"
     assert key_for(q("Chosen Name"))[0] == "preferred_first_name"  # MongoDB, 2026-11-19
     assert key_for(q("LinkedIn Profile"))[0] == "linkedin_url"
+    has = one(q("Do you have a LinkedIn profile?", "select", ["Yes", "No"]))  # CSI, 2026-12-08
+    assert (has.kind, has.value) == ("auto", "Yes")
+    assert one(q("LinkedIn Profile")).value == PROFILE.tier1.linkedin_url
     assert key_for(q("What is your expected graduation date?"))[0] == "graduation_date"
 
 
@@ -167,6 +173,13 @@ def test_checkbox_groups() -> None:
     offices = ["New York, NY", "San Francisco, CA", "Remote (US)"]
     every = one(q("Which office locations would you consider?", "multi_select", offices))
     assert (every.kind, every.value) == ("auto", "New York, NY; San Francisco, CA; Remote (US)")  # open to all
+    # National Life, 2026-12-08: open to all means every place, never the refusal beside them
+    move = one(q("Are you open to relocating to Montpelier, VT or Dallas, TX area(s) if you don't currently reside "
+                 "there?", "multi_select", ["Texas", "Vermont", "Not willing to relocate"]))
+    assert (move.kind, move.value) == ("auto", "Texas; Vermont")
+    sites = one(q("Which office locations would you consider?", "multi_select",
+                  ["Chicago, IL", "Austin, TX", "None of these", "Other (please specify)"]))
+    assert sites.value == "Chicago, IL; Austin, TX"
     heard = one(q("How did you hear about us? (select all that apply)", "multi_select", ["LinkedIn", "Career site", "Referral"]))
     assert (heard.kind, heard.value) == ("auto", "Career site")
     degree = one(q("Degree Type", "multi_select", ["Bachelor's", "Master's", "PhD"]))
@@ -600,7 +613,14 @@ def test_lucid_contractor_sms_and_hours_questions() -> None:  # Lucid and Snowfl
     sms = one(q("Would you like to receive communications via SMS and/or WhatsApp to the number provided on your "
                 "application? If you select no, we will only communicate with you via email and/or telephone calls.",
                 "select", ["Yes", "No"]))
-    assert sms.key == "sms_consent" and sms.value is None  # a choice for Claude, never the email address
+    assert sms.key == "sms_consent" and sms.value == "Yes"  # the opt-in choice, never the email address
+    # FieldPulse on Rippling (2026-12-08): the opt-in choice; a list with no single one goes to Claude
+    rippling = one(q("Check Yes or No to indicate your agreement to receive text message updates from FieldPulse "
+                     "regarding your job application.", "radio",
+                     ["Yes - I consent to receiving text messages", "No - I do not consent to receiving text messages"]))
+    assert (rippling.key, rippling.value) == ("sms_consent", "Yes - I consent to receiving text messages")
+    unclear = one(q("Where would you like to receive updates: SMS or WhatsApp?", "select", ["SMS", "WhatsApp"]))
+    assert unclear.key == "sms_consent" and unclear.value is None
     assert one(q("Email")).key == "email"
     hours = one(q("Please confirm the number of hours per week you can work and be present in the office location "
                   "specified in the job description (full-time is 40 hours per week)"))
@@ -1055,6 +1075,126 @@ def test_a_languages_section_is_answered_from_the_spoken_languages() -> None:
 
 
 
+def test_deferred_compensation_he_holds_is_none() -> None:  # iCapital, 2026-12-07
+    label = ("What forms of deferred compensation do you currently have (e.g., unpaid or deferred bonus, equity, or other "
+             "long-term incentive), and what is the approximate value?")
+    box = one(q(label, "textarea"))
+    assert (box.key, box.value) == ("deferred_comp", "None")
+    choice = one(q("Would you forfeit any unvested equity or bonus by leaving your current employer?", "select", ["Yes", "No"]))
+    assert (choice.key, choice.value) == ("deferred_comp", "No")
+    # what he wants is still the salary rule
+    assert key_for(q("What is your desired total annual compensation when considering an equity award?", "text"))[0] == "salary"
+
+
+def test_heartflow_smartsheet_ally_and_northmarq_questions() -> None:  # 2026-12-07: each came to Claude or went wrong
+    from helper.answers import Pay, posted_pay
+
+    yes_no = ["Yes", "No"]
+    hcp = one(q("Are any of your immediate family members practicing health care professionals that may use or "
+                "purchase Heartflow products?", "select", yes_no))
+    assert (hcp.key, hcp.value) == ("relatives_officials", "No")
+    fda = one(q("Have you ever been or currently debarred by the U.S. FDA or excluded by the OIG?", "select", yes_no))
+    assert (fda.key, fda.value) == ("clean_record", "No")
+    for bms in ("Are you or have you ever appeared on the HHS/OIG List of Excluded Individuals/Entities?",
+                "Are debarment proceedings pending or to your knowledge threatened?",
+                "Have you ever been investigated for or disqualified or restricted by the FDA or HHS from receiving "
+                "investigational drugs?",
+                "Are you currently the subject of any pending inquiry by any governmental entity or licensing "
+                "association?"):
+        assert (one(q(bms, "select", yes_no)).key, one(q(bms, "select", yes_no)).value) == ("clean_record", "No"), bms
+    assert key_for(q("What state do you currently reside in?", "select", ["Alabama", "Alaska"]))[0] == "address_state"
+    onsite = one(q("As part of this position, you will be required to be in the San Francisco office. Are you ok with "
+                   "this requirement?", "select", yes_no))
+    assert (onsite.key, onsite.value) == ("onsite_ok", "Yes")
+    # a school list without his school: "Other", filled without asking; his school when it's listed
+    school = one(q("Which university are you currently attending?", "select", ["Berkeley", "Stanford", "Other"]))
+    assert (school.key, school.value, school.kind) == ("school", "Other", "auto")
+    listed = one(q("Which university are you currently attending?", "select", ["Berkeley", "Example University", "Other"]))
+    assert listed.value == "Example University"
+    notice = one(q("Applicant Privacy Notice", "select", ["I acknowledge receipt of the Applicant Privacy Notice."]))
+    assert (notice.key, notice.value) == ("terms_consent", "I acknowledge receipt of the Applicant Privacy Notice.")
+    # Ally's aside about sponsorship made this a sponsorship question, and its "No" was sent
+    proof = one(q("If hired, can you produce proof that you are eligible to work in the U.S.? (Ally will not seek to "
+                  "sponsor you for an employment visa at any time either now or in the future.)", "select", yes_no))
+    assert (proof.key, proof.value) == ("work_authorization", "Yes")
+    bms = one(q("Do you currently have legal authorization to work for any employer in the United States? (For example "
+                "but not limited to: US Citizen, Green Card Holder, Employer Sponsored Visa Holder, EAD Card Holder)",
+                "select", yes_no))
+    assert (bms.key, bms.value) == ("work_authorization", "Yes")
+    canadian = PROFILE.model_copy(deep=True)
+    canadian.tier1.citizenship = "Canada"  # the fictional sample profile has none
+    export = q("To perform this role, an export license would be required for a citizen or national of a Group E "
+               "country as identified by the U.S. Export Administration Regulations (currently Cuba, Iran, North Korea, "
+               "or Syria); however, RTX will not seek an export authorization for this role. If you would require an "
+               "export license, please do not proceed with this application.", "select",
+               ["Do not proceed with application", "Proceed with application"])
+    rtx = one(export, profile=canadian)
+    assert (rtx.key, rtx.kind, rtx.value) == ("export_license_listed", "auto", "Proceed with application")
+    canadian.tier1.citizenship = "Iran"
+    assert one(export, profile=canadian).value is None  # his call, never "Proceed"
+    credits = one(q("How many credit hours towards your degree do you anticipate having completed by the time you "
+                    "would start this position?"))  # RTX: the degree rule typed "Master of Science"
+    assert (credits.key, credits.value) == ("credit_hours", None)
+    lawful = one(q("Do you have lawful authorization to work in the U.S.?", "select", yes_no))  # National Life
+    assert (lawful.key, lawful.value) == ("work_authorization", "Yes")
+    assert key_for(q("Will you now or in the future require sponsorship, employment, immigration support or otherwise "
+                     "to work legally in the U.S.?", "select", yes_no))[0] == "sponsorship"
+    assert key_for(q("Electronic Signature (type your name):"))[0] == "full_name"  # Armstrong
+    # cents after a comma-grouped amount ended the range at its low end (Northmarq)
+    assert posted_pay("The salary range is $75,000.00 to $90,000.00 annually.") == Pay(75000, 90000, "year")
+
+
+def test_waymo_persona_and_thorlabs_questions() -> None:  # 2026-12-08: each came to Claude
+    yes_no = ["Yes", "No"]
+    # where he lives, from his address (the sample profile lives in Springfield, state "ST")
+    houston = one(q("Do you currently reside in Houston, TX?", "yesno", yes_no))
+    assert (houston.key, houston.kind, houston.value) == ("reside_in_place", "auto", "No")
+    assert one(q("Do you currently reside in Springfield?", "select", yes_no)).value == "Yes"
+    assert one(q("Are you located in the United States?", "select", yes_no)).value == "Yes"
+    washington = PROFILE.model_copy(deep=True)
+    washington.tier1.address.state = "WA"
+    assert one(q("Do you live in Washington state?", "select", yes_no), profile=washington).value == "Yes"
+    assert one(q("Do you live in Washington, DC?", "select", yes_no), profile=washington).value == "No"
+    for other in ("Do you currently reside in one of the following states: CA, NY, TX?",
+                  "Do you live in the Houston area or are you willing to relocate?"):
+        assert one(q(other, "select", yes_no)).value is None, other
+    # the countries only in the question's description (Waymo)
+    canadian = PROFILE.model_copy(deep=True)
+    canadian.tier1.citizenship = "Canada"
+    waymo = q("Would you require an export license under the circumstances described below?", "select",
+              ["Yes", "No", "I'm not sure"], description="These laws require that export controlled information cannot be "
+              "shared without an export license to individuals whose most recent country of citizenship or permanent "
+              "residence is Cuba, Iran, North Korea, Syria or Ukrainian territories.")
+    license_ = one(waymo, profile=canadian)
+    assert (license_.key, license_.kind, license_.value) == ("export_license_listed", "auto", "No")
+    canadian.tier1.citizenship = "Syria"
+    assert one(waymo, profile=canadian).value is None
+    # Thorlabs' pay box takes the posting's pay like any salary question
+    assert key_for(q("What is your required pay rate?"))[0] == "salary"
+    assert key_for(q("Are you required to pay back a signing bonus?", "select", yes_no))[0] != "salary"
+    # its unit follows the salary rule's annual figure
+    unit = one(q("Is required rate hourly or annually?", "select", ["Hourly", "Annually"]))
+    assert (unit.key, unit.kind, unit.value) == ("pay_period", "auto", "Annually")
+    # no current employer, so no notice to give; a full-time start waits for graduation, so Claude picks there
+    notice = q("Notice Period", "select", ["Available immediately", "1 week", "2 weeks", "1 month", "Other"])
+    assert (one(notice).key, one(notice).value) == ("notice_period", "Available immediately")
+    assert one(notice, employment="full_time").value is None
+
+
+def test_several_choices_may_come_as_a_list() -> None:  # iCapital, 2026-12-07: a list crashed helper continue
+    from helper.apply import _merge
+
+    offices = ["Greenwich, CT", "New York, NY", "Stamford, CT"]
+    question = q("iCapital is an office-first culture... identify the specified location/s for the role.",
+                 "multi_select", offices, name="office")
+    plan = AnswerPlan(answers=[one(question).model_copy(update={"kind": "unknown", "value": None})])
+    assert _merge(plan, {"answers": [{"field": "office", "answer": ["New York, NY", "Stamford, CT"]}]}) == []
+    assert plan.get("office").value == "New York, NY; Stamford, CT"
+    plan = AnswerPlan(answers=[one(question).model_copy(update={"kind": "unknown", "value": None})])
+    assert _merge(plan, {"answers": [{"field": "office", "answer": "New York, NY"}]}) == []  # one choice, as text
+    assert plan.get("office").value == "New York, NY"
+
+
 def test_a_dropdown_s_own_option_may_carry_a_dash() -> None:  # Veeva, 2026-11-23
     from helper.apply import _merge
 
@@ -1133,6 +1273,9 @@ def test_an_application_within_a_window_is_checked_against_the_tracker_dates() -
     contractor = one(q("Are you or have you in the past been a contingent work or contractor for GLOBAL FOUNDRIES?",
                        "select", ["Yes", "No"]))
     assert contractor.key == "previous_employee" and contractor.kind == "auto" and contractor.value == "No"
+    services = one(q("Are you currently or have you in the past provided services to Solventum as a contract worker or "
+                     "consultant?", "select", ["Yes", "No"]))  # Solventum, 2026-12-07: it went to Claude
+    assert services.key == "previous_employee" and services.kind == "auto" and services.value == "No"
 
 
 def test_strava_name_and_graduation_questions() -> None:  # Strava on Ashby, 2026-11-25
@@ -1199,7 +1342,10 @@ def test_relatives_in_office_are_no_and_their_follow_up_is_na() -> None:
     for label in [long_intro + "Are you a relative of a current Public Official?",
                   "Are you a relative of a current senior level person or senior commercial person for a company other "
                   "than State Street? (e.g. Chief Executive Officer, Chief Financial Officer, Senior Investment Officer)",
-                  "Are you, or is any member of your immediate family, a politically exposed person?"]:
+                  "Are you, or is any member of your immediate family, a politically exposed person?",
+                  # Cigna (2026-12-07): 126 characters of who counts as a relative before the office
+                  "Do you have a close friend or relative (spouse, domestic partner, adult living in the same household, "
+                  "sibling, child, parent, in-law, aunt, uncle, cousin) who is a government official?"]:
         a = one(q(label, "select", ["No", "Yes"]))
         assert (a.key, a.value) == ("relatives_officials", "No"), label
     for label in ["If yes, please list the institution name and level of the individual. Enter N/A if not applicable.",
@@ -1276,7 +1422,30 @@ def test_a_box_for_typing_his_name_is_a_signature_not_the_resume() -> None:  # G
     typed = one(q("Typed Signature", "text"))
     assert (typed.key, typed.value) == ("full_name", PROFILE.tier1.full_name)
     assert key_for(q("Electronic Signature:", "text"))[0] == "full_name"
+    # State Street (2026-12-07): his name and N/A for an agency, in one box; it went to Claude twice
+    agency = one(q("Enter your name (required) and the name of your agency (if applicable) or N/A.", "textarea"))
+    assert (agency.key, agency.kind, agency.value) == ("name_and_agency", "auto", f"{PROFILE.tier1.full_name}, N/A")
     assert key_for(q("Signature date", "text"))[0] != "full_name"
+
+
+def test_each_part_of_a_permanent_address_gets_that_part() -> None:  # Armstrong on SuccessFactors, 2026-12-07:
+    # Line 1, Line 2 and City got the whole address, and Country and State came to Claude
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier1.address.unit, profile.tier1.address.state = "Apt 1", "WA"
+    countries = [f"Country {i}" for i in range(98)] + ["Italy"]  # the 99 a long list shows before typing
+    states = ["Oregon", "Washington", "Wyoming"]
+    questions = [q("Permanent Address Line 1", name="address"), q("Permanent Address Line 2", required=False, name="address2"),
+                 q("Permanent Address City", name="city"), q("Permanent Address Postal Code", name="zip"),
+                 q("Permanent Address Country", "select", countries, name="country"),
+                 q("Permanent Address State", "select", states, name="state")]
+    questions[4].searchable = True
+    answers = plan_answers(questions, ctx(profile=profile)).answers
+    assert [(a.key, a.value) for a in answers] == [
+        ("address_street", "1 Example Way"), ("address_line2", "Apt 1"), ("address_city", "Springfield"),
+        ("address_zip", "00000"), ("address_country", "United States"), ("address_state", "Washington")]
+    assert answers[-1].kind == "auto"  # WA is Washington, nothing to confirm
+    assert key_for(q("Mailing Address City"))[0] == "address_city"
+    assert key_for(q("Permanent Address"))[0] == "address_full"
 
 
 def test_a_physical_address_is_his_whole_address() -> None:  # Samsung Semiconductor, 2026-12-01: came to Claude
@@ -1465,6 +1634,13 @@ def test_currently_employed_is_no_and_pursuing_a_degree_is_yes() -> None:  # The
     assert one(q("Are you currently working towards a degree?", "select", ["Yes", "No"])).value == "Yes"
     # only what's true of his master's: no to a Bachelor's alone, and a field other than his goes to Claude
     assert one(q("Are you currently pursuing a Bachelor's degree?", "select", ["Yes", "No"])).value == "No"
+    # Boston Scientific (2026-12-08): "or higher" takes in his master's
+    window = q("Will you graduate between December 2027 - May 2029?", "select", ["Yes", "No"])
+    assert (one(window).key, one(window).value) == ("grad_in_window", "No")  # May 2027 is before it
+    assert one(window, grad_date="December 2027").value == "Yes"
+    higher = one(q("Are you currently pursuing a Bachelor's or higher degree in Computer Science, Software or Computer "
+                   "Engineering?", "select", ["Yes", "No"]))
+    assert (higher.key, higher.value) == ("enrolled", "Yes")
     assert one(q("Are you currently enrolled in an undergraduate program?", "select", ["Yes", "No"])).value == "No"
     assert one(q("Are you currently pursuing a degree in Nursing?", "select", ["Yes", "No"])).kind == "unknown"
     assert one(q("Are you currently enrolled in a full-time degree program at a college or university?", "select",
@@ -1563,6 +1739,13 @@ def test_a_referring_employees_name_is_never_his_own() -> None:  # Xometry, 2026
     assert (box.key, box.value) == ("followup_na", "N/A")
     assert key_for(q("Referring employee's full name", "text"))[0] != "full_name"
     assert key_for(q("Name of the person who referred you (first and last name)", "text"))[0] != "full_name"
+    # Built (2026-12-07): "first and last name" here is the referrer's, and his last name went in
+    built = one(q("If you were referred by a current Built employee please list their first and last name.", "text",
+                  required=False))
+    assert (built.key, built.value) == ("followup_na", "N/A")
+    for label in ("Referrer's last name", "Last name of the employee who referred you"):
+        assert key_for(q(label, "text"))[0] not in ("last_name", "first_name", "full_name")
+    assert key_for(q("Last Name", "text"))[0] == "last_name"
     # his own name boxes still are
     assert key_for(q("First and Last Name", "text"))[0] == "full_name"
     assert key_for(q("Full Name", "text"))[0] == "full_name"
@@ -1576,6 +1759,11 @@ def test_pay_per_degree_level_and_the_box_under_how_did_you_hear() -> None:  # T
             "**Intern pay rate will be commensurate with degree path and academic year completed at start of Internship.")
     assert posted_pay(text).low == 23.15  # no level given: the first range, as before
     assert posted_pay(text, "graduate").low == 39.07 and posted_pay(text, "undergraduate").low == 23.15
+    # iCapital (2026-12-07): the stipends after the "+" are other amounts, and the hourly rate is the pay
+    icapital = posted_pay("Pay Rate: $55.00 per hour + relocation stipend and transportation stipend")
+    assert icapital and (icapital.low, icapital.high, icapital.period) == (55.0, 55.0, "hour")
+    assert posted_pay("Interns get a $5,000 sign-on bonus.") is None
+    assert posted_pay("We offer tuition reimbursement up to $5,250/year.") is None
     assert posted_pay("Pay Range\n$20 - $24/hr.", "graduate").low == 20  # one range for everyone stays
     job = Job(company="TerraPower", role_title="AI Developer Intern", description_text=text, source="test",
               fetched_at="now")
@@ -1598,3 +1786,20 @@ def test_a_bare_choose_one_naming_veteran_statuses_is_the_veteran_question() -> 
     vet = one(q("Choose One", "radio", choices), profile=profile)
     assert (vet.key, vet.value) == ("eeo_veteran", "I AM NOT A PROTECTED VETERAN")
     assert one(q("Choose One", "radio", ["Red", "Blue"])).key is None  # any other bare pick stays unknown
+
+
+def test_geico_and_cisco_questions() -> None:  # 2026-12-08
+    geico = one(q("Will you now or in the future require any type of immigration/visa sponsorship or support? "
+                  "Sponsorship or support for immigration-related employment benefits includes but is not limited to the "
+                  "following: H-1B, H-1B1, J-1, TN, E-3, O-1, job portability benefit (I-485 Supplement Js), F-1 CPT, "
+                  "F-1 STEM OPT, or any employment authorization application that may require immigration support from "
+                  "GEICO.", "select", ["Yes", "No"]))
+    assert (geico.key, geico.value) == ("sponsorship", "Yes")
+    diploma = one(q("Do you have a high school diploma or equivalent?", "select", ["Yes", "No"]))
+    assert (diploma.key, diploma.value) == ("high_school_diploma", "Yes")
+    further = one(q("Are you currently pursuing further education (e.g., post-secondary education)?", "select",
+                    ["Yes", "No"]))
+    assert (further.key, further.value) == ("enrolled", "Yes")
+    assert key_for(q("High School Name"))[0] != "high_school_diploma"
+    # Boston Scientific's Eightfold form
+    assert key_for(q("Region/State", "select", ["Oregon", "Washington", "Wyoming"]))[0] == "address_state"

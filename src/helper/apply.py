@@ -21,8 +21,8 @@ from pydantic import ValidationError
 from .adapters.common import asks_for_emailed_code, visible_errors
 from .answers import (NOTE_STYLE, PRIVATE_KEYS, AnswerContext, AnswerPlan, PlannedAnswer, format_plan, match_option,
                       plan_answers)
-from .autosubmit import (REVIEW_ONLY, SECTION_ENTRIES, Gate, blockers, clean_review_runs, record_fill_run,
-                         run_problems, site_kind)
+from .autosubmit import (REVIEW_ONLY, SECTION_ENTRIES, Gate, after_vatsal_said_submit, blockers, clean_review_runs,
+                         record_fill_run, run_problems, site_kind)
 from .browser import browser_session, captcha_visible, make_pause
 from . import mailcodes
 from .config import Paths, env_value, load_yaml
@@ -170,7 +170,10 @@ def _merge(plan: AnswerPlan, provided: dict[str, Any]) -> list[str]:
     problems = []
     open_fields = {a.field for a in plan.open_items()}
     for item in provided.get("answers", []):
-        name, text = item.get("field"), (item.get("answer") or "").strip()
+        raw = item.get("answer")
+        if isinstance(raw, list):  # several choices as a list (iCapital's office question, 2026-12-07)
+            raw = "; ".join(str(x) for x in raw if x is not None)
+        name, text = item.get("field"), ("" if raw is None else str(raw)).strip()
         a = plan.get(name or "")
         if a is None or name not in open_fields:
             problems.append(f"{name}: not a question that needed an answer")
@@ -410,7 +413,7 @@ def _say(text: str) -> None:
 
 
 def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, wait_minutes: Optional[float] = None,
-             headless: Optional[bool] = None, poll_seconds: float = 2.0) -> FillOutcome:
+             headless: Optional[bool] = None, poll_seconds: float = 2.0, vatsal_submit: bool = False) -> FillOutcome:
     from .adapters import adapter_for
 
     state = load_state(paths, run_id)
@@ -444,7 +447,18 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
     profile = Profile.model_validate(load_yaml(paths.profile))
     wait = cfg.fill_wait_timeout_minutes if wait_minutes is None else wait_minutes
     mode = state.options.get("submit_mode") or cfg.submit_mode
-    if mode == "auto" and state.options.get("helper_clicked_submit"):
+    if vatsal_submit:  # Vatsal, 2026-12-07: "submit these. if session timed out, open again and submit again"
+        from .tracker.db import now_iso
+
+        state.options["vatsal_said_submit"] = now_iso()
+        save_state(paths, state)
+        mode = "auto"
+        if state.options.get("helper_clicked_submit"):
+            _say("helper clicked Submit on this run once before; you said to submit it, so it clicks once more (rule "
+                 "10, at your word).")
+        _say("You said to submit this run: helper clicks Submit once the form is filled, past the eligibility notes "
+             "and review holds. A CAPTCHA, form errors or an empty required field still stop it.")
+    elif mode == "auto" and state.options.get("helper_clicked_submit"):
         # rule 10: helper clicked Submit on this run once already, so a refill never clicks it again (Formlabs,
         # 2026-11-20: Greenhouse held the first submit for an emailed code, and the refill would have auto-submitted)
         mode = "review"
@@ -455,7 +469,8 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
 
     on_fill_started(paths, cfg, run_id)
     if hasattr(adapter, "run_flow"):
-        return _fill_flow(paths, cfg, state, job, pdf, adapter, profile, wait, headless, poll_seconds, mode)
+        return _fill_flow(paths, cfg, state, job, pdf, adapter, profile, wait, headless, poll_seconds, mode,
+                          vatsal_submit=vatsal_submit)
     submit_seen = {"value": False}
     seen = {"captcha": False}
     with browser_session(paths, cfg, headless=headless) as context:
@@ -501,6 +516,21 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
             if hasattr(adapter, "fill_education"):  # the profile's schools, for forms with an Education section
                 results += adapter.fill_education(form, lambda: _history(paths, cfg, state, folder, profile)[1],
                                                   make_pause(cfg))
+            if site_kind(job.ats) == "generic":
+                # questions a pick draws below it: Eightfold's State after Country and Source Detail after Source
+                # stayed empty and held the submit (Boston Scientific, 2026-12-08). Twice at most: a pick there can
+                # draw one more
+                for _ in range(2):
+                    late = _plan_live(paths, cfg, state, job, page, form, adapter, wait, poll_seconds,
+                                      known=frozenset(a.field for a in plan.answers)
+                                      | frozenset(_norm_label(a.label) for a in plan.answers))
+                    if not late:
+                        break
+                    plan.answers.extend(late)
+                    write_json(folder / PLAN, plan.model_dump(mode="json"))
+                    _say(f"{len(late)} more question(s) appeared on the form after those answers; filling them.")
+                    results += adapter.fill_form(form, late, pdf, country=profile.tier1.address.country,
+                                                 city=profile.tier1.address.city, pause=make_pause(cfg))
             page, form, results = _more_pages(paths, cfg, state, job, context, page, form, adapter, plan, results,
                                               pdf, profile, wait, poll_seconds)
         _snapshot(page, form, folder / "filled.png")
@@ -517,6 +547,8 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
             if live_read:  # its questions were read in the window, never planned ahead: Vatsal checks and submits
                 reasons.append("helper read this form in the window (nothing was planned before the fill), so you "
                                "check it and submit")
+            if vatsal_submit:
+                reasons = after_vatsal_said_submit(reasons)
             if reasons:
                 _say("Auto-submit is off for this run, so it's in review mode. Why:\n"
                      + "\n".join(f"  - {r}" for r in reasons))
@@ -630,12 +662,21 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
     return page, form, results
 
 
+def _norm_label(label: str) -> str:
+    """A question's label for comparing two reads of one form: the live page may number its boxes differently."""
+    return "label:" + " ".join(re.sub(r"[^a-z0-9]+", " ", (label or "").lower()).split())
+
+
 def _plan_live(paths: Paths, cfg: Config, state: Any, job: Job, page: Any, form: Any, adapter: Any, wait: float,
-               poll_seconds: float) -> list[PlannedAnswer]:
-    """Plan the questions of the form in front of helper, asking Claude for what the rules can't answer."""
+               poll_seconds: float, known: frozenset[str] = frozenset()) -> list[PlannedAnswer]:
+    """Plan the questions of the form in front of helper, asking Claude for what the rules can't answer. Fields in
+    `known` were planned already and are left out."""
+    found = [q for q in adapter.discover(form) if q.field_name not in known and _norm_label(q.label) not in known]
+    if not found:
+        return []
     actx = _context(paths, cfg, state.run_id, job)
     actx.approved = _approved(paths)
-    current = plan_answers(adapter.discover(form), actx).answers
+    current = plan_answers(found, actx).answers
     here = adapter.form_signature(page)
     _ask_claude_midfill(paths, state, job, current, lambda: adapter.form_signature(page) != here, wait * 60,
                         poll_seconds)
@@ -753,7 +794,8 @@ def _auto_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, plan: Answ
 
 
 def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapter: Any, profile: Profile, wait: float,
-               headless: Optional[bool], poll_seconds: float, mode: str = "review") -> FillOutcome:
+               headless: Optional[bool], poll_seconds: float, mode: str = "review", *,
+               vatsal_submit: bool = False) -> FillOutcome:
     """Fill a form that spans several pages. Questions are planned page by page; written answers are drafted by Claude
     while the window stays open; the flow ends on the site's Review page, and Vatsal submits."""
     folder = run_dir(paths, state.run_id)
@@ -830,6 +872,12 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
             wait_seconds=wait * 60,
             poll_seconds=poll_seconds,
         )
+        if vatsal_submit:  # a site that otherwise stops at Submit for him (Oracle) clicks it once (2026-12-07)
+            def clicked() -> None:
+                _note_submit_click(paths, state)
+                submit_seen["value"] = True
+
+            flow.submit, flow.on_submit_click = True, clicked
         try:
             result = adapter.run_flow(page, flow)
         except Exception as exc:
@@ -848,7 +896,7 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
                                         + ("; stopped on the Review page" if result.reached_review else ""))
         save_state(paths, state)
         _say(_flow_summary(result, planned, wait, job.ats))
-        submitted_by_helper = False
+        submitted_by_helper = bool(vatsal_submit and submit_seen["value"])  # Oracle's own click at his word
         if mode == "auto" and job.ats not in REVIEW_ONLY:
             reasons = _flow_blockers(paths, cfg, folder, job, planned, result, page, adapter, pauses)
             if reasons:
@@ -1233,11 +1281,19 @@ ACCOUNT_LABELS = {"oracle": "Oracle sign-in", "icims": "iCIMS account",  # Ralli
 SITE_NAMES = {"oracle": "Oracle", "icims": "iCIMS", "successfactors": "SuccessFactors"}
 
 
+def _settled(results: list[Any]) -> list[Any]:
+    """Drop a failed try that a later try of the same field with the same value filled: RTX's resume upload failed
+    once and then went through, and the summary still said "NOT filled: Resume/CV" (2026-12-08)."""
+    return [r for i, r in enumerate(results)
+            if r.ok or not any(s.ok and s.field == r.field and s.value == r.value for s in results[i + 1:])]
+
+
 def _flow_summary(result: Any, planned: list[PlannedAnswer], wait: float, ats: str = "workday") -> str:
-    ok = [r for r in result.results if r.ok]
+    results = _settled(result.results)
+    ok = [r for r in results if r.ok]
     account = f" {ACCOUNT_LABELS.get(ats, 'Workday account')}: {result.account}." if result.account else ""
-    lines = [f"Filled {len(ok)} of {len(result.results)} field(s).{account}"]
-    for r in result.results:
+    lines = [f"Filled {len(ok)} of {len(results)} field(s).{account}"]
+    for r in results:
         if not r.ok:
             lines.append(f"  NOT filled: {r.label}: {r.detail}")
     drafted = [a for a in planned if a.status == "needs_review"]
@@ -1281,6 +1337,7 @@ def _required(plan: AnswerPlan, field_name: str) -> bool:
 
 
 def _fill_summary(results: list[Any], failed_required: list[Any], wait: float) -> str:
+    results = _settled(results)
     ok = [r for r in results if r.ok]
     lines = [f"Filled {len(ok)} of {len(results)} field(s)."]
     for r in results:

@@ -350,6 +350,23 @@ def test_the_profile_schools_fill_the_education_section(browser: Any) -> None:
     page.close()
 
 
+def test_a_school_missing_from_the_list_takes_other(browser: Any) -> None:  # Northmarq, 2026-12-07
+    from helper.adapters.workday_page import SchoolEntry
+    from helper.dates import MonthYear
+
+    fixture = (FIXTURES / "greenhouse_education.html").read_text(encoding="utf-8")
+    listed = '"University of Mumbai", "University of Washington", "Other"],'
+    assert listed in fixture
+    school = SchoolEntry("University of Mumbai", "Bachelor of Engineering", "Computer Engineering",
+                         MonthYear(2021, 10), MonthYear(2025, 5))
+    page = browser.new_page()
+    page.set_content(fixture.replace(listed, '"University of Washington", "Other"],'))
+    results = gh.fill_education(page.main_frame, [school], lambda: None)
+    assert [(r.ok, r.detail) for r in results] == [(True, "")], results
+    assert page.get_attribute("#school--0", "data-selected") == "Other"
+    page.close()
+
+
 def test_a_form_without_an_education_section_is_left_alone(browser: Any) -> None:
     page = browser.new_page()
     page.set_content("<form><input id='first_name'></form>")

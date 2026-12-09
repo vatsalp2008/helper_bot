@@ -315,6 +315,13 @@
       disability: disability.filter((d, i) => document.getElementById('dis-' + i).checked),
       statements: [...document.querySelectorAll('.cx-select-pill-section--selected')].map(b => b.innerText.trim())});
     if (name === 'documents') window.recorded.links = [...document.querySelectorAll('#links input')].map(i => i.value);
+    if (name === 'review' && location.hash === '#refuse') {
+      // GM Financial (2026-12-07): Oracle refuses SUBMIT ("You have 1 issue that needs to be fixed before you can
+      // submit your application") and shows the questions page again
+      window.recorded.submits = (window.recorded.submits || 0) + 1;
+      at = order.indexOf('questions'); show('questions');
+      return;
+    }
     if (name === 'review') Object.assign(window.recorded, {signature: value('sig'), submitted: true});
     if (name === 'review' && location.hash === '#profile') {
       // Oracle after SUBMIT (Ralliant, 2026-11-20): a saving message, then the candidate's profile page

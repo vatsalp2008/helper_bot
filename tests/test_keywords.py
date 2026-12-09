@@ -96,6 +96,18 @@ def test_everyday_rest_and_the_rocky_mountains_are_no_technologies(setup) -> Non
     assert rocky is not None and rocky.spellings == ["Rocky"] and rocky.count == 1
 
 
+def test_magnas_unity_heading_is_no_game_engine(setup) -> None:  # type: ignore[no-untyped-def]
+    # Magna Electronics (2026-12-07): every posting ends with "Awareness, Unity, Empowerment:", which listed Unity as a
+    # gap on an ADAS internship that never mentions game engines
+    master, vocab, sets = setup
+    heading = "Awareness, Unity, Empowerment:\nAt Magna, we believe that a diverse workforce is critical to our success.\n"
+    assert extract_keywords(heading, master, vocab, sets, TechFamiliesFile()).term("Unity") is None
+    kw = extract_keywords(heading + "Requirements\n- Build simulation scenes in Unity", master, vocab, sets,
+                          TechFamiliesFile())
+    unity = kw.term("Unity")
+    assert unity is not None and unity.count == 1
+
+
 def test_shapes_is_no_shap(setup) -> None:  # type: ignore[no-untyped-def]
     # Moderna (2026-11-23): "science that shapes the future of medicine" read as SHAP, a keyword no resume could sort
     master, vocab, sets = setup

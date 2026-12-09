@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ..models import FormQuestion
-from .common import FieldResult, keyboard, tick
+from .common import FieldResult, error_text, keyboard, tick
 
 # Returns one entry per question block: {key, label, type, required, options, description}.
 DISCOVER_JS = r"""
@@ -26,7 +26,10 @@ DISCOVER_JS = r"""
   const optionLabel = input => {
     if (input.labels && input.labels.length) return text(input.labels[0]);
     const wrap = input.closest('label');
-    return wrap ? text(wrap) : (input.value || '');
+    if (wrap) return text(wrap);
+    const option = input.closest('[role=radio], [role=checkbox]');  // Rippling (2026-12-08)
+    const ids = option && option !== input ? (option.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean) : [];
+    return ids.map(id => text(document.getElementById(id))).join(' ').trim() || (input.value || '');
   };
   const push = (c, key, label, type, required, options, description) => {
     if (!label || out.some(o => o.key === key)) return;
@@ -114,6 +117,10 @@ def discover(root: Any) -> list[FormQuestion]:
     found = root.evaluate(DISCOVER_JS)
     questions = []
     for f in found:
+        if f["type"] == "combobox" and not f["options"] and not f["key"].endswith("_systemfield_location"):
+            # an Ashby search box keeps its choices behind the arrow beside it: read them, so the answer is one of
+            # them (Ashby's own Location is a place search, which lists nothing until typed into)
+            f["options"] = autocomplete_options(root, f["key"])
         section = "eeoc" if re.search(r"(?i)^(gender|race|ethnicity|veteran|disability|hispanic)", f["label"]) else "questions"
         questions.append(FormQuestion(label=f["label"], field_name=f["key"], type=f["type"], required=f["required"],
                                       options=f["options"], description=f.get("description"), section=section))
@@ -129,8 +136,12 @@ def _labels(block: Any, kind: str) -> list[tuple[Any, str]]:
     out = []
     for i in range(inputs.count()):
         el = inputs.nth(i)
-        label = el.evaluate("i => (i.labels && i.labels.length ? i.labels[0].innerText : (i.closest('label') ? "
-                            "i.closest('label').innerText : i.value || '')).replace(/\\s+/g, ' ').trim()")
+        # Rippling names each hidden radio through its role=radio option's aria-labelledby (2026-12-08)
+        label = el.evaluate("i => { const o = i.closest('[role=radio],[role=checkbox]'); const ids = o && o !== i ? "
+                            "(o.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean) : []; "
+                            "const named = ids.map(id => (document.getElementById(id) || {}).innerText || '').join(' '); "
+                            "return (i.labels && i.labels.length ? i.labels[0].innerText : (i.closest('label') ? "
+                            "i.closest('label').innerText : named.trim() || i.value || '')).replace(/\\s+/g, ' ').trim(); }")
         out.append((el, label))
     return out
 
@@ -146,11 +157,72 @@ def _flat(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).split())
 
 
+_AUTOCOMPLETE = ".ashby-application-form-input-autocomplete"
+
+
+def _whole_list_button(field: Any) -> Any:
+    """The arrow button beside an Ashby search box: it opens every choice, where typing shows only the matches."""
+    return field.locator("xpath=following-sibling::button[1]")
+
+
+def _open_whole_list(root: Any, field: Any, timeout_ms: int) -> tuple[Any, list[str]]:
+    """Open an Ashby search box's whole list with its arrow and read the choices ([] when no list opens)."""
+    items = root.locator(_OPTIONS)
+    button = _whole_list_button(field)
+    if not button.count():
+        return items, []
+    button.click(timeout=5000)
+    try:
+        items.first.wait_for(state="visible", timeout=timeout_ms)
+    except Exception:
+        return items, []
+    return items, [" ".join(t.split()) for t in items.all_inner_texts()]
+
+
+def autocomplete_options(root: Any, key: str, timeout_ms: int = 2500) -> list[str]:
+    """Every choice of an Ashby search box ("Start typing..." with an arrow beside it), read by opening its whole list
+    and closing it again; nothing is picked. Shield AI's "How did you hear about us?" (2026-12-06) shows nothing when
+    clicked, and the profile's "Career site" matched none of its choices, so the answer was planned blind and the
+    typed text, which Ashby drops, counted as filled. [] for any other box, or when no list opens."""
+    field = _block(root, key).locator(_AUTOCOMPLETE).first
+    texts: list[str] = []
+    try:
+        if field.count():
+            _, texts = _open_whole_list(root, field, timeout_ms)
+    except Exception:
+        texts = []
+    finally:
+        if texts:
+            try:
+                keyboard(root).press("Escape")
+            except Exception:
+                pass
+    return [t for t in dict.fromkeys(texts) if t]
+
+
+def _choose_from_whole_list(root: Any, field: Any, wanted: str, timeout_ms: int = 3000) -> tuple[bool, str]:
+    """Pick `wanted` from an Ashby search box's whole list when typing it showed nothing. Typed text never counts
+    there: Shield AI's form showed "Career site" in the box, helper counted it filled, and the submit came back
+    "Missing entry for required field: How did you hear about us?" (2026-12-06)."""
+    field.fill("")  # the search words would narrow the list
+    items, texts = _open_whole_list(root, field, timeout_ms)
+    index = _pick(wanted, texts) if texts else None
+    if index is None:
+        keyboard(root).press("Escape")
+        if not texts:
+            return False, f"no suggestion showed for '{wanted}', and this box keeps only a picked suggestion"
+        return False, f"no option matches '{wanted}' (choices: {', '.join(texts[:10])})"
+    items.nth(index).click()
+    return True, texts[index]
+
+
 def _choose_suggestion(root: Any, field: Any, typed: str, wanted: str, timeout_ms: int = 6000,
-                       must_have: Optional[str] = None) -> tuple[bool, str]:
+                       must_have: Optional[str] = None, whole_list: bool = False) -> tuple[bool, str]:
     """Type into an autocomplete box and click the suggestion that best matches `wanted`. With `must_have` (his city
     and ZIP: an address list holds the same street in every state, Vatsal, 2026-12-02), only a suggestion in his city
-    counts, the one with his ZIP first when the list shows ZIPs, and none of them means nothing is picked."""
+    counts, the one with his ZIP first when the list shows ZIPs, and none of them means nothing is picked. With
+    `whole_list`, an Ashby search box that lists nothing for the typed words gets `wanted` picked from its whole list,
+    or counts as not filled; other boxes keep the typed words (a place search with no suggestions)."""
     field.click()
     field.fill("")
     field.type(typed, delay=50)
@@ -158,7 +230,11 @@ def _choose_suggestion(root: Any, field: Any, typed: str, wanted: str, timeout_m
     try:
         options.first.wait_for(state="visible", timeout=timeout_ms)
     except Exception:
-        return (False, f"no suggestion showed for '{typed}'") if must_have else (True, typed)
+        if must_have:
+            return False, f"no suggestion showed for '{typed}'"
+        if whole_list and field.evaluate("(e, c) => e.matches(c)", _AUTOCOMPLETE):
+            return _choose_from_whole_list(root, field, wanted)
+        return True, typed
     texts = [t.strip() for t in options.all_inner_texts()]
     pool = list(range(len(texts)))
     if must_have:
@@ -249,20 +325,65 @@ _SHOWN_JS = "e => (e.value !== undefined ? e.value : e.innerText || '').replace(
 _UNPICKED = re.compile(r"(?i)^(select|choose|search|pick)\b.{0,15}$|^$")
 
 
+def _click(el: Any, timeout_ms: int = 4000) -> None:
+    """Click a dropdown or one of its options. When something lies over it (the "Olivia" chat assistant and its
+    backdrop over Eightfold's form: every dropdown's click timed out, Boston Scientific, 2026-12-08), the click goes
+    to the element itself instead, and a box that still won't open gets the keyboard's arrow."""
+    try:
+        el.click(timeout=timeout_ms)
+        return
+    except Exception as exc:
+        blocked = exc
+    try:
+        role = el.get_attribute("role", timeout=2000)  # an option is gone once picked: ask before the click
+        el.scroll_into_view_if_needed(timeout=2000)
+        el.dispatch_event("click", timeout=2000)
+    except Exception:
+        raise blocked
+    if role == "combobox":
+        try:
+            if el.get_attribute("aria-expanded", timeout=2000) == "false":
+                el.focus(timeout=2000)
+                el.press("ArrowDown", timeout=2000)
+        except Exception:
+            pass
+
+
 def _open_options(root: Any, combo: Any, timeout_ms: int) -> tuple[Any, list[str]]:
     """Click an ARIA combobox and read the options its list shows ([] when none show)."""
-    combo.click(timeout=5000)
+    _click(combo)
+    ref = combo.get_attribute("aria-controls") or combo.get_attribute("aria-owns")
     items = root.locator(_OPTIONS)
+    if ref:
+        # the list this box opened, when it names it: never another one still showing. Eightfold's lists linger a
+        # moment after Escape, and every dropdown after the first Yes/No question read "Yes, No" (Boston
+        # Scientific, 2026-12-08)
+        own = root.locator(f"[id={json.dumps(ref)}] [role=option]:visible, [id={json.dumps(ref)}] [role=gridcell]:visible")
+        try:
+            own.first.wait_for(state="visible", timeout=timeout_ms)
+            items = own
+        except Exception:
+            if root.locator(f"[id={json.dumps(ref)}]").count():
+                return own, []  # its own list is there but shows nothing yet (a search that wants typing)
     try:
         items.first.wait_for(state="visible", timeout=timeout_ms)
     except Exception:
         return items, []
-    ref = combo.get_attribute("aria-controls") or combo.get_attribute("aria-owns")
-    if ref:  # the list this box opened, when it names it
-        own = root.locator(f"[id={json.dumps(ref)}] [role=option], [id={json.dumps(ref)}] [role=gridcell]")
-        if own.count():
-            items = own
     return items, [" ".join(t.split()) for t in items.all_inner_texts()]
+
+
+def _close_list(root: Any, combo: Any) -> None:
+    """Close a dropdown's list: Escape, then a second click on the box when it still says it's open (Eightfold's list
+    stayed over the next question and its click opened nothing, 2026-12-08)."""
+    try:
+        keyboard(root).press("Escape")
+    except Exception:
+        pass
+    try:
+        if combo.get_attribute("aria-expanded") == "true":
+            combo.click(timeout=2000)
+    except Exception:
+        pass
 
 
 def listbox_options(root: Any, key: str, timeout_ms: int = 2500) -> list[str]:
@@ -270,16 +391,24 @@ def listbox_options(root: Any, key: str, timeout_ms: int = 2500) -> list[str]:
     is picked. [] for a box that shows nothing until typed into (a place search)."""
     combo = _inside(_block(root, key), _COMBOBOX)
     texts: list[str] = []
-    try:
-        if combo.count():
-            _, texts = _open_options(root, combo, timeout_ms)
-    except Exception:
-        texts = []
-    finally:
+    if not combo.count():
+        return texts
+    # a list that names its box opens once more if the first click found nothing (Eightfold's Veteran Status, read
+    # while the last list was still closing, 2026-12-08)
+    for attempt in range(2 if combo.get_attribute("aria-controls") else 1):
         try:
-            keyboard(root).press("Escape")
+            _, texts = _open_options(root, combo, timeout_ms)
         except Exception:
-            pass
+            texts = []
+        finally:
+            _close_list(root, combo)
+        if texts:
+            break
+        if attempt == 0:
+            try:
+                combo.page.wait_for_timeout(700)
+            except Exception:
+                pass
     return [t for t in dict.fromkeys(texts) if t]
 
 
@@ -316,16 +445,42 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
         if not texts:
             return False, wanted, "the dropdown's list didn't open"
         return False, wanted, f"no option matches '{wanted}' (choices: {', '.join(texts[:10])})"
-    items.nth(index).click()
-    shown = ""
-    for _ in range(10):  # the box shows the pick a moment later
-        shown = combo.evaluate(_SHOWN_JS)
-        if not _UNPICKED.match(shown):
-            break
-        time.sleep(0.2)
-    if _UNPICKED.match(shown):
-        return False, texts[index], f"the dropdown still shows '{shown or 'nothing'}' after picking '{texts[index]}'"
-    return True, texts[index], ""
+    label = texts[index]
+
+    def picked() -> tuple[bool, str]:
+        shown = ""
+        for _ in range(10):  # the box shows the pick a moment later
+            shown = combo.evaluate(_SHOWN_JS)
+            if not _UNPICKED.match(shown):
+                return True, shown
+            time.sleep(0.2)
+        return False, shown
+
+    try:
+        _click(items.nth(index))
+        ok, shown = picked()
+    except Exception:
+        ok, shown = False, ""
+    if not ok and combo.evaluate("e => e.tagName === 'INPUT' && !e.readOnly"):
+        # a long list redraws as it scrolls, so a pick far down missed or its option was gone (Eightfold's states and
+        # veteran choices, Boston Scientific, 2026-12-08): the pick's own words typed narrow the list, then pick again
+        try:
+            _close_list(root, combo)
+            _click(combo)
+            combo.fill("")
+            combo.type(label[:30], delay=30)
+            ref = combo.get_attribute("aria-controls")
+            narrowed = root.locator(f"[id={json.dumps(ref)}] [role=option]:visible" if ref else _OPTIONS)
+            narrowed.first.wait_for(state="visible", timeout=4000)
+            again = _pick(label, [" ".join(t.split()) for t in narrowed.all_inner_texts()])
+            if again is not None:
+                _click(narrowed.nth(again))
+                ok, shown = picked()
+        except Exception:
+            pass
+    if not ok:
+        return False, label, f"the dropdown still shows '{shown or 'nothing'}' after picking '{label}'"
+    return True, label, ""
 
 
 def _choose_aria_radio(block: Any, wanted: str) -> tuple[bool, Optional[str], str]:
@@ -386,7 +541,7 @@ def fill_dom_form(root: Any, answers: list[Any], resume_pdf: Path, *, city: Opti
         try:
             ok, shown, detail = _fill_one(root, block, a, resume_pdf, city, date_text)
         except Exception as exc:  # a field that won't take input is reported, not fatal
-            ok, shown, detail = False, a.value, f"{type(exc).__name__}: {str(exc)[:120]}"
+            ok, shown, detail = False, a.value, error_text(exc)
         results.append(FieldResult(a.field, a.label, ok, shown, detail))
         pause()
     return results
@@ -418,12 +573,29 @@ def wait_for_upload(root: Any, name: str, timeout_ms: int = UPLOAD_WAIT_MS) -> b
         return False
 
 
+UPLOAD_FINISH_MS = 60000
+# Ashby shows the file's name at once, beside a spinner (svg.loadingSvg) and a greyed-out Replace button, until the file
+# is up: Submit clicked meanwhile sent nothing, and the form sat there unsent (CodeRabbit and Austin Sensing, 2026-12-07)
+_UPLOADING = "svg.loadingSvg, button[disabled]:has-text('Replace')"
+
+
+def upload_finished(root: Any, timeout_ms: int = UPLOAD_FINISH_MS) -> bool:
+    """Whether the page's own upload spinner (if it shows one) went away within the time."""
+    try:
+        root.locator(_UPLOADING).first.wait_for(state="hidden", timeout=timeout_ms)
+        return True
+    except Exception:
+        return False
+
+
 def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
               date_text: Callable[[str], str]) -> tuple[bool, Optional[str], str]:
     if a.type == "file":
         upload = Path(a.value) if a.key in ("transcript", "cover_letter") and a.value else pdf
         _inside(block, "input[type=file]").set_input_files(str(upload))
         wait_for_upload(root, upload.name)
+        if not upload_finished(root):
+            return False, upload.name, "the upload didn't finish"
         return True, upload.name, ""
     if a.type == "textarea":
         _inside(block, "textarea").fill(a.value)
@@ -479,7 +651,7 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
             ok, shown = _choose_degree_suggestion(root, field, a.value)
             return ok, shown if ok else a.value, "" if ok else shown
         typed = city if (city and a.key == "location_city") else a.value.split(",")[0]
-        ok, shown = _choose_suggestion(root, field, typed, a.value)
+        ok, shown = _choose_suggestion(root, field, typed, a.value, whole_list=a.key != "location_city")
         return ok, shown if ok else a.value, "" if ok else shown
     if a.type == "date":
         field = _inside(block, _ANSWER_INPUTS)

@@ -164,6 +164,35 @@ def test_a_refill_never_clicks_submit_again(repo: Path, capsys: pytest.CaptureFi
     assert outcome.status == "filled"  # filled, and nobody clicked Submit
 
 
+def test_vatsal_s_word_sends_a_held_run_once(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # Vatsal, 2026-12-07: "submit these. if session timed out, open again and submit again. auto submit" (Smartsheet
+    # held for a won't-sponsor note; CodeRabbit's first click came mid-upload and sent nothing)
+    paths, run_id, app_id = start(repo, clean_runs=2)
+    write_json(paths.runs / run_id / "eligibility.json",
+               {"flags": [{"level": "warning", "message": "It won't sponsor visas."}], "duplicates": []})
+    state = load_state(paths, run_id)
+    state.options["helper_clicked_submit"] = "2026-12-07T13:32:31-08:00"
+    save_state(paths, state)
+    outcome = fill_run(paths, load_config(paths), run_id, headless=True, wait_minutes=0.5, poll_seconds=0.3,
+                       vatsal_submit=True)
+    printed = capsys.readouterr().out
+    assert outcome.status == "applied", outcome.message
+    assert "clicks once more (rule 10, at your word)" in printed and "Clicking Submit once" in printed
+    assert json.loads((paths.runs / run_id / "state.json").read_text(encoding="utf-8"))["options"]["vatsal_said_submit"]
+
+
+def test_what_still_stops_a_run_vatsal_said_to_submit() -> None:
+    from helper.autosubmit import after_vatsal_said_submit
+
+    held = ["greenhouse has 2 clean review-mode run(s) so far; auto-submit needs 5", "'Why us?' still needs your review",
+            "eligibility flags: It won't sponsor visas.", "helper read this form in the window (nothing was planned "
+            "before the fill), so you check it and submit"]
+    hard = ["a CAPTCHA or verification step appeared", "the form shows errors: School is required",
+            "'Reason for leaving' wasn't filled", "helper couldn't find exactly one Submit button",
+            "the duplicate check found a matching application"]
+    assert after_vatsal_said_submit(held + hard) == hard
+
+
 def test_auto_mode_falls_back_to_review_and_says_why(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     paths, run_id, app_id = start(repo, clean_runs=2)
     outcome = fill_run(paths, load_config(paths), run_id, headless=True, wait_minutes=0.05, poll_seconds=0.2)

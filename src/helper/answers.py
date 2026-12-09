@@ -133,6 +133,12 @@ def match_option(value: str, options: list[str], aliases: tuple[str, ...] | list
 # --------------------------------------------------------------------------- what a question asks
 
 # (key, pattern, confidence that the label means this). First match wins, so order matters.
+# a label naming one part of an address ("Permanent Address City") asks for that part, not the whole address
+_ADDRESS_PART = r"(?!\s*(line\b|\d|country\b|state\b|province\b|city\b|town\b|county\b|zip\b|postal\b))"
+# a choice in a list of places that isn't a place: a refusal ("Not willing to relocate", "None of these") or a write-in
+_NOT_A_PLACE = re.compile(r"(?i)^\W*(no|none|n/?a|other)\b|\bnot (willing|open|interested|able)\b|\bunwilling\b"
+                          r"|\bunable\b|\bprefer not\b|\b(do|would|will) not\b|\b(don|won)'?t\b")
+
 LABEL_RULES: list[tuple[str, str, float]] = [
     ("gpa", r"\bgpa\b|grade point|\bG\.\s?P\.\s?A\b", 1.0),  # "What is your current G.P.A.?" (Motorola, 2026-12-03)
     # "How many software engineering or AI projects ... (personal, academic, or internship based)?" counts projects
@@ -159,7 +165,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                       # each with the one choice "I Acknowledge/Accept this Statement". Vatsal: helper ticks these
                       # acknowledgments itself, arbitration included ("u dont need me to do that")
                       r"|\b(arbitration|gdpr|privacy)\b.{0,40}\b(acknowledg\w*|agreement)\b"
-                      r"|\b(acknowledge|accept|agree to)\b.{0,60}\barbitration\b", 0.9),
+                      r"|\b(acknowledge|accept|agree to)\b.{0,60}\barbitration\b"
+                      # a label that is only the notice's name, its one choice "I acknowledge receipt of the Applicant
+                      # Privacy Notice." (Smartsheet, 2026-12-07)
+                      r"|^\W*(job )?(applicant|candidate|recruitment) privacy (notice|policy|statement)\W*$", 0.9),
     # Vatsal, 2026-12-01: "for questions like this the answer stays no". The follow-up box under such a question ("If
     # yes, please list the institution name and level of the individual. Enter N/A if not applicable.") got the
     # school, Northeastern University, from the school rule (State Street)
@@ -175,6 +184,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                     # or Other, please specify below" under "How did you hear about this job?", answered Tanium
                     # Website, got his school (Tanium, 2026-12-04)
                     r"|^\W*if you (selected|chose|picked)\b[^?]{0,80}\breferral\b"
+                    # "If you were referred by a current Built employee please list their first and last name." got
+                    # his last name (Built, 2026-12-07)
+                    r"|^\W*if you were referred\b.{0,80}\b(list|provide|enter|share|give)\b.{0,20}"
+                    r"\b(their|the (employee|person|referrer)'?s?)\b.{0,30}\bnames?\b"
                     r"|^\W*(hire|end|termination|separation|rehire) date (with|at)\b", 0.9),
     ("if_yes_na", r"^\W*if (yes|so|you answered yes)\b(?=.*\b(n/?a|not applicable)\b)"
                   r"(?=.*\b(individual|relationship|relative|official|institution|person|family)\b)", 0.9),
@@ -201,10 +214,16 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # 2026-12-02): an acknowledgment he gives (Vatsal, 2026-11-28). Only a choice or a tick box (key_for), never a
     # box for his typed name
     ("attestation", r"\bI (hereby )?(attest|certify|affirm)\b.{0,160}\b(accurate|true|complete|correct)\b", 0.9),
+    # Cigna (2026-12-07) lists who counts before naming the office: "Do you have a close friend or relative (spouse,
+    # domestic partner, adult living in the same household, sibling, ...) who is a government official?"
     ("relatives_officials", r"\b(relatives?|family members?|immediate family|related to|close (personal )?(relationship|"
-                            r"associate))\b.{0,120}\b(public officials?|government officials?|politically exposed|"
+                            r"associate))\b.{0,200}\b(public officials?|government officials?|politically exposed|"
                             r"senior (level|commercial) (persons?|figures?)|senior executives?|c-?suite|"
-                            r"chief executive officer)\b|\bpolitically exposed persons?\b", 0.95),
+                            r"chief executive officer|"
+                            # "Are any of your immediate family members practicing health care professionals that may
+                            # use or purchase Heartflow products?" (2026-12-07)
+                            r"health ?care (professionals?|providers?|practitioners?)|physicians?|clinicians?)\b"
+                            r"|\bpolitically exposed persons?\b", 0.95),
     # "Do you have any relatives (including by marriage) or persons with whom you have a close familial or household
     # relationship (such as a roommate, fiancée, common law spouse, or domestic partner) currently working for Raymond
     # James...?" puts 190 characters between them (TriState Capital, 2026-12-02)
@@ -227,6 +246,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("transcript", r"\btranscripts?\b|\bacademic record\b", 0.95),
     ("hiring_manager_note", r"\b(note|message)\b.{0,25}\b(hiring manager|recruiter|hiring team)\b", 0.9),
     ("cover_letter", r"\bcover letter\b", 0.95),
+    # "Enter your name (required) and the name of your agency (if applicable) or N/A." (State Street, 2026-12-01 and
+    # 12-07: it went to Claude both times): his name, and N/A for the agency, since he applies himself
+    ("name_and_agency", r"\b(enter|provide|type|list) (your|my) (full |legal )?name\b.{0,60}\bagency\b.{0,60}"
+                        r"\bn/?a\b", 0.9),
     # "By typing my name below, I confirm that the facts ... in my resume ... are true" is a signature box, not the
     # resume upload (GoFundMe, 2026-12-01: planned as the resume PDF)
     ("full_name", r"\bby typing (my|your) (full |legal )?name\b|\b(type|enter) (my|your) (full |legal )?name\b.{0,60}"
@@ -239,7 +262,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("full_name", r"\bfirst\s*(&|and|\+|/)\s*last\s+names?\b", 0.95),
     # a box for the signature itself: "Typed Signature" under "By typing my name below, I declare..." (Hyundai on
     # SuccessFactors, 2026-12-03)
-    ("full_name", r"^\W*(typed|electronic|digital|e-?)\s*signature\W*$", 0.9),
+    # "Electronic Signature (type your name):" (Armstrong on SuccessFactors, 2026-12-07)
+    ("full_name", r"^\W*(typed|electronic|digital|e-?)\s*signature\W*(\((please )?(type|enter) your (full |legal )?name\)\W*)?$",
+     0.9),
     ("first_name", r"\bfirst name\b|\bgiven name\b", 0.95),
     ("last_name", r"\blast name\b|\bsurname\b|\bfamily name\b", 0.95),
     # "What is your Legal Name?" (Rubrik, 2026-11-24)
@@ -266,7 +291,17 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "authorized to work without sponsorship?" asks about authorization (Yes); any other mention of sponsorship asks
     # whether you need it (No), even when it also says "work authorization" (Fanatics, 2026-11-15)
     ("work_authorization", r"\b((authori[sz]ed|eligible|permitted) to work|legally work|work legally|legal(ly)? "
-                           r"(able|allowed|authori[sz]ed) to work)\b.{0,80}\bwithout\b.{0,40}\bsponsor", 0.95),
+                           r"(able|allowed|authori[sz]ed) to work)\b.{0,80}\bwithout\b.{0,40}\bsponsor"
+                           # "If hired, can you produce proof that you are eligible to work in the U.S.? (Ally will not
+                           # seek to sponsor you...)" got the sponsorship rule's No (Ally, 2026-12-07)
+                           r"|\b(produce|provide|show|present|submit)\b.{0,30}\b(proof|documentation|documents|evidence)\b"
+                           r".{0,60}\b(eligib\w*|authori[sz]ed|right) to work\b"
+                           # "Do you currently have legal authorization to work for any employer in the United States?
+                           # (For example ... Employer Sponsored Visa Holder, EAD Card Holder)" got the sponsorship rule's
+                           # No (Bristol Myers Squibb, 2026-12-07); he approved "authorized to work for any employer"
+                           # "Do you have lawful authorization to work in the U.S.?" (National Life, 2026-12-08)
+                           r"|^\W*do you (currently )?have (a )?(valid )?(legal |lawful )?(authori[sz]ation|right) to work\b"
+                           r"(?!.{0,80}\bwithout\b)", 0.95),
     # "What is your current visa status? Choose Not Applicable if you do not require sponsorship." (Boston Scientific)
     # and "...indicate the type of visa you currently hold. If you do not require a visa please put NA." (BorgWarner)
     ("visa_status", r"\bwhat is your (current )?visa (status|type)\b|\b(indicate|state|list) (the |your )?(type of visa|"
@@ -297,6 +332,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "Is the most recent country from which you hold or have been granted citizenship in Cuba, Iran, North Korea, or
     # Syria?" (Nasdaq, 2026-11-24): the same check, not the country-name answer
     ("citizen_of_listed", r"\bcitizenships?\b[^?]{0,60}\b(in|of|from)\s+(cuba|iran|north korea|syria)\b", 0.95),
+    # "To perform this role, an export license would be required for a citizen or national of a Group E country ...
+    # (currently Cuba, Iran, North Korea, or Syria) ... If you would require an export license, please do not proceed"
+    # with "Do not proceed with application" / "Proceed with application" (RTX, 2026-12-08) got the U.S.-citizen No
+    ("export_license_listed", r"\bexport licen[cs]e\b.{0,120}\b(citizen|national)s?\b.{0,160}"
+                              r"\b(group e|cuba|iran|north korea|syria)\b", 0.95),
     # "Do you currently hold permanent resident alien status (or similar designation) inside of Cuba, Iran, North
     # Korea, or Syria?" (Nasdaq): not the U.S.-status answer; the profile doesn't record residency elsewhere
     ("listed_residency", r"\bpermanent resident\w*\b[^?]{0,60}\b(in|inside( of)?|of)\s+(cuba|iran|north korea|syria)\b",
@@ -341,10 +381,17 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                   # 2026-12-02); "Are you open to working out of our Torrance (LA) Office 5 Days a Week?"
                   r"\b(willing|able|can you|open to)\b.{0,30}\bwork(ing)? (from|at|in|out of) (our|the|your|this)\b"
                   r".{0,40}\boffices?\b|"
+                  # "you will be required to be in the San Francisco office. Are you ok with this requirement?"
+                  # (Heartflow, 2026-12-07)
+                  r"\b(be|work(ing)?) (in|at|from) (the|our|this) [\w .,()-]{0,40}\boffices?\b.{0,100}"
+                  r"\b(ok|okay) with\b|"
                   # "This role requires you to work from the posting location(s) 1 day per week. Are you willing and
                   # able to meet this requirement...?" (Elevance, 2026-12-03): went to his city
                   r"\bwork (from|at|in) the (posting|job|office|work) locations?\b.{0,200}\b(willing|able|meet)\b",
      0.9),
+    # "Will you graduate between December 2027 - May 2029?" (Boston Scientific, 2026-12-08): his run's date against it
+    ("grad_in_window", r"^\W*(will|do|are) you (expect(ed)? to |going to |planning to )?graduat\w*\b.{0,30}"
+                       r"\b(between|from)\b", 0.9),
     ("graduation_date", r"\bgraduat\w*\b.*\b(date|when|year|term|semester)\b|\bexpected graduation\b|\bgraduation\b"
                         r"|\bclass of\b|\bwhen (do|will) you graduate\b|\b(term|semester|season)\b.*\bgraduat"
                         # "If you are enrolled in a university or college, what year do you graduate?" (Strava,
@@ -368,7 +415,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                  # master's (Vatsal, 2026-12-02). A question that starts there, never "What degree are you pursuing?"
                  r"|(?:^|[.?!:]\s+)\W*are you (currently |presently |now )?(pursuing|working (toward|towards|on)|"
                  r"studying (for|toward|towards))\b.{0,80}?\b(degree|diploma|bachelor\w*|master\w*|ph\.?\s?d|"
-                 r"doctora\w*|undergraduate|graduate (degree|program|studies|level))"
+                 r"doctora\w*|undergraduate|graduate (degree|program|studies|level)"
+                 # "Are you currently pursuing further education (e.g., post-secondary education)?" (Cisco, 2026-12-08)
+                 r"|(further|post-?secondary|higher|college|university) education)"
                  # "Are you studying computer science, information technology, or another related technology degree?"
                  # (Elevance, 2026-12-03): the field check below decides
                  r"|(?:^|[.?!:]\s+)\W*are you (currently |presently |now )?studying\b.{0,100}?\b(degree|major|program)\b",
@@ -392,6 +441,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                           # "Are you or have you in the past been a contingent work or contractor for GLOBAL
                           # FOUNDRIES?" (GlobalFoundries, 2026-12-02)
                           r"|\bhave you\b.{0,25}\bbeen an? (contingent|contractor|consultant)\b"
+                          # "Are you currently or have you in the past provided services to Solventum as a contract
+                          # worker or consultant?" (Solventum, 2026-12-07)
+                          r"|\b(provided|performed) services\b.{0,80}\bas an? (contract(or| worker)|consultant|"
+                          r"contingent)\b"
                           # "Have you worked at AppLovin or any of its affiliates before?" (Wurl, 2026-11-20); never
                           # "worked with" (a skill: "Have you worked with Python before?")
                           r"|\bhave you (ever )?(worked|been employed)\s+(at|for|by)\b.{0,80}\bbefore\b", 0.9),
@@ -415,6 +468,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("major_fits", r"\b(major|field of study|area of study|degree)\b.{0,40}\b(correspond\w*|align\w*|relat\w*|"
                    r"match\w*|relevant|fit)\b.{0,40}\b(job|posting|position|role|work|opportunity)\b", 0.9),
     ("major", r"\bmajor\b(?! life)|\bdiscipline\b|\bfield of study\b|\barea of study\b", 0.9),  # not "major life activities"
+    # "How many credit hours towards your degree do you anticipate having completed by the time you would start this
+    # position?" got the degree rule's "Master of Science" (RTX, 2026-12-08): a count nothing records
+    ("credit_hours", r"\bcredit[\s-]hours?\b|\b(semester|quarter) hours\b|\bhow many credits?\b"
+                     r"|\bcredits? (completed|earned)\b", 0.95),
     # "What is the highest level of education you have completed?" (Scout Motors, 2026-11-18): the finished degree
     # (Bachelor's), not the Master's still in progress. Before the general degree rule.
     # ("...you are pursuing or have completed" still means the degree in progress)
@@ -430,6 +487,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # it is, not its name
     ("school_in_us", r"\b(school|university|college|institution)\b.{0,60}\b(located|based)\b.{0,15}"
                      r"\b(united states|u\.?s\.?a?\b)", 0.9),
+    # "Do you have a high school diploma or equivalent?" (GEICO, 2026-12-08) got his university's name: he holds a
+    # bachelor's, so yes
+    ("high_school_diploma", r"^\W*(do you (have|hold|possess)|have you (earned|completed|received|obtained))\b.{0,30}"
+                            r"\b(high school (diploma|degree|education)|GED)\b", 0.95),
     ("school", r"^(?!.*\b(accomplishments?|achievements?|projects?|experiences?|coursework)\b).*?"
                r"(\bschool\b|\buniversity\b|\bcollege\b|\binstitution\b)", 0.85),
     ("relocate_from", r"\b(moving|relocat\w*|move) from\b|\bcity,? state,? (and )?zip\b", 0.9),
@@ -445,12 +506,26 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("full_time_start", r"\b(able to|available to|can you|could you)\b.{0,30}\b(begin|start)\b.{0,40}\bfull[- ]time\b", 0.9),
     ("start_date", r"\bstart date\b|\bwhen (can|could|would|will) you (be able to |be available to )?(start|begin)\b"
                    r"|\bavailab\w* to (start|begin)\b"
-                   r"|\bearliest\b.*\b(start|begin)\b", 0.9),
+                   r"|\bearliest\b.*\b(start|begin)\b"
+                   # "How soon after accepting an offer would you be able to start working?" (Little Caesars, 2026-12-07)
+                   r"|\bhow soon\b.{0,60}\b(start|begin)\b", 0.9),
     # what he earns now isn't the posting's pay: Serko's Workable form got 100000 for "Current Salary" (2026-11-24)
     ("current_salary", r"\b(current|present|previous|prior|last|most recent)\b.{0,20}\b(salary|compensation|pay|wages?"
                        r"|ctc|base)\b", 0.95),
+    # "What forms of deferred compensation do you currently have (e.g., unpaid or deferred bonus, equity, or other
+    # long-term incentive)...?" asks what he holds now, not what he wants: none, since he isn't employed (Vatsal,
+    # 2026-12-02). It got the salary rule's "114000" (iCapital, 2026-12-07)
+    ("deferred_comp", r"\bdeferred (compensation|bonus(es)?)\b|\bunvested (equity|stock|shares|options|rsus?)\b"
+                      r"|\b(forfeit|leave behind|walk away from)\b.{0,60}\b(bonus|equity|compensation|incentives?)\b",
+     0.9),
+    # "Is required rate hourly or annually?" (Thorlabs, 2026-12-08): which unit his pay answer is in
+    ("pay_period", r"\b(hourly|per hour)\b.{0,25}\bor\b.{0,25}\b(annual(ly)?|yearly|salary|per year)\b"
+                   r"|\b(annual(ly)?|yearly|per year)\b.{0,25}\bor\b.{0,25}\b(hourly|per hour)\b", 0.9),
+    # "Notice Period" (Thorlabs, 2026-12-08): what he owes a current employer; he has none
+    ("notice_period", r"^\W*notice period\W*$|\bhow much notice\b|\bwhat is your notice period\b", 0.9),
     ("salary", r"\bsalary\b|\bcompensation\b|\bpay (expectation|range)s?\b|\bwages?\b|"
-               r"\b(desired|expected|hourly|annual)\b.{0,20}\b(pay|rate|wage)\b", 0.9),
+               r"\b(desired|expected|hourly|annual)\b.{0,20}\b(pay|rate|wage)\b"
+               r"|\brequired (pay )?(rate|pay)\b", 0.9),  # "What is your required pay rate?" (Thorlabs, 2026-12-08)
     ("how_did_you_hear", r"\bhow did you (hear|learn|find|connect|come across|come to know)\b|\bwhere did you (hear|find|"
                          r"learn)\b", 0.95),  # "How did you come to know about this opportunity?" (Vertiv, 2026-11-19)
     ("how_did_you_hear", r"\bsource\b", 0.85),
@@ -466,7 +541,15 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                      r"|\bresign\w* in lieu of termination\b|\b(known by|used|worked under) (any |an )?other names?\b"
                      r"|\bchanged your (legal )?name\b"
                      # "Are there any pending criminal charges against you...?" (TMNA, 2026-12-01)
-                     r"|\b(pending )?criminal charges? (against|pending)\b", 0.95),
+                     r"|\b(pending )?criminal charges? (against|pending)\b"
+                     # "Have you ever been or currently debarred by the U.S. FDA or excluded by the OIG?" (Heartflow)
+                     r"|\bdebar(red|ment)\b|\bexcluded by (the )?(oig|office of (the )?inspector general)\b"
+                     # Bristol Myers Squibb's Workday (2026-12-07): "appeared on the HHS/OIG List of Excluded
+                     # Individuals/Entities", "disqualified or restricted by the FDA or HHS from receiving
+                     # investigational drugs", "the subject of any pending inquiry by any governmental entity or
+                     # licensing association"
+                     r"|\blist of excluded individuals\b|\b(disqualified|restricted) by the (fda|hhs)\b"
+                     r"|\bpending inquiry by any governmental\b", 0.95),
     ("background_check", r"\bbackground (check|screen)", 0.9),
     ("clearance", r"\bclearance\b", 0.9),
     # military service, his or a spouse's or partner's: always No (Vatsal, 2026-11-16). Before the veteran rule.
@@ -485,17 +568,27 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("work_location", r"\bwhich (\w+ )?(office|hub|location|city)\b|\b(prefer|preference)\w*\b.*\b(location|office|hub|site"
                       r"|city)\b|\bwork (location|arrangement)\b", 0.95),
     ("address_zip", r"\bzip\b|\bpostal\b", 0.9),
-    ("address_full", r"\b(mailing|home|current|full|permanent|residential|physical) address\b", 0.9),  # "Physical
-    # Address" (Samsung Semiconductor on Greenhouse, 2026-12-01)
+    # "Permanent Address Line 1/Line 2/City/Country/State" are its parts (Armstrong on SuccessFactors, 2026-12-07: all
+    # five got the whole address)
+    ("address_full", r"\b(mailing|home|current|full|permanent|residential|physical) address\b" + _ADDRESS_PART, 0.9),
+    # "Physical Address" (Samsung Semiconductor on Greenhouse, 2026-12-01)
     # "Address Line 3" took the street again, a copy of line 1 (Honeywell and Fortinet on Oracle, 2026-11-20)
     ("address_line_extra", r"\baddress (line )?[3-9]\b", 0.9),
     ("address_line2", r"\baddress (line )?2\b|^\s*(apartment|apt|suite|unit)\b", 0.85),
     # "Address1" (Oracle's own site, 2026-12-01)
-    ("address_street", r"\bstreet\b|\baddress line\b|\bmailing address\b|\bhome address\b|^\s*address\s*1?\s*$", 0.85),
-    ("address_country", r"^\s*country\b", 0.85),
-    ("address_state", r"^\s*(state|province)\b", 0.85),
-    ("address_city", r"^\s*city\b", 0.85),
-    ("address_county", r"^\s*county\s*$", 0.85),
+    ("address_street", r"\bstreet\b|\baddress line\b|\b(mailing|home) address\b" + _ADDRESS_PART + r"|^\s*address\s*1?\s*$",
+     0.85),
+    ("address_country", r"^\s*country\b|\baddress country\b", 0.85),
+    # "Do you currently reside in Houston, TX?" (Persona AI, 2026-12-08): checked against his own city
+    ("reside_in_place", r"^\W*(do|are) you (currently |presently )?(reside|live|living|residing|located|based) in\b",
+     0.9),
+    # "What state do you currently reside in?" (Heartflow, 2026-12-07)
+    # "Region/State" (Eightfold, Boston Scientific, 2026-12-08)
+    ("address_state", r"^\s*(state|province)\b|^\s*region\s*/\s*(state|province)\s*\*?\s*$"
+                      r"|\bwhat (state|province) do you (currently )?(reside|live)\b"
+                      r"|\bstate of residence\b|\baddress (state|province)\b", 0.85),
+    ("address_city", r"^\s*city\b|\baddress (city|town)\b", 0.85),
+    ("address_county", r"^\s*county\s*$|\baddress county\b", 0.85),
     ("signature_date", r"^\s*(today'?s )?date\s*$|^\s*date signed\s*$|\bsignature date\b", 0.9),
     ("language", r"^\s*(preferred )?language\s*$", 0.85),
     ("location_city", r"\blocation\b|\bwhere (do you|are you) (live|located|based)\b|\bcurrent city\b", 0.85),
@@ -540,6 +633,34 @@ def us_state_code(value: str) -> Optional[str]:
     if v.upper() in _US_STATES:
         return v.upper()
     return next((code for code, name in _US_STATES.items() if name.lower() == v.lower()), None)
+
+
+def _reside_in(q: FormQuestion, address: Any) -> Value:
+    """"Do you currently reside in Houston, TX?" answered from his own address: Yes for his city, his state named alone,
+    or the U.S.; No for another named place. A list of places or a question that also asks something else goes to
+    Claude. A choice that isn't Yes/No goes to Claude too."""
+    ask = Value(None, "", note="where he lives, asked in a way helper can't answer from his address: Claude answers")
+    if q.options and not all(re.fullmatch(r"(?i)\W*(yes|no)\W*", o) for o in q.options):
+        return ask
+    m = re.search(r"(?i)\b(?:reside|live|living|residing|located|based) in (?:the )?(.+?)[\s?.!]*$", q.label.strip())
+    place = (m.group(1) if m else "").strip()
+    if not place or not address.city or re.search(r"(?i)\b(following|one of|any of|either|or|and|within|miles?)\b",
+                                                   place) or place.count(",") > 1:
+        return ask
+    why = "profile address (where he lives now; he can relocate)"
+    if re.fullmatch(r"(?i)(united states( of america)?|u\.?\s?s\.?(a\.?)?|us|america)", place):
+        us = _norm(address.country or "") in ("united states", "united states of america", "usa", "us")
+        return Value("Yes" if us else "No", why)
+    if re.search(rf"(?i)\b{re.escape(address.city)}\b", place):
+        return Value("Yes", why)
+    state = (address.state or "").strip()
+    states = {s.lower() for s in (state, _US_STATES.get(state.upper(), "")) if s}
+    alone = re.sub(r"(?i)^(the )?(state of )?|\s+(state|area)$", "", place).strip().lower()
+    if alone in states:
+        return Value("Yes", why)
+    if re.match(r"[A-Z]", place):  # a named city, area or state that isn't his
+        return Value("No", why)
+    return ask
 
 
 # Oracle's geography search boxes (ZIP Code, City, County; Fortinet and Ralliant, 2026-11-20) show the first 500 places
@@ -599,6 +720,11 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             return "language_fluent", 0.95  # "I am fluent in this language."
         if re.search(r"(?i)\b(overall|reading|speaking|writing|comprehension|listening|translation|proficiency|level|fluency)\b", text):
             return "language_level", 0.95
+    if re.search(r"(?i)\bexport licen[cs]e\b", text) and re.search(
+            r"(?i)\b(citizen|national)s?(hip)?\b.{0,200}\b(group e|cuba|iran|north korea|syria)\b", q.description or ""):
+        # "Would you require an export license under the circumstances described below?" with the countries only in
+        # its description (Waymo, 2026-12-08)
+        return "export_license_listed", 0.95
     if q.options and re.fullmatch(r"(?i)\W*i am (one of the following|an?)\W*", text) and \
             sum(bool(re.search(r"(?i)\bu\.?\s?s\.? citizen\b|\bpermanent resident\b", o)) for o in q.options) >= 2:
         # "I am one of the following:" with U.S. citizen, Permanent resident, ..., Visa holder (Atlanta Fed, 2026-12-01)
@@ -610,9 +736,9 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             continue
         if key.startswith("location") and re.search(r"(?i)\bemployee'?s? name\b|\breferr", text):
             continue  # "Please provide WM Employee Name and Location (or City/State)" isn't his city (WM, 2026-12-01)
-        if key == "full_name" and re.search(r"(?i)\b(employee|referr\w*|recruiter|relative|supervisor|manager)'s\b"
-                                            r"|\b(referr\w*|referring)\b", text):
-            continue  # someone else's name is never his (Xometry's referrer box, 2026-12-04)
+        if key in ("full_name", "first_name", "last_name", "preferred_first_name") and re.search(
+                r"(?i)\b(employee|referr\w*|recruiter|relative|supervisor|manager)'s\b|\b(referr\w*|referring)\b", text):
+            continue  # someone else's name is never his (Xometry's referrer box, 2026-12-04; Built's, 2026-12-07)
         if key == "email" and q.options:  # a choice that mentions an email address isn't the email box: "...email
             continue  # Careers@Trimble.com" (Trimble's AI consent) and "your work email address" (Atlanta Fed), 2026-12-01
         if key == "attestation" and not (q.type == "boolean" or q.options):
@@ -706,7 +832,8 @@ class Pay:
         return (self.low + self.high) / 2 * {"hour": 2080, "week": 52, "month": 12, "year": 1}[self.period]
 
 
-_MONEY = r"\$\s?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*([kK])?"
+# "$75,000.00 to $90,000.00 annually" read as $75,000 alone: the cents stopped the range (Northmarq, 2026-12-07)
+_MONEY = r"\$\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*([kK])?"
 _PAY_RE = re.compile(_MONEY + r"(?:\s*(?:-|\u2013|\u2014|to|and)\s*" + _MONEY + r")?")
 
 
@@ -727,6 +854,20 @@ def _own_line(text: str, start: int, end: int) -> str:
     line_start = max(text.rfind("\n", 0, start) + 1, start - 60, 0)
     line_end = text.find("\n", end)
     return text[line_start:(line_end if line_end != -1 else len(text))][:200].lower()
+
+
+def _attached(text: str, start: int, end: int) -> str:
+    """What an amount is for: its own sentence up to the amount, and the words after it up to a "+", ";" or "plus".
+    "Pay Rate: $55.00 per hour + relocation stipend and transportation stipend" is pay, and the stipends after the "+"
+    are other amounts (iCapital, 2026-12-07); "Tuition reimbursement up to $5,250/year" and "a $5,000 sign-on bonus"
+    are benefits."""
+    line = _own_line(text, start, end)
+    at = line.find(text[start:end].lower())
+    if at < 0:
+        return line
+    before = re.split(r"(?<=[.!?])\s+", line[:at])[-1]
+    after = re.split(r"\+|;|\bplus\b", line[at + end - start:], maxsplit=1)[0]
+    return before + line[at:at + end - start] + after
 
 
 def _pay_level(line: str) -> Optional[str]:
@@ -755,7 +896,7 @@ def posted_pay(text: str, level: Optional[str] = None) -> Optional[Pay]:
         # a benefit's amount isn't pay: Voya's "Tuition reimbursement up to $5,250/year" came before its salary range
         # and became the answer (2026-11-30)
         if re.search(r"tuition|reimburse|bonus|stipend|relocation|401\s*\(?k|allowance|credit|sign[- ]on|referral"
-                     r"|per diem|wellness", _own_line(text, m.start(), m.end())):
+                     r"|per diem|wellness", _attached(text, m.start(), m.end())):
             continue
         # the amount's own line says the period first: Voya's "$75,000-$90,000 USD" followed a sentence about
         # prorating "hours", which read as an hourly rate and dropped it (2026-11-30)
@@ -1042,6 +1183,8 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value(name.split()[0] if name and "first" in q.label.lower() else name, "profile preferred_name")
     if key == "full_name":
         return Value(t1.full_name, "profile full_name")
+    if key == "name_and_agency":
+        return Value(f"{t1.full_name}, N/A" if t1.full_name else None, "profile full_name; no agency (he applies himself)")
     if key == "email":
         return Value(t1.email, "profile email")
     if key == "phone":
@@ -1060,16 +1203,16 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value("United States of America (+1)" if us else None, "profile phone", aliases=("+1", "united states"))
     if key == "phone_extension":
         return Value(None, "", note="no extension")
-    if key == "linkedin_url":
-        return Value(t1.linkedin_url, "profile linkedin_url")
-    if key == "github_url":
-        return Value(t1.github_url, "profile github_url")
-    if key == "portfolio_url":
-        return Value(t1.portfolio_url, "profile portfolio_url")
+    if key in ("linkedin_url", "github_url", "portfolio_url"):
+        url = {"linkedin_url": t1.linkedin_url, "github_url": t1.github_url, "portfolio_url": t1.portfolio_url}[key]
+        # "Do you have a LinkedIn profile?" with Yes and No (CSI, 2026-12-08): he has one, so Yes
+        if url and any(re.fullmatch(r"\W*yes\W*", o, re.I) for o in q.options or ()):
+            return Value("Yes", f"profile {key} (he has one)")
+        return Value(url, f"profile {key}")
     if key == "school_in_us":  # Northeastern University, in Boston
         return Value("Yes", "profile school (Northeastern University, Boston)", confidence=1.0)
-    if key == "school":
-        return Value(t1.current_school, "profile current_school")
+    if key == "school":  # a list without his school: "Other" (Heartflow's 15 schools, 2026-12-07)
+        return Value(t1.current_school, "profile current_school", fallback_other=True)
     if key == "degree_in_progress":  # the choice that names the degree still in progress (key_for: only with one)
         current = next((e for e in ctx.profile.education if e.end == "per_run"), None)
         graduate = bool(current and re.search(r"(?i)\b(master|doctor|ph\.?\s?d|mba)", current.degree))
@@ -1097,6 +1240,18 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value(None, "profile major", note=f"the posting's fields don't name {t1.major}: a judgment call")
     if key == "major":
         return Value(t1.major, "profile major")
+    if key == "high_school_diploma":
+        return Value("Yes", "profile education (a bachelor's degree, so a high school diploma)",
+                     aliases=("yes", "high school diploma", "diploma"))
+    if key == "grad_in_window":
+        from .eligibility import _grad_window
+
+        lower, upper, _ = _grad_window([q.label], ctx.today)
+        mine = parse_month_year(ctx.grad_date)
+        if not mine or not (lower or upper):
+            return Value(None, "this run's graduation date", note="couldn't read the question's window")
+        inside = (not lower or (mine.year, mine.month) >= lower) and (not upper or (mine.year, mine.month) <= upper)
+        return Value("Yes" if inside else "No", f"this run's graduation date ({ctx.grad_date}) against the window")
     if key == "graduation_date":
         return Value(ctx.grad_date, "this run's graduation date", candidates=_grad_candidates(ctx.grad_date),
                      fallback_other=True)  # no option for it: "Other", then the date in the follow-up box
@@ -1119,6 +1274,12 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                          note=None if len(program) == 1 else "no single master's program among the choices")
         label = q.label.replace("’", "'")
         levels, own = _levels_named(label), _levels_named(current.degree) if current else set()
+        # "Are you currently pursuing a Bachelor's or higher degree in Computer Science, Software or Computer
+        # Engineering?" (Boston Scientific, 2026-12-08): every level above the one named counts too
+        if levels and re.search(r"(?i)\bor (higher|above|greater|more advanced)\b|\bor an? (higher|advanced) degree\b",
+                                label):
+            order = [name for name, _ in _DEGREE_LEVELS]
+            levels = set(order[min(order.index(n) for n in levels):])
         if current and levels and own and not levels & own:
             # "Are you currently pursuing a Bachelor's degree?" names only degrees he isn't working on
             return Value("No", f"profile education (his {current.degree} isn't among the degrees named)")
@@ -1180,6 +1341,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         # '(Select "Yes" if you are currently on an F-1 OPT/STEM OPT ... visa)' (Trimble, 2026-12-01)
         includes = re.search(r"(includ\w*|such as|e\.g\.|i\.e\.|\bex\b[:.]?|\bexamples?\b|means|counts?|consider\w*)"
                              r"[^?]{0,60}?\b(CPT|OPT|F-?1|I-?983)\b"
+                             # "...includes but is not limited to the following: H-1B, H-1B1, J-1, TN, E-3, O-1, job
+                             # portability benefit (I-485 Supplement Js), F-1 CPT, F-1 STEM OPT..." (GEICO, 2026-12-08)
+                             r"|\bincludes?,? but (is |are )?not limited to\b[^?]{0,200}?\b(CPT|OPT|F-?1|I-?983)\b"
                              # a bare list of visa kinds: "require sponsorship (H1B, F1, J1, TN, etc.)" (Tactile,
                              # 2026-12-04); "sponsorship (CPT/OPT)" alone, with no work visa beside it, stays unclear
                              r"|\bsponsor\w*\s*\((?=[^)]*\bH-?1-?B\b)[^)]{0,60}?\b(CPT|OPT|F-?1)\b"
@@ -1207,8 +1371,21 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             return Value(None, "profile citizenship")
         listed = re.search(rf"(?i)\b{re.escape(t1.citizenship)}\b", q.label)
         return Value("Yes" if listed else "No", "profile citizenship (checked against the countries listed)")
+    if key == "credit_hours":
+        return Value(None, "", note="credit hours aren't in the master list or profile: yours to give")
+    if key == "export_license_listed":  # a license only a citizen of the listed countries needs (RTX, 2026-12-08)
+        why = "profile citizenship (not one of the countries that need an export license)"
+        if not t1.citizenship or re.search(rf"(?i)\b{re.escape(t1.citizenship)}\b", f"{q.label} {q.description or ''}"):
+            return Value(None, "profile citizenship", note="your citizenship is on the export-license list: your call")
+        if not q.options:
+            return Value("No", why)
+        go = [o for o in q.options if re.search(r"(?i)\b(proceed|continue)\b", o)
+              and not re.search(r"(?i)\bnot\b|n't\b", o)] or [o for o in q.options if re.search(r"(?i)^\W*no\b", o)]
+        return Value(go[0], why) if len(go) == 1 else Value(None, why, note="no single choice that goes on")
     if key == "listed_residency":
         return Value(None, "", note="permanent residency in the listed countries isn't in the profile: Claude answers")
+    if key == "reside_in_place":
+        return _reside_in(q, t1.address)
     if key == "other_citizenship":  # a citizenship besides the U.S. one (Draper, 2026-11-20)
         if not t1.citizenship:
             return Value(None, "profile citizenship")
@@ -1243,6 +1420,13 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                              confidence=given.confidence)
         return given
     if key == "sms_consent":
+        # every one answered so far opted in (Visa "Opt-In", Lucid "Yes", Rippling "Yes - I consent to receiving text
+        # messages", remembered 2026-11-19 to 2026-11-23); Rippling keeps Apply off until it's picked (FieldPulse,
+        # 2026-12-08), though it isn't marked required
+        yes = [o for o in q.options if re.search(r"(?i)^\W*(yes|opt[- ]?in|i (consent|agree)|agree|accept)\b", o)
+               and not re.search(r"(?i)\b(not|don't|do not|decline|opt[- ]?out)\b", o)]
+        if len(yes) == 1:
+            return Value(yes[0], "rule: text-message updates, opted in as in every earlier answer")
         return Value(None, "", note="a text-message consent choice: Claude answers it")
     if key == "hours_per_week":
         role = f"{ctx.job.role_title if ctx.job is not None else ''} {q.label}"
@@ -1254,7 +1438,11 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                      aliases=("yes", "i can", "i am willing", "i am able"))
     open_to_all = "all" in (t1.work_location_preferences or "").lower()
     if key in ("relocate", "work_location") and q.type == "multi_select" and q.options and open_to_all:
-        return Value("; ".join(q.options), "profile work_location_preferences (open to all)", confidence=0.95)
+        # every place, never the refusal or the write-in beside them ("Texas; Vermont; Not willing to relocate",
+        # National Life, 2026-12-08)
+        places = [o for o in q.options if not _NOT_A_PLACE.search(o)]
+        if places:
+            return Value("; ".join(places), "profile work_location_preferences (open to all)", confidence=0.95)
     if key == "relocate":
         return Value(t1.willing_to_relocate, "profile willing_to_relocate")
     if key == "relocate_from":  # where he'd move from: home (Vatsal, 2026-11-15: "Seattle, Washington - 98105")
@@ -1321,6 +1509,26 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             yes = affirmative_option(q.options)
             return Value(yes, why) if yes else Value(None, why, note="can't tell which choice says yes")
         return Value("Yes", why)
+    if key == "deferred_comp":  # he isn't employed, so he holds no deferred pay or unvested equity
+        why = "rule: not currently employed, so no deferred compensation (Vatsal, 2026-12-02)"
+        if q.options:
+            no = [o for o in q.options if re.search(r"(?i)^\W*(no|none|not applicable|n/?a)\b", o)]
+            return Value(no[0], why) if len(no) == 1 else Value(None, why, note="no single 'No' or 'None' choice to pick")
+        return Value("None", why)
+    if key == "pay_period":  # the salary rule's figure is annual unless the question asks for hourly or monthly
+        why = "salary rule: the pay answer is an annual figure"
+        if not q.options:
+            return Value("Annually", why)
+        year = [o for o in q.options if re.search(r"(?i)\b(annual(ly)?|yearly|per year|salary|salaried)\b", o)]
+        return Value(year[0], why) if len(year) == 1 else Value(None, why, note="no single annual choice to pick")
+    if key == "notice_period":  # he isn't employed, so he owes no notice (Vatsal, 2026-12-02: "currently not employed")
+        why = "rule: not currently employed, so no notice period"
+        if ctx.employment != "internship":  # a full-time start is May 2027, after graduation: not "immediately"
+            return Value(None, why, note="full-time roles start after graduation (May 2027): Claude picks the choice")
+        now = [o for o in q.options if re.search(r"(?i)\bimmediate(ly)?\b|^\W*(none|no notice|0\b)", o)]
+        if not q.options:
+            return Value("Available immediately", why)
+        return Value(now[0], why) if len(now) == 1 else Value(None, why, note="no single 'immediately' choice to pick")
     if key == "currently_employed":  # Vatsal, 2026-12-02: "currently not employed"
         why = "rule: not currently employed (Vatsal, 2026-12-02)"
         if q.options:
@@ -1493,8 +1701,10 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
     if key == "address_city":
         return Value(t1.address.city, "profile address", searched=searched_place(key, q, t1.address))
     if key == "address_state":
-        return Value(t1.address.state, "profile address",
-                     aliases=(_US_STATES.get((t1.address.state or "").upper(), ""),))
+        name = _US_STATES.get((t1.address.state or "").upper(), "")
+        # a list of state names takes "Washington" itself for WA, not a guess to confirm (Armstrong, 2026-12-07)
+        return Value(t1.address.state, "profile address", aliases=(name,),
+                     candidates=(name, t1.address.state) if name else ())
     if key == "address_zip":
         return Value(t1.address.postal_code, "profile address", searched=searched_place(key, q, t1.address))
     if key == "address_country":
@@ -1816,8 +2026,8 @@ def _decide(q: FormQuestion, value: Value, label_conf: float, cfg: Config,
                 break
         if (best is None or score < 0.8) and value.fallback_other:
             other = next((o for o in q.options if _norm(o) in ("other", "others", "other please specify")), None)
-            if other:
-                best, score = other, 0.7
+            if other:  # a school list without his school surely means "Other"; elsewhere Vatsal confirms it
+                best, score = other, (1.0 if key == "school" else 0.7)
         if (best is None or score < cfg.match_ask_threshold) and q.searchable and len(q.options) >= 90 \
                 and key in ("address_country", "citizenship_country"):
             # a long list shows only its first entries until typed into: Grainger's Country listed 99 countries, the

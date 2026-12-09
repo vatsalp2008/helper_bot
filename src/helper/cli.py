@@ -252,6 +252,10 @@ def fill(
     rescan: Annotated[bool, typer.Option("--rescan", help="Read a company-site form's questions again first (a refill "
                                          "after helper learned to read that kind of form); questions the rules can't "
                                          "answer go to Claude, as in `helper continue`.")] = False,
+    submit: Annotated[bool, typer.Option("--submit", help="You said to send this run: helper clicks Submit once the "
+                                         "form is filled, even where auto-submit would wait for you (an eligibility "
+                                         "note, drafts to review, an earlier click that sent nothing). A CAPTCHA, form "
+                                         "errors or an empty required field still stop it.")] = False,
 ) -> None:
     """Fill the application form in a browser window, stop before Submit, and log the result after you submit."""
     from .apply import fill_run, replan as replan_answers, rescan as rescan_form
@@ -268,7 +272,8 @@ def fill(
         changes = replan_answers(paths, cfg, run_id)
         typer.echo("Planned again with today's rules" + (":\n" + "\n".join(f"  {c}" for c in changes) if changes
                                                          else ": no answers changed."))
-    outcome = fill_run(paths, cfg, run_id, dry_run=dry_run, wait_minutes=wait, headless=True if headless else None)
+    outcome = fill_run(paths, cfg, run_id, dry_run=dry_run, wait_minutes=wait, headless=True if headless else None,
+                       vatsal_submit=submit)
     typer.echo(outcome.message)
     if outcome.status == "filled":
         raise typer.Exit(EXIT_NEEDS_USER)

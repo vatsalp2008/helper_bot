@@ -21,7 +21,7 @@ from ..htmltext import html_to_text
 from ..models import FormQuestion, Job
 from ..tracker.db import now_iso
 from . import common, dom
-from .common import FieldResult
+from .common import FieldResult, error_text
 
 ANCHORS = ("form input[type=email]", "input[type=email]", "form input[type=file]", "form textarea", "input[type=tel]")
 _KNOWN = re.compile(
@@ -49,8 +49,14 @@ DISCOVER_JS = r"""
   // you:", Honeywell, 2026-11-20): never read, so a required question stayed empty
   const CONTROLS = 'input, select, textarea, [role=combobox], [role=radiogroup], ul.cx-select-pills-container[role=list]';
   const isField = c => ['INPUT', 'SELECT', 'TEXTAREA'].includes(c.tagName);
+  // a dropdown's hidden twin that only carries its value and required mark for the form: Workable's
+  // <input name="CA_2109" required tabindex="-1" aria-hidden="true"> beside its combobox was read as a second, text
+  // question named "CA_2109" (Thorlabs, 2026-12-08)
+  const twin = x => x.tagName === 'INPUT' && x.getAttribute('aria-hidden') === 'true' && x.tabIndex === -1
+    && !['radio', 'checkbox', 'file'].includes((x.type || '').toLowerCase());
   const all = [...document.querySelectorAll(CONTROLS)].filter(c => {
     if (c.closest('header, nav, footer, [role=search], [role=navigation]')) return false;
+    if (twin(c)) return false;
     if (!isField(c)) {  // a radio group with real inputs, or a combobox wrapping its input, is read by those inputs
       if (c.querySelector('input, select, textarea')) return false;
       if (c.getAttribute('role') === 'radiogroup' && !c.querySelector('[role=radio]')) return false;
@@ -61,7 +67,15 @@ DISCOVER_JS = r"""
     if (skipType(t)) return false;
     return visible(c) || t === 'file' || t === 'radio' || t === 'checkbox';  // styled controls hide the real input
   });
-  const optionLabel = c => text(c.labels && c.labels[0]) || c.getAttribute('aria-label') || c.value || '';
+  // Rippling hides each radio inside a role=radio option named by its aria-labelledby: the value is only "true" or
+  // "false" ("...receive text message updates from FieldPulse", 2026-12-08)
+  const wrapName = c => {
+    const w = c.closest('[role=radio], [role=checkbox]');
+    if (!w || w === c) return '';
+    const ids = (w.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    return ids.map(id => text(document.getElementById(id))).join(' ').trim() || (w.getAttribute('aria-label') || '').trim();
+  };
+  const optionLabel = c => text(c.labels && c.labels[0]) || c.getAttribute('aria-label') || wrapName(c) || c.value || '';
   // a widget's own name says nothing about the question: BambooHR labels both upload boxes "file-input", and the
   // cover letter box got the resume (All Options, 2026-11-18); the words next to it name it
   const GENERIC = /^(file[-_ ]?input|file|upload|search|textbox|input|select|combobox|choose)\s*(\.\.\.|…)?$/i;
@@ -84,8 +98,17 @@ DISCOVER_JS = r"""
     if (named) { labelEl = document.getElementById(ids[ids.length - 1]); return named; }
     return (g.getAttribute('aria-label') || '').trim();
   };
+  const labelledBy = c => {
+    const ids = (c.getAttribute('aria-labelledby') || '').split(/\s+/).filter(id => id && id !== c.id);
+    const named = ids.map(id => text(document.getElementById(id))).join(' ').trim();
+    return named ? [named, document.getElementById(ids[ids.length - 1])] : null;
+  };
   const own = (c, members) => {
     const kind = (c.type || '').toLowerCase();
+    // a <label> wrapped around the box itself holds only its icon ("SVGs not supported by this browser."); the
+    // element its aria-labelledby names is the question (Workable's dropdowns, Thorlabs, 2026-12-08)
+    const wrapped = c.labels && c.labels.length && c.labels[0].contains(c) ? labelledBy(c) : null;
+    if (wrapped) { labelEl = wrapped[1]; return wrapped[0]; }
     if (c.labels && c.labels.length && (!['radio', 'checkbox'].includes(kind) || (kind === 'checkbox' && !members))) {
       const words = text(c.labels[0]);  // a lone checkbox's own label is the question ("I agree to the privacy policy")
       if (!(kind === 'file' && DROP_ZONE.test(words))) { labelEl = c.labels[0]; return words; }  // Rippling: drop zone
@@ -109,7 +132,7 @@ DISCOVER_JS = r"""
     const holds = group && members.every(m => group.contains(m));
     let w = holds ? group.parentElement : members[0].parentElement, best = holds ? group : null;
     for (let i = 0; i < 6 && w && w !== document.body; i++, w = w.parentElement) {
-      const inside = [...w.querySelectorAll(CONTROLS)].filter(x => !skipType((x.type || '').toLowerCase()));
+      const inside = [...w.querySelectorAll(CONTROLS)].filter(x => !skipType((x.type || '').toLowerCase()) && !twin(x));
       if (inside.some(x => !members.includes(x) && !members.some(m => x.contains(m) || m.contains(x)))) break;
       best = w;
     }
@@ -196,9 +219,13 @@ DISCOVER_JS = r"""
     // a search box that opens a list: a dropdown when its choices show without typing (discover() opens it to see),
     // a place search otherwise
     // Oracle's cx-select opens a grid (aria-haspopup="grid"; Nationality on Vertiv's form, 2026-11-19)
-    else if (role === 'combobox' && /^(listbox|grid)$/.test(c.getAttribute('aria-haspopup') || '')) listbox = true;
+    // Eightfold's "Country code" names no popup, only the list it controls; typed as text, it rejected the phone
+    // number (Boston Scientific, 2026-12-08)
+    else if (role === 'combobox' && (/^(listbox|grid)$/.test(c.getAttribute('aria-haspopup') || '')
+                                     || c.hasAttribute('aria-controls'))) listbox = true;
     const required = members.some(m => m.required || m.getAttribute('aria-required') === 'true')
-      || /\*|\(required\)/i.test(label) || starred(labelEl) || (box !== c && starred(box));
+      || /\*|\(required\)/i.test(label) || starred(labelEl) || (box !== c && starred(box))
+      || (box !== c && [...box.querySelectorAll('input[required]')].some(twin));  // the twin carries the mark
     const key = 'generic:' + (c.name || c.id || 'field-' + n);
     if (out.some(o => o.key === key)) return;
     box.setAttribute('data-helper-key', key);
@@ -628,6 +655,7 @@ def scan_page(page: Any) -> Scan:
         scan.login_wall = _login_wall(page)
         return scan
     scan.apply_url = page.url
+    decline_cookies(page)  # its backdrop blocks the clicks that read the dropdowns' choices (Thorlabs, 2026-12-08)
     scan.questions = discover(form)
     return scan
 
@@ -830,10 +858,25 @@ def fetch_job(url: str, session: Optional[Any] = None, scan: Callable[[str], Sca
                           "is closed, or the page was empty). Save the description to a file and use `--jd-file`.")
     ats = detect_ats(url)
     company = employer_brand(result.company or "", url, result.description)
+    text = html_to_text(result.description) if "<" in result.description else result.description
     return Job(url=url, ats=ats if ats != "unknown" else "generic", company=company or "Unknown",
                role_title=result.title or "Unknown role", location=result.location,
-               description_text=html_to_text(result.description) if "<" in result.description else result.description,
+               description_text=drop_related_jobs(text),
                questions=result.questions, source="page", fetched_at=now_iso(), apply_url=result.apply_url or url)
+
+
+# Microsoft's careers site (2026-12-07) shows "Insights from previous hires" (other people's top skills, such as Azure
+# Functions) and "Similar jobs" (titles such as "Data Science: PhD Internship Opportunities") under the posting. Read
+# as the posting's own words they became technologies it asks for and could read as a degree it asks for, so the text
+# ends where the first of them starts (never in the page's first lines).
+_RELATED_JOBS_RE = re.compile(r"(?im)^[ \t]*(?:insights from previous hires|similar (?:jobs|positions|openings)|"
+                              r"related (?:jobs|positions)|jobs you may (?:also )?(?:be interested in|like)|"
+                              r"recommended jobs|people (?:who viewed this job )?also viewed)[ \t]*:?[ \t]*$")
+
+
+def drop_related_jobs(text: str) -> str:
+    m = _RELATED_JOBS_RE.search(text)
+    return text[: m.start()].rstrip() if m and m.start() >= 400 else text
 
 
 _COOKIE_DECLINE_JS = r"""
@@ -869,6 +912,9 @@ def find_form(page: Any, timeout_ms: int = 15000) -> Optional[Any]:
     form = common.find_form(page, ANCHORS, timeout_ms=timeout_ms)
     if form is None and _click_apply(page) is not None:
         form = common.find_form(page, ANCHORS, timeout_ms=timeout_ms)
+    # a banner drawn after the form covers it: Workable's cookie notice came up after the first decline, and its
+    # backdrop blocked the clicks that open the dropdowns to read their choices (Thorlabs, 2026-12-08)
+    decline_cookies(page)
     return form
 
 
@@ -876,8 +922,30 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
               pause: Callable[[], None]) -> list[FieldResult]:
     """Fill every planned answer the page has (found again by its label). Never touches Submit."""
     by_label: dict[str, list[tuple[str, str]]] = {}
-    for f in root.evaluate(DISCOVER_JS):
-        by_label.setdefault(" ".join(f["label"].lower().split()), []).append((f["key"], f["type"]))
+
+    def tag() -> None:  # reading the form marks each question's box with its key (data-helper-key)
+        by_label.clear()
+        for f in root.evaluate(DISCOVER_JS):
+            by_label.setdefault(" ".join(f["label"].lower().split()), []).append((f["key"], f["type"]))
+
+    def find(a: Any) -> Any:
+        block = root.locator(f"[data-helper-key={json.dumps(a.field)}]")
+        if not block.count():
+            # a site that names its boxes anew on every load (Rippling, 2026-11-18: name, email and phone were "not
+            # found"): the same question is the one with the same label and type, when exactly one has it
+            same = by_label.get(" ".join(a.label.lower().split()), [])
+            # a search box planned as a dropdown (its choices were read) reads as a text box again on the page
+            keys = [k for k, t in same if t == a.type] or ([k for k, _ in same] if len(same) == 1 else [])
+            if len(keys) != 1 and a.type == "file":
+                # an upload box holding a file is named for it: Workable kept the earlier window's resume in its
+                # draft, and the box read "Replace file" (Thorlabs, 2026-12-08); a form's only upload box is the one
+                files = [k for found in by_label.values() for k, t in found if t == "file"]
+                keys = files if len(files) == 1 else keys
+            if len(keys) == 1:
+                block = root.locator(f"[data-helper-key={json.dumps(keys[0])}]")
+        return block
+
+    tag()
     results: list[FieldResult] = []
     # a country pick can reset the state list after it (All Options' BambooHR, 2026-11-18: State went back to
     # "-Select-" and the submit failed), so the country goes first; and on Oracle a State pick cleared the ZIP, City
@@ -886,15 +954,12 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
     for a in answers:
         if a.kind in ("skip", "unknown") or (a.value is None and a.type != "file"):
             continue
-        block = root.locator(f"[data-helper-key={json.dumps(a.field)}]")
+        block = find(a)
         if not block.count():
-            # a site that names its boxes anew on every load (Rippling, 2026-11-18: name, email and phone were "not
-            # found"): the same question is the one with the same label and type, when exactly one has it
-            same = by_label.get(" ".join(a.label.lower().split()), [])
-            # a search box planned as a dropdown (its choices were read) reads as a text box again on the page
-            keys = [k for k, t in same if t == a.type] or ([k for k, _ in same] if len(same) == 1 else [])
-            if len(keys) == 1:
-                block = root.locator(f"[data-helper-key={json.dumps(keys[0])}]")
+            # an earlier pick made the page draw a section again, without the marks reading put on it: Workable's
+            # Notice Period choice redrew the form, and the resume box was "not found" (Thorlabs, 2026-12-08)
+            tag()
+            block = find(a)
         if not block.count():
             results.append(FieldResult(a.field, a.label, not a.required, None,
                                        "not shown on this form" if not a.required else "field not found on the page"))
@@ -906,7 +971,7 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
         try:
             ok, shown, detail = dom._fill_one(root, block, a, resume_pdf, city, _iso_date)
         except Exception as exc:
-            ok, shown, detail = False, a.value, f"{type(exc).__name__}: {str(exc)[:120]}"
+            ok, shown, detail = False, a.value, error_text(exc)
         results.append(FieldResult(a.field, a.label, ok, shown, detail))
         pause()
     # a place that ended up empty after the others were picked is picked once more, narrowest last
@@ -920,7 +985,7 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
         try:
             ok, shown, detail = dom._fill_one(root, block, a, resume_pdf, city, _iso_date)
         except Exception as exc:
-            ok, shown, detail = False, a.value, f"{type(exc).__name__}: {str(exc)[:120]}"
+            ok, shown, detail = False, a.value, error_text(exc)
         results = [r for r in results if r.field != a.field] + [FieldResult(a.field, a.label, ok, shown, detail)]
     try:
         root.evaluate(SUBMIT_WATCH_JS)

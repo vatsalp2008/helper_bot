@@ -561,9 +561,19 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
                   if not r.ok and r.field.startswith("oracle:")]
         if failed:
             note += " helper couldn't finish: " + "; ".join(dict.fromkeys(failed[:6])) + "."
-        ctx.say(f"helper stops here: review the application in the window and click '{submit['text']}' yourself "
-                f"(helper never clicks Submit on Oracle yet).{note}")
         _AT_SUBMIT.add(id(page))
+        if ctx.submit and not note:  # Vatsal said to send it (2026-12-07): one click, never another
+            ctx.say(f"You said to submit this run: helper clicks '{submit['text']}' once.")
+            # used up here: Oracle refusing it (GM Financial: "1 issue that needs to be fixed") shows an earlier page,
+            # and helper came back and clicked SUBMIT three times
+            ctx.submit = False
+            ctx.on_submit_click()
+            if not _click(page, submit):
+                ctx.say(f"helper couldn't click '{submit['text']}': click it yourself in the window.")
+        else:
+            held = " You said to submit it, but helper doesn't send a form with gaps." if ctx.submit else ""
+            ctx.say(f"helper stops here: review the application in the window and click '{submit['text']}' yourself "
+                    f"(helper never clicks Submit on Oracle yet).{note}{held}")
         result = _wait_at_submit(page, ctx)
         if result == "changed":
             out.reached_review = False

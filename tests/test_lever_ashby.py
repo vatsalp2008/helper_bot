@@ -347,3 +347,59 @@ def test_an_ashby_phone_box_with_a_consent_choice_is_two_questions(browser: Any)
     assert all(r.ok for r in results), results
     assert page.input_value("input[name=phone]") == "+1 206 555 0100" and page.is_checked("input[value=y]")
     page.close()
+
+
+SEARCH_BOX = """<form><div data-field-path="625c">
+  <label class="ashby-application-form-question-title _required" for="625c">How did you hear about us?</label>
+  <div><input class="ashby-application-form-input-autocomplete" placeholder="Start typing..." role="combobox"
+              aria-autocomplete="list" aria-haspopup="listbox" value=""><button type="button">v</button></div>
+</div></form>
+<script>
+  // Ashby's search box (Shield AI, 2026-12-06): clicking lists nothing, typing lists the choices that contain the
+  // words, the arrow lists every choice, and only a picked choice is kept
+  const box = document.querySelector('input'), all = ['Campus visit', 'LinkedIn Post', 'LinkedIn Sponsored Job/Ad',
+    'Industry Conference', 'Twitter/X', 'Instagram', 'Referral', 'Handshake', 'Other'];
+  const close = () => document.querySelectorAll('[role=listbox]').forEach(l => l.remove());
+  const show = names => {
+    close();
+    if (!names.length) return;
+    const list = document.createElement('div'); list.setAttribute('role', 'listbox');
+    names.forEach(n => { const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = n;
+      o.onclick = () => { box.value = n; box.dataset.picked = n; close(); }; list.appendChild(o); });
+    document.body.appendChild(list);
+  };
+  box.addEventListener('input', () => show(box.value ? all.filter(n => n.toLowerCase().includes(box.value.toLowerCase())) : []));
+  document.querySelector('button').addEventListener('click', () => show(all));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+</script>"""
+
+
+def test_an_ashby_search_box_gets_one_of_its_choices(browser: Any) -> None:
+    # Shield AI (2026-12-06): "How did you hear about us?" was read with no choices, so the profile's "Career site" was
+    # planned, typed into the box (which listed nothing), counted as filled, and the submit came back "Missing entry
+    # for required field: How did you hear about us?"
+    from types import SimpleNamespace
+
+    page = browser.new_page()
+    page.set_content(SEARCH_BOX)
+    questions = dom.discover(page.main_frame)
+    assert [(q.label, q.type, q.options) for q in questions] == [
+        ("How did you hear about us?", "combobox", ['Campus visit', 'LinkedIn Post', 'LinkedIn Sponsored Job/Ad',
+                                                    'Industry Conference', 'Twitter/X', 'Instagram', 'Referral',
+                                                    'Handshake', 'Other'])]
+    assert page.locator("[role=option]").count() == 0  # the list was closed again, nothing picked
+    hear = plan_for(questions, "Shield").answers[0]
+    assert (hear.kind, hear.value) == ("auto", "Other")  # "Career site" isn't offered, and no social media choice
+
+    def fill(value: str):  # type: ignore[no-untyped-def]
+        a = SimpleNamespace(type="combobox", value=value, key="how_did_you_hear")
+        return dom._fill_one(page.main_frame, page.locator("[data-field-path='625c']"), a, Path("r.pdf"), None,
+                             lambda s: s)
+
+    ok, _, why = fill("Career site")  # the old blind plan: reported, never counted as filled
+    assert not ok and why.startswith("no option matches 'Career site' (choices: Campus visit")
+    assert page.input_value("input") == "" and page.locator("[role=option]").count() == 0
+    assert fill("Other") == (True, "Other", "")
+    assert page.input_value("input") == "Other" and page.get_attribute("input", "data-picked") == "Other"
+    assert fill("LinkedIn Post") == (True, "LinkedIn Post", "")  # typed words that list it: picked from the matches
+    page.close()

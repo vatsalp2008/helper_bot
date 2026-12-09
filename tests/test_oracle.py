@@ -248,6 +248,21 @@ def test_the_fill_summary_names_the_site_signed_in_to() -> None:
     assert "Reached Workday's Review page." in _flow_summary(result, [], 1, "workday")
 
 
+def test_a_field_that_filled_on_a_later_try_is_not_reported_unfilled() -> None:  # RTX's resume, 2026-12-08
+    from helper.adapters.common import FieldResult
+    from helper.apply import _flow_summary
+
+    result = oracle.FlowResult()
+    result.results = [FieldResult("workday:resume", "Resume/CV", False, "VatsalPatel_Resume.pdf", "the upload didn't finish"),
+                      FieldResult("workday:jobTitle", "Job Title", False, "Teaching Assistant", "not found"),
+                      FieldResult("workday:resume", "Resume/CV", True, "VatsalPatel_Resume.pdf"),
+                      FieldResult("workday:jobTitle", "Job Title", True, "Software Development Intern")]
+    summary = _flow_summary(result, [], 1, "workday")
+    assert "Filled 2 of 3 field(s)." in summary
+    assert "Resume/CV" not in summary
+    assert "NOT filled: Job Title: not found" in summary  # another entry's box, not a retry of the same one
+
+
 def test_an_entry_oracle_marks_invalid_is_finished(page: Any, tmp_path: Path) -> None:
     # Vertiv (2026-11-20): an education entry carried over without its Degree: "The Degree field is required."
     from helper.adapters.workday_page import SchoolEntry
@@ -355,6 +370,37 @@ def test_oracle_s_profile_page_after_submit_is_the_confirmation(page: Any, tmp_p
     assert result.reached_review and oracle.is_confirmation(page), said
     assert sum("helper stops here" in s for s in said) == 1, said
     assert not any("Paused for you" in s for s in said), said
+
+
+def test_a_run_vatsal_said_to_send_clicks_submit_once(page: Any, tmp_path: Path) -> None:
+    # Vatsal, 2026-12-07: "submit these ... auto submit" (GM Financial); helper otherwise stops at Oracle's Submit
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    clicks: list[int] = []
+    ctx = flow(said, pdf)
+    ctx.wait_seconds, ctx.submit, ctx.on_submit_click = 12, True, lambda: clicks.append(1)
+    page.goto(POSTING)
+    result = oracle.run_flow(page, ctx)
+    assert page.evaluate("() => window.recorded.submitted") and clicks == [1], said
+    assert result.reached_review and any("helper clicks 'Submit' once" in s for s in said), said
+    assert not any("helper stops here" in s for s in said), said
+
+
+def test_a_submit_oracle_refuses_is_never_clicked_again(page: Any, tmp_path: Path) -> None:
+    # GM Financial (2026-12-07): Oracle refused SUBMIT and showed the questions page; helper filled its way back and
+    # clicked SUBMIT three times (rule 10)
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    clicks: list[int] = []
+    ctx = flow(said, pdf)
+    ctx.wait_seconds, ctx.submit, ctx.on_submit_click = 2, True, lambda: clicks.append(1)
+    page.goto(POSTING + "/apply/email#refuse")
+    oracle.run_flow(page, ctx)
+    assert page.evaluate("() => window.recorded.submits") == 1 and clicks == [1], said
+    assert sum("helper clicks 'Submit' once" in s for s in said) == 1, said
+    assert any("helper stops here" in s for s in said), said  # the second time at Submit, it's Vatsal's
 
 
 def test_a_redrawn_submit_page_is_not_filled_again(page: Any, tmp_path: Path) -> None:

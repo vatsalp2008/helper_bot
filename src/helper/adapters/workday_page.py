@@ -690,6 +690,7 @@ def degree_aliases(degree: str) -> tuple[str, ...]:
 _DEGREE_OF = re.compile(r"(?i)\b(?:master|bachelor)(?:['’]?s)?\s+of\s+([a-z]+)")
 _OTHER_DEGREES = re.compile(r"(?i)\b(?:MBA|MFA|LLM|LLB|JD|MD|MPH|MEd|BBA)\b|\bof (?:business administration|laws?|fine "
                             r"arts|public health|education|medicine)\b")
+_NEAR_FIELDS = {"science", "sciences", "technology", "engineering", "computer", "computing", "applied"}
 _DEGREE_ABBREVIATIONS = {"science": ("msc", "ms", "bsc", "bs"), "engineering": ("beng", "meng", "be", "btech", "mtech")}
 
 
@@ -712,8 +713,11 @@ def degree_score(degree: str, option: str) -> float:
         return min(score, 0.5)  # a professional degree (MBA, law, medicine) is never his
     if theirs and mine and theirs.group(1).lower() != mine.group(1).lower():
         # another field of the same level: only when nothing closer is offered (KLA has no Master of Science, so
-        # "Masters of Technology (Masters)"; 2026-11-16)
-        return min(score, 0.86)
+        # "Masters of Technology (Masters)"; 2026-11-16), and only a science or engineering one. "Bachelor of Arts
+        # (B.A)" tied "Bachelor of Science (B.S)" for his Bachelor of Engineering and won as the shorter name on 16
+        # Workday forms (2026-11-18 to 2026-12-07); KLA's "Bachelors of Arts or Science" still names a science
+        named = set(re.findall(r"[a-z]+", (core or name)[theirs.start(1):].lower()))
+        return min(score, 0.86 if named & _NEAR_FIELDS else 0.8)
     words = set(re.findall(r"[a-z]+", f"{name} {examples}".lower()))
     level = "master" if degree.lower().startswith("master") else "bachelor"
     abbreviations = _DEGREE_ABBREVIATIONS.get(mine.group(1).lower(), ()) if mine else ()

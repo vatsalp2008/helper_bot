@@ -57,6 +57,16 @@ _CHECKED_JS = ("i => i.checked || ((i.closest('[role=radio],[role=checkbox],[rol
                "{getAttribute: () => null}).getAttribute('aria-checked') === 'true')")
 
 
+def error_text(exc: Exception) -> str:
+    """A fill error short enough for the log, keeping its reason: a click's timeout says what blocked it only in the
+    last lines of Playwright's call log ("<div ...> intercepts pointer events"), which the first 120 characters cut
+    off (Boston Scientific's dropdowns, 2026-12-08)."""
+    lines = [line.strip() for line in str(exc).splitlines() if line.strip()]
+    head = lines[0][:120] if lines else ""
+    tail = [line[:160] for line in lines[1:] if line not in ("Call log:",)][-2:]
+    return f"{type(exc).__name__}: {head}" + (" | " + " | ".join(tail) if tail else "")
+
+
 def tick(el: Any) -> bool:
     """Tick a radio button or checkbox. Sites often hide the real box behind a styled wrapper (role=radio with
     aria-checked) or a label, and update a moment after the click: try the wrapper, the box, then the label, and wait

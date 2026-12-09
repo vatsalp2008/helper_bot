@@ -701,10 +701,15 @@ def _current_fields(page: Any) -> dict[str, dict[str, Any]]:
 
 # --------------------------------------------------------------------------- documents and the resume's rows
 
-_UPLOADED_JS = r"""() => { const t = document.body.innerText;
-  const part = (a, b) => { const i = t.indexOf(a); if (i < 0) return ''; const j = b ? t.indexOf(b, i + a.length) : -1; return t.slice(i, j > i ? j : i + 400); };
-  return {resume: /Download document|Delete document/.test(part('Resume/CV', 'Cover Letter')),
-          cover: /Download document|Delete document/.test(part('Cover Letter', 'Additional Document'))}; }"""
+# Hyundai labels the boxes "Resume/CV" and "Cover Letter", Armstrong "Resume" and "Cover letter" (2026-12-07: its
+# attached resume read as missing). The section's own note says "resume or cover letters" in lower case.
+_UPLOADED_JS = r"""() => { const all = document.body.innerText; const s = all.indexOf('My Documents');
+  const t = s >= 0 ? all.slice(s) : all;
+  const find = (re, from) => { const m = re.exec(t.slice(from)); return m ? from + m.index : -1; };
+  const part = (a, b) => { const i = find(a, 0); if (i < 0) return ''; const j = find(b, i + 1); return t.slice(i, j > i ? j : i + 400); };
+  const up = /Download document|Delete document|Edit document|\.(pdf|docx?|txt)\b/i;
+  return {resume: up.test(part(/Resume/, /Cover [Ll]etter|Additional Document|Please attach|Profile Information/)),
+          cover: up.test(part(/Cover [Ll]etter/, /Additional Document|Please attach|Profile Information/))}; }"""
 
 
 def _upload_documents(page: Any, ctx: FlowContext) -> list[common.FieldResult]:

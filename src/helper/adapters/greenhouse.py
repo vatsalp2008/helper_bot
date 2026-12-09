@@ -507,6 +507,13 @@ def fill_education(root: Any, schools: Union[list[Any], Callable[[], list[Any]]]
                                            score=lambda t: school_score(s.school, t), threshold=0.85)
                 if ok:
                     break
+            if not ok:  # a school the list doesn't have takes its "Other" (Vatsal, 2026-12-07; Northmarq's list had
+                # no University of Mumbai, and the half-filled entry held the submit)
+                other_ok, other = choose_option(root, f"school--{i}", "Other", search="Other", timeout_ms=8000,
+                                                score=lambda t: 1.0 if t.strip().lower() in ("other", "others") else 0.0,
+                                                threshold=0.99)
+                if other_ok:
+                    ok, chosen = True, other
             if not ok:
                 problems.append(f"school: {chosen}")
             if root.locator(f"#degree--{i}").count():

@@ -640,6 +640,15 @@ def test_degree_choices_never_pick_another_named_degree() -> None:
         assert wp.degree_score("Master of Science", name) >= 0.85, name
     assert wp.degree_score("Bachelor of Engineering", "4 Year Degree") >= 0.85
     assert wp.degree_score("Bachelor of Engineering", "Postgraduate") < 0.85
+    # Proofpoint and others (2026-11-18 to 2026-12-07): "Bachelor of Arts (B.A)" tied "Bachelor of Science (B.S)" and won
+    # as the shorter one; a B.A. is never his Bachelor of Engineering, and a science degree is the nearest
+    proofpoint = ["Associate's Degree", "Bachelor of Arts (B.A)", "Bachelor of Science (B.S)", "Master of Science (M.S)",
+                  "Doctorate (Ph.D)"]
+    pick_pp = lambda d: max(proofpoint, key=lambda o: (wp.degree_score(d, o), -len(o)))  # noqa: E731
+    assert pick_pp("Bachelor of Engineering") == "Bachelor of Science (B.S)"
+    assert pick_pp("Master of Science") == "Master of Science (M.S)"
+    assert wp.degree_score("Bachelor of Engineering", "Bachelor of Arts (B.A)") < 0.85
+    assert wp.degree_score("Master of Science", "Master of Arts (M.A)") < 0.85
 
 
 def test_a_question_only_vatsal_can_answer_waits_for_him(browser: Any, tmp_path: Path) -> None:

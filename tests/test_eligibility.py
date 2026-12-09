@@ -234,6 +234,13 @@ def test_degree_level() -> None:
     assert "undergrad_only" not in levels(check("We are seeking a B.S. graduate with 2 years of experience."))
     pay = check("Hourly rate: Bachelor's students $40/hr, Master's students $45/hr, PhD students $50/hr.")
     assert levels(pay)["grad_students_considered"] == "note"
+    # Microsoft CoreAI (2026-12-07): the Master's choice is the next line, opening with "OR"
+    microsoft = levels(check(
+        "Required Qualifications\n\nCurrently pursuing Bachelor’s Degree in Computer Science or related technical field "
+        "with at least one semester/term remaining following the completion of the internship,\nOR currently pursuing "
+        "Master’s Degree in Computer Science or related technical field with at least one semester/term remaining "
+        "following the completion of the internship."))
+    assert "undergrad_only" not in microsoft and microsoft["grad_students_considered"] == "note"
 
 
 # --------------------------------------------------------------------------- 3. timing
@@ -548,8 +555,19 @@ def test_a_research_role_by_its_own_words_pauses() -> None:  # Genentech, 2026-1
     assert genentech.blocked and levels(genentech)["research_role"] == "blocker"
     for text in ("You'll work closely with our research scientists to ship models to production.",
                  "This is not a research role: you will build and ship product features.",
-                 "Partner with the research team and product engineers on our platform."):
+                 "Partner with the research team and product engineers on our platform.",
+                 "Join our research engineering team to build the training infrastructure.",
+                 "Read the literature on retrieval and turn it into shipped features."):
         assert "research_role" not in levels(check(text, title="Machine Learning Engineer Intern"))
+    # Bosch and Intuitive (2026-12-07): the intern joins the research team, or the duties are literature surveys
+    bosch = check("We are looking for highly motivated students (spring/summer/fall 2027) to join our research team in "
+                  "developing new AI and Large Language Model (LLM) algorithms for real-world engineering applications.",
+                  title="AI for Embedded System Intern")
+    assert bosch.blocked and levels(bosch)["research_role"] == "blocker"
+    intuitive = check("The candidate will join a leading R&D team to advance research and development in cutting-edge "
+                      "computer vision.\n- Conduct literature surveys and summarize key findings in reports and "
+                      "presentations", title="Computer Vision Engineering Intern")
+    assert intuitive.blocked and levels(intuitive)["research_role"] == "blocker"
 
 
 def test_a_phd_only_posting_pauses() -> None:  # ASML, 2026-11-16
@@ -631,6 +649,14 @@ def test_fully_cleared_individuals_is_a_clearance_requirement() -> None:  # Amen
     assert "clearance_required" not in levels(check("Our cleared and uncleared engineers work side by side."))
 
 
+def test_a_clearance_label_naming_ts_sci_blocks() -> None:  # GRVTY, 2026-12-08
+    grvty = check("What You Must Have   Clearance: Active TS/SCI with willingness to obtain CI Polygraph   "
+                  "Education: Bachelor's Degree in STEM field or related experience", title="Junior Software Engineer")
+    assert grvty.blocked and levels(grvty)["clearance_required"] == "blocker"
+    assert "clearance_required" not in levels(check("An active Top Secret clearance is preferred."))
+    assert "clearance_required" not in levels(check("We keep secrets management simple with Vault."))
+
+
 def test_a_posting_in_another_country_is_blocked() -> None:  # GE Aerospace, 2026-11-17: "Remote, Germany"
     ge = check("This is a remote position open only to candidates who live in Germany.", location="Remote, Germany")
     assert ge.blocked and levels(ge)["outside_us"] == "blocker"
@@ -695,6 +721,12 @@ def test_a_continuing_education_benefit_is_no_return_to_school() -> None:  # web
 
     assert not _RETURNING_RE.search("Benefits: 401k match, Flexible PTO Policy, Continuing education support")
     assert _RETURNING_RE.search("You must continue your studies after the internship.")
+    # USAA's full-time role, 2026-12-08: a benefit, and a full-time role never asks him back to school
+    usaa = "Our career path planning and continuing education assists employees with their professional goals."
+    assert not _RETURNING_RE.search(usaa)
+    full_time = check("Must be enrolled in a degree program and return to school after the program.",
+                      title="Software Engineer I (Full-Time)")
+    assert full_time.grad_date == "May 2027"
 
 
 def test_the_title_s_season_beats_another_in_the_text() -> None:  # Lifeway, 2026-11-23
@@ -745,6 +777,21 @@ def test_a_month_of_a_year_is_a_graduation_date() -> None:  # Staples, 2026-12-0
     assert _grad_window([staples])[:2] == ((2028, 5), (2028, 5))
     assert levels(check(staples, title="Supply Chain Data & AI Intern"))["grad_window"] == "blocker"
     assert _grad_window(["graduating in Spring of 2027"])[:2] == ((2027, 3), (2027, 6))
+
+
+def test_graduation_years_given_as_choices_are_joined() -> None:  # Smartsheet, 2026-12-07: read as Jan 2028 to Dec 2027
+    from helper.eligibility import _grad_window
+
+    pm = ("You are a rising senior (will graduate in 2028) or a recent graduate (graduated in 2027), in business, "
+          "computer science, information systems, design, data science or a related field.")
+    assert _grad_window([pm])[:2] == ((2027, 1), (2028, 12))
+    assert "grad_window" not in levels(check(pm, title="Product Management Internship - AI Experiences Team"))
+    swe = "Be a rising senior (will graduate in 2028) or a rising junior (will graduate in 2029)"
+    assert _grad_window([swe])[:2] == ((2028, 1), (2029, 12))
+    flags = check(swe, title="Software Engineering Internship, vsActual").flags
+    assert [f.message for f in flags if f.id == "grad_window"][0].startswith("It wants graduation between Jan 2028")
+    # dates that can all hold still narrow each other
+    assert _grad_window(["Graduating in 2027, no later than June 2027"])[:2] == ((2027, 1), (2027, 6))
 
 
 def test_a_month_or_seasons_list_runs_to_the_last_term() -> None:  # Voya, 2026-11-30: read as December 2026 only
@@ -877,3 +924,30 @@ def test_a_window_counted_in_months_from_today() -> None:  # Intel's Automation 
     assert soon.grad_date == "May 2027" and not soon.blocked  # only an upper bound
     late = check("Expected graduation within the next 3 months.", title="Data Intern", today=date(2026, 12, 2))
     assert late.blocked and levels(late)["grad_window"] == "blocker"
+
+
+def test_opt_named_in_immigration_support_or_includes_lists_blocks() -> None:  # AmFam, DataLab, USAA, 2026-12-08
+    amfam = check("Please note that this position is not eligible for visa sponsorship now or in the future. This "
+                  "includes H-1B sponsorship, as well as any candidates currently requiring or anticipated to require "
+                  "OPT, CPT, or STEM OPT extension sponsorship.", title="Associate Data & AI Governance Specialist")
+    assert amfam.blocked and levels(amfam)["visa_excluded"] == "blocker"
+    datalab = check("At this time, DataLab USA will not sponsor a new applicant for employment authorization, or offer "
+                    "any immigration related support for this position (i.e. H1B, F-1 OPT, F-1 STEM OPT, F-1 CPT, J-1).",
+                    title="Programmer Analyst")
+    assert datalab.blocked and levels(datalab)["visa_excluded"] == "blocker"
+    usaa = check("Please do not apply for this role if at any time (now or in the future) you will need immigration "
+                 "support (i.e., H-1B, TN, STEM OPT Training Plans, etc.).", title="Quantitative Risk Analyst I")
+    assert usaa.blocked and levels(usaa)["visa_excluded"] == "blocker"
+    # support that is offered, or a list naming no student status, doesn't block
+    ok = check("We do not sponsor H-1B, but immigration support (e.g., STEM OPT training plans) is available.")
+    assert "visa_excluded" not in levels(ok)
+    assert "visa_excluded" not in levels(check("We will not offer immigration support (e.g., H-1B or TN) for this role."))
+    assert "visa_excluded" not in levels(check("This role is not eligible for visa sponsorship. This includes H-1B."))
+
+
+def test_grad_dates_and_a_start_named_by_two_days_are_read() -> None:  # Boston Scientific, 2026-12-08
+    bsc = check("* Current rising junior (grad dates between Dec 2027 - May 2029) * Working towards a Bachelors degree "
+                "in Computer Science, Software or Computer Engineering. * Must be able to start internship on May 17th "
+                "or 24th, 2027 and work for 12 weeks", title="Software Engineer Intern")
+    assert (bsc.season, bsc.season_year) == ("summer", 2027)
+    assert bsc.grad_date == "December 2027"

@@ -15,6 +15,7 @@ page himself (2026-11-14).
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -91,6 +92,17 @@ def blockers(g: Gate) -> list[str]:
     if not g.has_submit_button:
         reasons.append("helper couldn't find exactly one Submit button")
     return list(dict.fromkeys(reasons))
+
+
+# Holds that are only helper waiting for Vatsal's own look; his word to submit a run lifts them (2026-12-07). What a
+# form or a site still refuses (a CAPTCHA, errors, an empty required field, no single Submit button, a duplicate) stays.
+_HELD_FOR_REVIEW = re.compile(r"^eligibility flags:|clean review-mode run\(s\) so far|still needs your review$"
+                              r"|^helper read this form in the window")
+
+
+def after_vatsal_said_submit(reasons: list[str]) -> list[str]:
+    """The reasons that still stop a submit once Vatsal has said to send the run."""
+    return [r for r in reasons if not _HELD_FOR_REVIEW.search(r)]
 
 
 SECTION_ENTRIES = ("education-", "employment-")  # entries helper adds to a form's Education and Employment

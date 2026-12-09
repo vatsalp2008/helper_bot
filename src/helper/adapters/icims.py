@@ -151,6 +151,10 @@ class FlowContext:  # the same shape as Workday's, so apply.py drives both
     on_account: Callable[[str], None] = lambda kind: None
     # first and last name and country for a site's create-account form (SuccessFactors, 2026-12-03)
     applicant: dict[str, str] = field(default_factory=dict)
+    # Vatsal said to send this run (`helper fill --submit`, 2026-12-07): a site helper otherwise stops at (Oracle) gets
+    # its final Submit clicked once; on_submit_click records the click first, so no later fill clicks it (rule 10)
+    submit: bool = False
+    on_submit_click: Callable[[], None] = lambda: None
 
 
 def app_frame(page: Any) -> Optional[Any]:

@@ -1057,3 +1057,104 @@ synonyms:
       - "skills: Excel (Data Science & Visualization), a confirmed hands-on skill (Vatsal, 2026-12-03)"
     approved: true
     note: Added 2026-12-04 for TikTok's Product Operations Project Intern (Search Model Data), 2027 Start ("data analysis skills with spreadsheets, SQL, or Python"; "use spreadsheets or scripts to check data completeness and consistency"). The posting's general name for Excel, which the master Skills section lists without a project tie; no named spreadsheet project.
+
+  - term: ELT
+    evidence:
+      - "experimentiq: dbt transformation layer (staging/intermediate/marts) over DuckDB (local) and Snowflake (production-scale), transforming loaded event data inside the warehouse with SQL"
+      - "already approved: ETL (dbt is an ELT tool, per that entry's note)"
+    approved: true
+    note: Added 2026-12-07 for ASML's Internship/Co-op Data Engineer, San Diego ("Exposure to ETL/ELT development concepts"). dbt models that transform data after it lands in DuckDB or Snowflake are the load-then-transform pattern; no Azure Data Factory, Fabric or Databricks pipelines.
+
+  - term: Network Analysis
+    evidence:
+      - "seattle_transit: graph-based route optimization over King County Metro's transit network, comparing A*, BFS and Dijkstra across 15,000+ transit stops using NetworkX"
+      - "ta: debugged C implementations of graphs with students (data structures and algorithms)"
+    approved: true
+    note: Added 2026-12-07 for Bristol Myers Squibb's Agentic AI & Knowledge Graphs Intern ("Experience with knowledge graphs, graph databases or network analysis"; Core Skills "Network analysis"). Shortest-path graph algorithms over a real transit network in NetworkX; no centrality, community detection or biological network work.
+
+  - term: Database Design
+    evidence:
+      - "experimentiq: optimized the PostgreSQL-backed assignment log query (filtered by experiment ID and timestamp range) by adding a composite index, ~800ms to ~40ms (20x), confirmed via EXPLAIN ANALYZE; dbt staging/intermediate/marts layers over DuckDB and Snowflake"
+      - "pulsetrader: TimescaleDB hypertables and continuous aggregates for sub-100ms real-time serving; Avro schema evolution through Confluent Schema Registry"
+      - "ecommerce_platform: a dedicated database per microservice (an RDS instance per service); migrated one service from PostgreSQL to Cosmos DB, comparing relational and non-relational data modeling"
+      - "already approved: Relational Databases, RDBMS; Data Modeling is in the master text; coursework: Database Systems"
+    approved: true
+    note: Added 2026-12-07 for Bristol Myers Squibb's Spatial Omics Data Platform & AI Agents Intern (Core Skills "database design and data versioning"; "Experience designing and building data platforms or databases, including schemas, data versioning and storage of large objects"). Schema, index and storage-layout design on real projects; no data versioning or large-object storage work, which stay gaps.
+
+  - term: Database Development
+    evidence:
+      - "experimentiq: optimized the PostgreSQL-backed assignment log query (filtered by experiment ID and timestamp range) by adding a composite index, ~800ms to ~40ms (20x), confirmed via EXPLAIN ANALYZE; 12 dbt SQL models in staging/intermediate/marts tiers over DuckDB and Snowflake"
+      - "ecommerce_platform: a dedicated database per microservice (an RDS instance per service, provisioned with Terraform); migrated one service from PostgreSQL to Cosmos DB, comparing relational and non-relational data modeling"
+      - "seattle_transit: Flask REST API handling 1000+ queries/second with sub-second response times, backed by PostgreSQL"
+      - "already approved: Database Design, Relational Databases, RDBMS, Query Optimization"
+    approved: true
+    note: Added 2026-12-07 for Grant PUD's Software Dev Engineer I ("Experience working in Software Development, Database Development or similar technology"; preferred "relational Database Systems (SQL Server / Oracle / MySQL)"). Schema, index, query and migration work on relational databases in real projects; no SQL Server, Oracle, stored procedures or DBA work, which stay gaps.
+
+  - term: API Development
+    evidence:
+      - "kalini_sde: full-stack dashboard with a React.js front end and a Flask REST API (5 production lines, sub-second latency)"
+      - "experimentiq: FastAPI assignment service with consistent-hashing variant assignment; FastAPI + WebSocket backend"
+      - "themanager: added a GraphQL API layer alongside existing REST/MCP endpoints"
+      - "already approved: API Design, Web Application Development; REST APIs is in the master Skills section"
+    approved: true
+    note: Added 2026-12-08 for Computer Services, Inc.'s Software Engineer I, C#/.NET ("Experience or exposure to the following is a plus, but not required... API development, Postman, Swagger"). Building REST, FastAPI and GraphQL APIs in real projects; no Swagger/OpenAPI or ASP.NET Web API work, which stay gaps.
+
+  - term: Responsible AI
+    evidence:
+      - "swarm: AI agents in isolated browser sandboxes behind human review gates, a default-deny compliance architecture, a user-as-principal legal posture with a permanent deny-list, PII redaction and SHA-256 hash-chain audit logging (18 audit event types)"
+      - "forum: transparency architecture for demographically grounded AI agents (audit trails, documented biases, confidence intervals), with k-anonymity ≥5 on synthetic agents from ACS PUMS census data"
+      - "echocoach: LLM-as-judge evaluation with significance tests that reported a borderline tone regression (p = 0.06) and a 16% token overhead instead of claiming a clean win"
+      - "already approved: AI Governance, Explainable AI"
+    approved: true
+    note: Added 2026-12-08 for Lucid Motors' Intern, AI Strategy and Governance ("Help draft Lucid's responsible AI values and principles") and Intern, AI Strategy and Value Realization ("Familiarity with AI governance and responsible AI (e.g., NIST AI RMF, EU AI Act)"). Oversight, transparency and honest evaluation built into his own AI projects; no corporate responsible AI policy, NIST AI RMF, ISO/IEC 42001 or EU AI Act work, which stay gaps.
+
+  - term: Data Privacy
+    evidence:
+      - "swarm: PII redaction, an OAuth token vault with per-Bee scope isolation and a default-deny compliance architecture"
+      - "forum: synthetic agents built from ACS PUMS census data with k-anonymity ≥5"
+      - "already approved: Access Control"
+    approved: true
+    note: Added 2026-12-08 for Lucid Motors' Intern, AI Strategy and Governance ("Familiarity with ... privacy and data protection practices"). PII redaction, scoped token access and k-anonymity in his own projects; no privacy program, privacy impact assessment, GDPR or CCPA compliance work, which stay gaps.
+
+  - term: OOP
+    evidence:
+      - "ecommerce_platform: Java Spring Boot services"
+      - "chef: Ruby (Chef::Resource class hierarchy)"
+      - "wardrobe: Swift, MVVM + Repository pattern"
+      - "already approved: Object-Oriented Programming, Object-Oriented Design (OOP is the common abbreviation)"
+    approved: true
+    note: Added 2026-12-08 for Trimble's Software Engineering Intern, Dayton OH, R58745 ("OOP experience (C++) and interpreted languages (preferably Matlab or Python)"). The posting's own abbreviation for the approved Object-Oriented Programming; no claim that the C++ components themselves were object-oriented.
+
+  - term: Defect Tracking
+    evidence:
+      - "chef: triaged ~200 open issues and evaluated 20 candidates, verifying each was still reproducible on current main, before fixing chef/chef#13473"
+      - "spiceai: filed 4 issues (#12745, #12746, #12747, #13509), 2 closed as fixed; the #12747 bug report drove the CEO's +2,244-line correctness overhaul"
+      - "already approved: Issue Tracking, Root Cause Analysis"
+    approved: true
+    note: Added 2026-12-08 for Cisco's Software Quality Assurance Engineer I ("software quality assurance methodologies, including test case design, functional testing, and defect tracking"). Bug triage and bug reports on public GitHub issue trackers; no Jira or formal defect-management workflow, which stay gaps.
+
+  - term: Test Case Design
+    evidence:
+      - "chef: added 4 RSpec tests, each individually verified to fail against stock main and pass with the fix, including a regression guard proving the & 0777 bit-mask actually masks rather than passing vacuously"
+      - "spiceai: found the existing test only asserted the query plan's type rather than its output, and fixed the LIMIT bug with 2 regression tests"
+      - "echocoach: a 25-30 case labeled test set spanning 5 difficulty tiers for the LLM-as-judge harness"
+      - "already approved: Unit Testing, Regression Testing, Software Testing, Test Automation"
+    approved: true
+    note: Added 2026-12-08 for Cisco's Software Quality Assurance Engineer I ("software quality assurance methodologies, including test case design, functional testing, and defect tracking"). Designing tests that fail before a fix and pass after, and labeled case sets; no formal test plans or test management tools, which stay gaps.
+
+  - term: Agentic Coding
+    evidence:
+      - "themanager: an AI-powered software factory whose 7-agent pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turns specs into executable code"
+      - "themanager: MCP integration (11 tools, 3 resources, 2 prompts) giving Cursor, Claude Code and Windsurf editor-native access"
+      - "skills: Agentic AI (Multi-agent systems, LangGraph, prompt engineering); already approved: Coding Agents, AI-Assisted Development, AI-Enabled Development"
+    approved: true
+    note: Added 2026-12-08 for GEICO's TDP Software and AI Internship ("Hands-on experience using agentic coding to build and ship real systems, with the judgment to review and validate their output"). The posting's name for the approved Coding Agents.
+
+  - term: Code Quality
+    evidence:
+      - "chef: won a contested code review with in-repo precedent; lint, func_spec, gem_tests, Buildkite verify pipeline and cookstyle --chefstyle all clean; 14 subsequent releases with no revert"
+      - "spiceai: validated all fixes against the full test suite (2,299 tests passing), make lint-rust clean, zero warnings"
+      - "afterglow: full CI pipeline with lint, typecheck, Vitest unit tests, Playwright end-to-end tests and bundle-size budgets"
+      - "already claimable: Code Review"
+    approved: true
+    note: Added 2026-12-08 for GEICO's TDP Software and AI Internship ("Hands-on experience with user requirements, web applications, coding reviews and code quality"). Lint-clean, reviewed and tested code in his own and open-source work; no static-analysis platform (SonarQube and the like), which would stay a gap.

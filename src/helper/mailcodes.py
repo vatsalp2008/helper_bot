@@ -93,6 +93,14 @@ def links(plain: str, markup: str) -> list[str]:
     return found
 
 
+def _oracle_tenants(host: str) -> set[str]:
+    """The tenant an Oracle careers host names: "egup" in egup.fa.us6.oraclecloud.com, "exvu" in
+    fa-exvu-saasfaprod1.fa.ocs.oraclecloud.com (its sender is exvu.fa.sender@...)."""
+    first = (host or "").lower().split(".")[0]
+    m = re.match(r"fa-([a-z0-9]+)-", first)
+    return {t for t in (first, m.group(1) if m else "") if t}
+
+
 def _names(company: str, text: str) -> bool:
     from .inbox import _norm, company_keys
 
@@ -117,11 +125,16 @@ def _own_domain(company: str, domain: str) -> bool:
     name), or its careers domain: staples-careers.com for Staples (2026-12-02: Staples' Oracle code came from
     NoReply@staples-careers.com, and the window waited). A short name like "WM" has no inbox company keys, so this
     compares the whole name."""
-    from .inbox import company_keys
+    from .inbox import _GENERIC, _PLATFORMS, company_keys
 
     label = domain.split(".")[-2] if domain.count(".") >= 1 else ""
     squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())  # noqa: E731
     names = ({squash(company or "")} | {squash(k) for k in company_keys(company or "")}) - {""}
+    # a short first word names the company too: "Dell" in Dell Technologies, whose code came from
+    # dellrecruiting@recruiting.dell.com (2026-12-08); the inbox keys skip words under five letters
+    first = re.findall(r"[a-z0-9]+", (company or "").lower())[:1]
+    if first and len(first[0]) >= 3 and first[0] not in _GENERIC | _PLATFORMS:
+        names.add(first[0])
     bare = squash(label)
     forms = {bare} | {bare[:-len(w)] for w in _MAIL_WORDS if bare.endswith(w)} \
         | {bare[len(w):] for w in _MAIL_WORDS if bare.startswith(w)}
@@ -151,12 +164,17 @@ def match(raw: bytes, req: Request) -> Optional[str]:
         return m.group(1) if m else None
     if req.kind == "oracle":
         own = _own_domain(req.company, domain)  # WM's code comes from noreply...@wm.com (2026-12-01)
-        if "oraclecloud.com" not in domain and not domain.endswith("oracle.com") and not own:
+        local = addr.split("@")[0]
+        tenants = _oracle_tenants(req.host)
+        # GM Financial's comes from exvu.fa.sender@oracle.gmfinancial.com, the tenant of its careers site
+        # fa-exvu-saasfaprod1.fa.ocs.oraclecloud.com (2026-12-07): the window waited for a code that had come
+        fa_sender = bool(re.fullmatch(r"[a-z0-9]+\.fa\.sender(\.\d+)?", local)) and "oracle" in domain.split(".") \
+            and local.split(".")[0] in tenants
+        if "oraclecloud.com" not in domain and not domain.endswith("oracle.com") and not own and not fa_sender:
             return None
         if not re.search(r"(?i)identity|verification code|pass ?code", f"{subject} {text}"):
             return None
-        tenant = req.host.lower().split(".")[0]
-        if not tenant or addr.split("@")[0].split(".")[0] != tenant:
+        if local.split(".")[0] not in tenants:
             if not (own or (req.company and (_names(req.company, f"{name} {text}") or _initials(req.company, name)))):
                 return None
         m = re.search(r"(?i)(?:pass ?code|verification code|confirm your identity[^:]{0,80})\s*:?\s*(\d{4,8})\b", text)

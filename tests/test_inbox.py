@@ -4,7 +4,7 @@ statuses by fixed rules after Vatsal's OK."""
 from __future__ import annotations
 
 import imaplib
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
@@ -18,6 +18,9 @@ from helper.runs import read_json, run_dir, write_json
 from helper.tracker import queue
 from helper.tracker import repo as apps
 from helper.tracker.commands import open_db
+
+# a to-do deadline still ahead: the list drops to-dos whose deadline has passed (a fixed 2026-12-03 failed from Dec 4)
+DEADLINE = (date.today() + timedelta(days=30)).isoformat()
 
 OWN = "vatsal.test@gmail.com"
 
@@ -119,7 +122,7 @@ def _answers(paths: Paths, run_id: str, ids: dict[str, int], **extra: Any) -> No
          "summary": "Acme is not moving forward."},
         {"message_id": "<oa@globex>", "category": "oa", "application_id": ids["globex"],
          "summary": "Globex sent a HackerRank assessment.", "action": "Take the HackerRank assessment.",
-         "deadline": "2026-12-03"},
+         "deadline": DEADLINE},
         {"message_id": "<received@initech>", "category": "received", "application_id": ids["initech"],
          "summary": "Initech received the application.", **extra},
     ]})
@@ -137,7 +140,7 @@ def test_changes_wait_for_vatsal_then_reach_the_tracker_and_the_list(repo: Path)
     assert f"#{ids['acme']} Acme Inc., Software Engineer Intern: applied -> rejected" in text
     assert f"#{ids['globex']} Globex Corporation, Data Engineer, New Grad: applied -> oa" in text
     assert f"#{ids['initech']} Initech, Backend Engineer Intern: filled -> applied" in text
-    assert "Take the HackerRank assessment (by 2026-12-03). Email Nov 25" in text
+    assert f"Take the HackerRank assessment (by {DEADLINE}). Email Nov 25" in text
     assert f"--approve-inbox" in text
     conn = open_db(paths, cfg)
     assert apps.get(conn, ids["acme"])["status"] == "applied"  # nothing changed before the OK
@@ -154,7 +157,7 @@ def test_changes_wait_for_vatsal_then_reach_the_tracker_and_the_list(repo: Path)
         assert apps.history(conn, ids["acme"])[-1]["note"].startswith("email: Acme is not moving forward.")
         todos = queue.page_doc(conn)["inbox"]
         assert [(t["company"], t["action"], t["deadline"]) for t in todos] == [
-            ("Globex Corporation", "Take the HackerRank assessment.", "2026-12-03")]
+            ("Globex Corporation", "Take the HackerRank assessment.", DEADLINE)]
         assert "From your inbox (1)" in queue.render_markdown(conn)
         inbox.mark_done(conn, todos[0]["id"])
         assert queue.page_doc(conn)["inbox"] == []

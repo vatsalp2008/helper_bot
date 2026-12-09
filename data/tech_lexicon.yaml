@@ -188,7 +188,8 @@ case_sensitive: [Go, R, C, Ray, Swift, Rust, Ruby, Express, Flask, Combine, Room
 exclude: [Vision, Fiber]
 
 ignore: ["R&D", "Q&A", "C-suite", "C-level", "go-to-market", "A/B", "R squared", "R-squared", "R²", "R^2",
-         "Rocky Mountains", "Rocky Mountain"]  # Melaleuca's "the Rocky Mountains" isn't Rocky Linux (2026-11-20)
+         "Rocky Mountains", "Rocky Mountain",  # Melaleuca's "the Rocky Mountains" isn't Rocky Linux (2026-11-20)
+         "Unity, Empowerment"]  # Magna's "Awareness, Unity, Empowerment" heading isn't the Unity engine (2026-12-07)
 
 implies:
   Supabase: [PostgreSQL]  # Supabase's database is PostgreSQL

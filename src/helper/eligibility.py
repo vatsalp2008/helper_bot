@@ -175,6 +175,14 @@ _EXCLUSION_RES = [
     re.compile(rf"(?i)\b(?:requir|need)\w*\b[^.\n]{{0,60}}?\bsponsorship\b[^.\n]{{0,40}}?\b(?:including|such as|incl\.|"
                rf"e\.g\.)[^\n]{{0,80}}?\b{_VISA}\b[^\n]{{0,60}}?\b(?:(?:will|would|shall)\s+not\s+be\s+considered|"
                rf"won't be considered|cannot be considered|(?:are|is)\s+(?:not|in)eligible|not eligible)\b"),
+    # "...will not sponsor a new applicant for employment authorization, or offer any immigration related support for
+    # this position (i.e. H1B, F-1 OPT, ...)" (DataLab USA), "Please do not apply for this role if at any time (now or
+    # in the future) you will need immigration support (i.e., H-1B, TN, STEM OPT Training Plans, etc.)" (USAA,
+    # 2026-12-08): the statuses listed in parentheses after the immigration support it won't give
+    re.compile(rf"(?i)\b(?:will not|won't|cannot|can't|do not|does not|not able to|unable to)\b[^\n]{{0,140}}?"
+               rf"\b(?:immigration|visa)(?:[- ]related)?\s+(?:support|sponsorship|assistance)\b[^\n(]{{0,30}}?\(\s*"
+               rf"(?:i\.e\.|e\.g\.)?[,\s]*[^\n)]{{0,60}}?\b{_VISA}\b"
+               rf"(?![^\n]{{0,40}}?\b(?:welcome|are eligible|is eligible|encouraged|available|offered|provided)\b)"),
 ]
 # "Work visa sponsorship is not available for this role. This includes participation in Curricular Practical Training
 # (CPT), Optional Practical Training (OPT), and F-1 Visa programs." (CVS Health, 2026-12-02): the next sentence names
@@ -182,9 +190,13 @@ _EXCLUSION_RES = [
 _SPONSORSHIP_WITHHELD_RE = re.compile(
     r"(?i)\bsponsorship\b[^.\n]{0,40}?\b(?:is|are)\s+(?:not\s+|un)(?:available|offered|provided|supported)\b"
     r"|\b(?:will not|won't|cannot|can't|do not|does not|not able to|unable to)\s+(?:offer|provide|support|sponsor)\b"
-    r"[^.\n]{0,40}?\b(?:sponsorship|visas?)\b|\bno (?:work |employment )?(?:visa |immigration )?sponsorship\b")
+    r"[^.\n]{0,40}?\b(?:sponsorship|visas?)\b|\bno (?:work |employment )?(?:visa |immigration )?sponsorship\b"
+    # "Please note that this position is not eligible for visa sponsorship now or in the future." (AmFam, 2026-12-08)
+    r"|\bnot eligible for (?:work |employment )?(?:visa |immigration )?sponsorship\b")
 _INCLUDES_VISA_RE = re.compile(
-    rf"(?i)^(?:this|that)\s+(?:also\s+)?(?:includes?|applies to|extends to)\b[^.\n]{{0,80}}?\b{_VISA}\b"
+    # "This includes H-1B sponsorship, as well as any candidates currently requiring or anticipated to require OPT,
+    # CPT, or STEM OPT extension sponsorship." (AmFam, 2026-12-08)
+    rf"(?i)^(?:this|that)\s+(?:also\s+)?(?:includes?|applies to|extends to)\b[^.\n]{{0,120}}?\b{_VISA}\b"
     r"(?![^.\n]{0,40}?\b(?:welcome|are eligible|is eligible|encouraged)\b)")
 _VISA_POSITIVE_RE = re.compile(rf"(?i)\b{_VISA}\b[^.\n]{{0,60}}?\b(?:welcome|are eligible|is eligible|encouraged|supported)\b")
 _CPT_OPT_RE = re.compile(rf"\b{_CPT_OPT}\b|(?i:\b(?:curricular|optional) practical training\b)")
@@ -246,6 +258,9 @@ _CLEARANCE_RE = re.compile(
     # Solutions Group, 2026-11-24); a preferred one doesn't block
     r"|\b(?:TS/SCI|top secret)\b[^.\n]{0,30}?\b(?:with|w/)\s*(?:an?\s+)?(?:full[- ]scope\s+|FS\s+|CI\s+)?poly(?:graph)?\b"
     r"(?![^.\n]{0,40}\b(?:preferred|desired|a plus|nice to have|bonus)\b)"
+    # "What You Must Have ... Clearance: Active TS/SCI with willingness to obtain CI Polygraph" (GRVTY, 2026-12-08)
+    r"|(?:\bclearance\s*:\s*(?:an?\s+)?|\b(?:active|current)\s+)(?:active\s+|current\s+)?(?:TS/SCI|top secret|secret)\b"
+    r"(?![^.\n]{0,40}\b(?:preferred|desired|a plus|nice to have|bonus)\b)"
     # "The DevOps team positions require fully cleared individuals" (Amentum, Hanover MD, 2026-11-24)
     r"|\b(?:requires?|required|must be|only)\b[^.\n]{0,10}?\b(?:fully |currently |actively )?cleared "
     r"(?:individuals|candidates|applicants|personnel|people|engineers|staff)\b"
@@ -277,6 +292,11 @@ _RESEARCH_ROLE_RE = re.compile(
     r"(?i)(?<!\bnot )(?<!n't )\b(?:a|an|this|our|the)\s+(?:(?!not\b)[\w-]+\s+){0,3}?"
     r"research(?:[- ](?:focused|oriented|based))?\s+(?:internships?|interns?|positions?|roles?|fellowships?|"
     r"residenc(?:y|ies))\b"
+    # "students ... to join our research team in developing new AI and LLM algorithms" (Bosch, 2026-12-07); a
+    # "research engineering team" is engineering, and partnering with a research team is no joining
+    r"|\bjoin\s+(?:our|a|the)\s+(?:[\w&-]+\s+){0,2}?research\s+(?:team|group|lab)\b"
+    # "Conduct literature surveys and summarize key findings" (Intuitive's R&D team, 2026-12-07)
+    r"|\bliterature\s+(?:surveys?|research)\b"
 )
 _MASTERS_RE = re.compile(r"(?i)\b(?:master['’]?s|M\.?S\.?(?!\w)|MSc|graduate students?)")
 _DEGREE_ASK_RE = re.compile(r"(?i)\b(?:pursuing|enrolled|degree|students?)\b")
@@ -326,7 +346,9 @@ _RETURNING_RE = re.compile(
     r"|campus|(?:degree|academic|university) program)"
     # never the benefit "Continuing education support" (webAI's full-time role, 2026-11-23)
     r"|\bcontinu(?:e|ing) (?:your |their )?(?:studies|education|enrollment|degree)"
-    r"(?! (?:support|benefits?|reimbursement|assistance|stipends?|allowances?|credits?|programs?|budget|opportunities))"
+    # nor "our career path planning and continuing education assists employees" (USAA's full-time role, 2026-12-08)
+    r"(?! (?:support|benefits?|reimbursement|assistance|assists?|helps?|stipends?|allowances?|credits?|programs?"
+    r"|budget|opportunities))"
     r"|\b(?:remain|still be) enrolled\b"
     # "Project Intern: for current students who are not yet graduating" (TikTok, 2026-12-04)
     r"|\bstudents? who (?:are|is) not yet graduating\b"
@@ -366,6 +388,7 @@ _URGENCY_RE = re.compile(r"(?i)\brolling basis\b|\bapply early\b|\bfill(?:ed)? q
 # A period after these doesn't end a sentence: "Due to contract requirements, U.S. Citizenship is required" (ICF).
 _ABBREV_END = re.compile(r"(?i)(?:\bU\.S|\bU\.K|\be\.g|\bi\.e|\bInc|\bLtd|\bCorp|\bCo|\bJr|\bSr|\bDr|\bMr|\bMs|\bSt|\bNo|"
                          r"\bvs|\bapprox)\.$")
+_OR_LINE_RE = re.compile(r"(?i)^or\b")
 
 
 def _sentences(text: str) -> list[str]:
@@ -380,7 +403,12 @@ def _sentences(text: str) -> list[str]:
                 parts[-1] = f"{parts[-1]} {s}"
             else:
                 parts.append(s)
-        out.extend(s.strip() for s in parts if s.strip())
+        parts = [s.strip() for s in parts if s.strip()]
+        # "Currently pursuing Bachelor's Degree in Computer Science ...," then a new line "OR currently pursuing
+        # Master's Degree ..." (Microsoft, 2026-12-07): a line that opens with "or" goes on with the sentence before it
+        if out and parts and _OR_LINE_RE.match(parts[0]):
+            out[-1] = f"{out[-1]} {parts.pop(0)}"
+        out.extend(parts)
     return out
 
 
@@ -390,6 +418,13 @@ def _quote(text: str, limit: int = 200) -> str:
 
 def _matching(sentences: list[str], *patterns: re.Pattern[str]) -> list[str]:
     return [_quote(s) for s in sentences if any(p.search(s) for p in patterns)]
+
+
+def _matching_unless(sentences: list[str], pattern: re.Pattern[str], *unless: re.Pattern[str]) -> list[str]:
+    """The sentences `pattern` finds, quoted, leaving out any that one of `unless` finds. `unless` reads the whole
+    sentence: a long one's quote is cut short, and "..., OR currently pursuing Master's Degree" sits past the cut
+    (Microsoft, 2026-12-07)."""
+    return [_quote(s) for s in sentences if pattern.search(s) and not any(u.search(s) for u in unless)]
 
 
 def _first_month(text: str) -> Optional[tuple[int, int]]:
@@ -432,7 +467,8 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
     upper: Optional[tuple[int, int]] = None
     evidence = []
     # "Degree completed between May 2025 and August 2026" (General Motors, 2026-11-24)
-    grad = re.compile(r"(?i)\bgraduat\w*|\bclass of\b|\bdegree (?:completion|conferral)"
+    # "Current rising junior (grad dates between Dec 2027 - May 2029)" (Boston Scientific, 2026-12-08)
+    grad = re.compile(r"(?i)\bgraduat\w*|\bgrad\.?\s+dates?\b|\bclass of\b|\bdegree (?:completion|conferral)"
                       r"|\bdegrees? (?:completed|conferred|awarded|earned)\b")
     for s in sentences:
         if not grad.search(s):
@@ -509,6 +545,7 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
                 found = True
         if not found:
             # Longest phrases first: "before or in June 2027" is an upper bound, not "in June 2027".
+            bounds: list[tuple[Optional[tuple[int, int]], Optional[tuple[int, int]]]] = []
             for m in re.finditer(rf"(?i)\b(before or (?:in|by|on)|on or before|by or before|no later than|prior to"
                                  rf"|on or after|no (?:earlier|sooner) than|not (?:earlier than|before)|by|before|in|during"
                                  rf"|after)\s+(?:the\s+)?"
@@ -532,16 +569,31 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
                         r = (r[0], last[1])
                 if not r:
                     continue
+                m_lo: Optional[tuple[int, int]] = None
+                m_hi: Optional[tuple[int, int]] = None
                 if word in ("by", "no later than", "in", "during", "on or before", "by or before") or word.startswith(
                         "before or"):
-                    upper = min(upper, r[1]) if upper else r[1]
+                    m_hi = r[1]
                 if word in ("before", "prior to"):
-                    upper = min(upper, _month_before(r[0])) if upper else _month_before(r[0])
+                    m_hi = _month_before(r[0])
                 if word in ("in", "during", "after", "no earlier than", "no sooner than", "not earlier than",
                             "not before", "on or after"):  # "graduating no sooner than September 2027" (Micron)
-                    start = r[0] if word != "after" else _month_after(r[1])
-                    lower = max(lower, start) if lower else start
+                    m_lo = r[0] if word != "after" else _month_after(r[1])
+                bounds.append((m_lo, m_hi))
                 found = True
+            if bounds:
+                low = max((a for a, _ in bounds if a), default=None)
+                high = min((b for _, b in bounds if b), default=None)
+                if low and high and low > high:
+                    # dates one sentence gives that can't all hold are choices: "a rising senior (will graduate in
+                    # 2028) or a recent graduate (graduated in 2027)" (Smartsheet, 2026-12-07) read as Jan 2028 to
+                    # Dec 2027 and blocked a 2027 graduate
+                    low = min(a for a, _ in bounds if a) if all(a for a, _ in bounds) else None
+                    high = max(b for _, b in bounds if b) if all(b for _, b in bounds) else None
+                if low:
+                    lower = max(lower, low) if lower else low
+                if high:
+                    upper = min(upper, high) if upper else high
         if found:
             evidence.append(_quote(s))
     return lower, upper, evidence
@@ -672,8 +724,9 @@ def _season_named(title: str, text: str, today: Optional[date] = None) -> tuple[
     # a start named only by its date: "12 week internship program beginning on May 24th 2027 or June 21st 2027"
     # (Illumio), "sessions starting with the following dates: 6/2/2027 or 6/14/2027" (ASML), 2026-11-23; or by its
     # month alone: "a full-time, on-site internship starting in May 2027" (Veolia, 2026-12-04)
-    m = re.search(r"(?i)\b(?:begin\w*|start\w*|commenc\w*)\b[^.\n]{0,60}?\b(?:(?:may|june)(?:\s+\d{1,2}(?:st|nd|rd|th)?,?)?"
-                  r"\s+(20\d\d)|0?[56]/\d{1,2}/(20\d\d))", text[:6000])
+    # "Must be able to start internship on May 17th or 24th, 2027" (Boston Scientific, 2026-12-08)
+    m = re.search(r"(?i)\b(?:begin\w*|start\w*|commenc\w*)\b[^.\n]{0,60}?\b(?:(?:may|june)(?:\s+\d{1,2}(?:st|nd|rd|th)?"
+                  r"(?:\s*(?:or|and|,|/)\s*\d{1,2}(?:st|nd|rd|th)?)*,?)?\s+(20\d\d)|0?[56]/\d{1,2}/(20\d\d))", text[:6000])
     if m and re.search(r"(?i)\bintern", f"{title} {text[:6000]}"):
         return "summer", int(m.group(1) or m.group(2))
     # "Our internship program runs from June to August" names no year: the coming summer (Cboe, 2026-11-24); so does
@@ -847,16 +900,15 @@ def check_eligibility(
              "U.S. citizenship.", clearance)
 
     # 2. Degree level.
-    undergrad = [s for s in _matching(sentences, _UNDERGRAD_RE)
-                 if not _GRAD_LEVEL_RE.search(s) and not _OR_HIGHER_RE.search(s)]
+    undergrad = _matching_unless(sentences, _UNDERGRAD_RE, _GRAD_LEVEL_RE, _OR_HIGHER_RE)
     if undergrad:
         # a note, not a warning, so auto-submit still sends it (Vatsal, 2026-11-25: he sent all six Bandwidth
         # internships that ask for a Bachelor's in progress)
         flag("undergrad_only", "note", "It asks for undergraduates; you apply anyway as an MS student (you may be "
              "screened out).", undergrad)
     # "We are seeking a PhD research intern ... Currently pursuing a PhD in ..." (ASML, 2026-11-16)
-    phd_only = [s for s in _matching([job.role_title, *sentences], _PHD_ONLY_RE) if not _MASTERS_RE.search(s)]
-    if phd_only and not any(_MASTERS_RE.search(s) for s in _matching(sentences, _DEGREE_ASK_RE)):
+    phd_only = _matching_unless([job.role_title, *sentences], _PHD_ONLY_RE, _MASTERS_RE)
+    if phd_only and not any(_MASTERS_RE.search(s) for s in sentences if _DEGREE_ASK_RE.search(s)):
         flag("phd_only", "blocker", "It's for PhD students; you're in a master's program.", phd_only[:2])
     research = _matching(sentences, _RESEARCH_ROLE_RE)
     if research:
@@ -910,8 +962,7 @@ def check_eligibility(
     flags.extend(grad_flags)
 
     # 5. Location.
-    residency = [s for s in _matching(sentences, _RESIDENCY_RE)
-                 if not _NATIONWIDE_RE.search(s) and not _SEATTLE_RE.search(s)]
+    residency = _matching_unless(sentences, _RESIDENCY_RE, _NATIONWIDE_RE, _SEATTLE_RE)
     if residency:  # Vatsal, 2026-11-17: he can relocate, so this is a note, never a reason to skip
         flag("residency", "note", "It requires living in a particular area; fine, you can relocate there.",
              residency[:2])
@@ -1014,7 +1065,8 @@ def _choose_grad_date(cfg: Config, sentences: list[str], employment: Employment,
         allowed = fits
         reasons.append(f"the posting's graduation window ({window})")
 
-    returning = _matching(sentences, _RETURNING_RE)
+    # a full-time role starts after graduation, so a returning-to-school line there is never about him
+    returning = _matching(sentences, _RETURNING_RE) if employment != "full_time" else []
     if returning:
         end = _term_end(season, season_year)
         if end is None:

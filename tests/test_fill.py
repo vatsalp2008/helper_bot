@@ -419,3 +419,70 @@ def test_workdays_outage_page_stops_the_fill_before_anything_is_typed(repo: Path
     row = tracker_repo.get(conn, app_id)
     conn.close()
     assert row["status"] not in ("filled", "submitted_unverified", "applied")
+
+
+def test_a_question_a_pick_draws_on_a_company_form_is_filled_too(repo: Path, tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Eightfold drew a required State after Country was picked, and it stayed empty and held the submit (Boston
+    Scientific, 2026-12-08): helper reads the form again after the fill and fills what appeared."""
+    from helper.answers import AnswerPlan, PlannedAnswer
+    from helper.runs import read_json
+
+    (repo / "data" / "profile.yaml").write_text(SEATTLE, encoding="utf-8")
+    page_file = tmp_path / "late_form.html"
+    page_file.write_text("""<html><body><form id="application" onsubmit="return false">
+      <div><label for="first">First name *</label><input id="first" name="first" required></div>
+      <div><label for="email">Email</label><input id="email" name="email" type="email"></div>
+      <div><label for="country">Country *</label>
+        <select id="country" name="country" required><option value="">Select</option>
+          <option>United States</option><option>Canada</option></select></div>
+      <div id="state-row"></div>
+      <button type="submit">Submit application</button></form>
+    <script>
+      document.getElementById('country').addEventListener('change', e => {
+        if (e.target.value !== 'United States' || document.getElementById('state')) return;
+        document.getElementById('state-row').innerHTML = '<label for="state">State *</label>'
+          + '<select id="state" name="state" required><option value="">Select</option>'
+          + '<option>Oregon</option><option>Washington</option></select>';
+      });
+    </script></body></html>""", encoding="utf-8")
+    paths = Paths(repo)
+    cfg = load_config(paths)
+    run_id = "20261208-180000-acme-late-field"
+    folder = paths.runs / run_id
+    folder.mkdir(parents=True)
+    pdf = paths.resumes / run_id / "AlexExample_Resume.pdf"
+    pdf.parent.mkdir(parents=True)
+    pdf.write_bytes(b"%PDF-1.4 test")
+    questions = [FormQuestion(label="First name", field_name="generic:first", type="text", required=True),
+                 FormQuestion(label="Email", field_name="generic:email", type="text", required=False),
+                 FormQuestion(label="Country", field_name="generic:country", type="select", required=True,
+                              options=["United States", "Canada"])]
+    job = Job(url=page_file.as_uri(), ats="generic", company="Acme", role_title="Software Engineer Intern",
+              description_text="x", source="page", fetched_at="now", questions=questions, apply_url=page_file.as_uri())
+    write_json(folder / "job.json", job.model_dump(mode="json"))
+    plan = AnswerPlan(answers=[
+        PlannedAnswer(field="generic:first", label="First name", type="text", required=True, kind="auto",
+                      value=PROFILE.tier1.first_name, confidence=0.95, source="profile first_name"),
+        PlannedAnswer(field="generic:email", label="Email", type="text", required=False, kind="auto",
+                      value="alex@example.com", confidence=0.95, source="profile email"),
+        PlannedAnswer(field="generic:country", label="Country", type="select", required=True, kind="auto",
+                      value="United States", confidence=0.95, source="profile country", options=["United States", "Canada"])])
+    write_json(folder / "answers_plan.json", plan.model_dump(mode="json"))
+    write_json(folder / "eligibility.json", {"recommendation": "build", "flags": [], "grad_date": "May 2027",
+                                             "grad_date_reason": "default", "employment": "internship"})
+    state = RunState(run_id=run_id, created_at="now", command="apply", url=job.url,
+                     options={"run": {"projects_per_resume": 5, "bullets_per_item": 2, "grad_date": "May 2027"},
+                              "result": {"pdf": f"resumes/{run_id}/AlexExample_Resume.pdf"}})
+    set_step(state, "answers", "done")
+    save_state(paths, state)
+
+    import helper.apply as ap
+
+    monkeypatch.setattr(ap, "_context", lambda *args: AnswerContext(
+        profile=PROFILE, cfg=Config(), job=job, grad_date="May 2027", employment="internship", season="summer",
+        season_year=2027, past_employers=["Kalini Industries"]))
+    fill_run(paths, cfg, run_id, headless=True, wait_minutes=0.05, poll_seconds=0.2)
+    log = {r["label"]: r for r in read_json(folder / "fill_log.json")}
+    assert log["State"]["ok"] and log["State"]["value"] == "Washington", log
+    assert [a["label"] for a in read_json(folder / "answers_plan.json")["answers"]] == ["First name", "Email", "Country", "State"]

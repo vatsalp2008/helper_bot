@@ -343,6 +343,25 @@ def test_a_company_page_that_applies_on_a_stopped_site_gets_the_stop_message(mon
     assert apply.fetch_job(JIBE_URL).ats == "icims"
 
 
+def test_other_jobs_under_a_posting_are_not_its_description() -> None:
+    # Microsoft's careers site (2026-12-07): the panels under the posting named Azure Functions and Linux as gaps and
+    # put "Data Science: PhD Internship Opportunities" in the text the eligibility check reads
+    page = ("Software Engineer: Intern Opportunities for University Students, CoreAI, Redmond\nApply now\nOverview\n"
+            "Come build community, explore your passions and do your best work at Microsoft. " * 4 +
+            "\nRequired Qualifications\nCurrently pursuing Master's Degree in Computer Science or related technical "
+            "field.\nMicrosoft is an equal opportunity employer.\n\nInsights from previous hires\nTop skills\n"
+            "Azure Functions\nPreviously worked as\n1. Software Engineer II\nSimilar jobs\n"
+            "Data Science: PhD Internship Opportunities - Redmond\nSenior Software Engineer - Linux Platform Engineer\n")
+    job = generic.fetch_job("https://apply.careers.microsoft.com/careers/job/1970393557114913",
+                            scan=lambda url: generic.Scan(title="Software Engineer: Intern Opportunities", company="Microsoft",
+                                                          description=page))
+    text = job.description_text
+    assert text.endswith("Microsoft is an equal opportunity employer.") and "Master's Degree" in text
+    assert "Azure Functions" not in text and "PhD" not in text and "Linux" not in text
+    # a heading like that in a page's first lines is never where the posting ends
+    assert generic.drop_related_jobs("Similar jobs\n" + "Build data pipelines. " * 40).startswith("Similar jobs")
+
+
 def test_an_apply_link_that_ends_at_a_robot_check_is_left_to_vatsal() -> None:
     with pytest.raises(NeedsUser, match="us.bigjobs.example.*check you are not a robot.*rule 6"):
         generic.fetch_job("https://jobs.example.com/x/1", FakeSession({}), scan=lambda url: generic.Scan(
@@ -490,6 +509,45 @@ def test_boxes_named_anew_on_every_load_are_found_by_their_label(browser: Any, t
     page.close()
 
 
+def test_a_box_drawn_again_after_an_earlier_pick_is_still_found(browser: Any, tmp_path: Path) -> None:
+    """Picking Workable's Notice Period redrew the form, and the resume box (named anew on every draw) lost the mark
+    helper's reading put on it: "SVGs not supported by this browser.: field not found on the page" (Thorlabs,
+    2026-12-08)."""
+    from helper.answers import PlannedAnswer
+
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    page = browser.new_page()
+    page.set_content("""<form>
+      <div><label for="np">Notice Period *</label><select id="np" name="notice" required>
+        <option value="">Select</option><option>Available immediately</option><option>Other</option></select></div>
+      <div id="cvbox"></div></form>
+    <script>
+      let draws = 0;  // the whole section is drawn anew, as React swaps it, so no mark on it survives
+      const draw = () => { draws++; document.getElementById('cvbox').outerHTML =
+        `<div id="cvbox"><div><span>Resume *</span><input type="file" id="cv_${draws}" required></div></div>`; };
+      draw();
+      document.getElementById('np').addEventListener('change', draw);
+    </script>""")
+    notice = PlannedAnswer(field="generic:notice", label="Notice Period", type="select", required=True, kind="auto",
+                           value="Other", confidence=1.0, source="Claude")
+    resume = PlannedAnswer(field="generic:cv_0", label="Resume", type="file", required=True, kind="file",
+                           value=None, confidence=1.0, source="the tailored resume PDF")
+    results = generic.fill_form(page, [notice, resume], pdf, country=None, city=None, pause=lambda: None)
+    assert [(r.label, r.ok) for r in results] == [("Notice Period", True), ("Resume", True)]
+    assert page.evaluate("() => document.querySelector('#cvbox input').files[0].name") == pdf.name
+    # Workable kept an earlier window's upload in its draft, so the box read "Replace file", not the planned label
+    page.set_content("""<form><div><label for="em">Email *</label><input id="em" name="email" required></div>
+      <div><label for="cv_7">Replace file</label><input type="file" id="cv_7" required></div></form>""")
+    (result,) = generic.fill_form(page, [resume], pdf, country=None, city=None, pause=lambda: None)
+    assert result.ok and page.evaluate("() => document.getElementById('cv_7').files[0].name") == pdf.name
+    page.set_content("""<form><div><label for="a">Replace file</label><input type="file" id="a"></div>
+      <div><label for="b">Cover letter</label><input type="file" id="b"></div></form>""")
+    (result,) = generic.fill_form(page, [resume], pdf, country=None, city=None, pause=lambda: None)
+    assert not result.ok  # two upload boxes: never guess which one is the resume's
+    page.close()
+
+
 def test_upload_boxes_named_file_input_take_the_words_beside_them(browser: Any) -> None:
     """BambooHR's upload boxes are both aria-label="file-input"; the cover letter box got the resume (All Options,
     2026-11-18)."""
@@ -551,6 +609,38 @@ def test_a_rippling_form_is_read_whole(browser: Any) -> None:
     # reading the dropdowns' choices picked nothing
     assert page.evaluate("() => [document.getElementById('f20').value, document.getElementById('f78').innerText]") == [
         "", "Select..."]
+    page.close()
+
+
+def test_a_workable_dropdown_is_read_as_one_named_choice(browser: Any) -> None:
+    """Workable wraps each dropdown in a <label> holding only its icon and names it with aria-labelledby; a hidden
+    twin input carries the value and the required mark. helper read "Notice Period" as a text box named "SVGs not
+    supported by this browser." and the twin as a second required text question "CA_2109" (Thorlabs, 2026-12-08)."""
+    page = browser.new_page()
+    page.set_content("""<form>
+      <div><span><span><strong>*</strong></span><span id="CA_2109_label"><strong>Notice Period</strong></span></span>
+        <div><label><div><input id="input_CA_2109_input" role="combobox" aria-haspopup="listbox"
+            aria-controls="input_CA_2109_listbox" aria-autocomplete="list" aria-labelledby="CA_2109_label"
+            placeholder="Select an option…" type="text" readonly>
+          <svg><title>SVGs not supported by this browser.</title></svg><span>SVGs not supported by this browser.</span>
+          </div></label>
+          <input name="CA_2109" required tabindex="-1" aria-hidden="true" value=""
+                 style="position:absolute;opacity:0;width:1px;height:1px">
+          <ul id="input_CA_2109_listbox" role="listbox" hidden>
+            <li role="option">Available immediately</li><li role="option">2 weeks</li><li role="option">Other</li></ul>
+        </div></div>
+      <div><label for="pay">What is your required pay rate?</label><input id="pay" name="CA_26547" required></div>
+    </form>
+    <script>
+      const box = document.getElementById('input_CA_2109_input'), list = document.getElementById('input_CA_2109_listbox');
+      box.addEventListener('click', () => { list.hidden = false; box.setAttribute('aria-expanded', 'true'); });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') list.hidden = true; });
+    </script>""")
+    got = {q.label: q for q in generic.discover(page)}
+    assert list(got) == ["Notice Period", "What is your required pay rate?"]
+    notice = got["Notice Period"]
+    assert (notice.field_name, notice.type, notice.required) == ("generic:input_CA_2109_input", "select", True)
+    assert notice.options == ["Available immediately", "2 weeks", "Other"]
     page.close()
 
 
@@ -752,6 +842,42 @@ def test_the_live_form_s_empty_required_fields_and_a_covering_cookie_banner(brow
     page.fill("#sal", "100000")
     page.set_input_files("#cv", {"name": "AlexExample_Resume.pdf", "mimeType": "application/pdf", "buffer": b"%PDF"})
     assert generic.empty_required(root) == []
+    page.close()
+
+
+def test_a_cookie_banner_drawn_with_the_form_is_declined_before_its_dropdowns_are_read(browser: Any) -> None:
+    """Workable draws its form and its cookie notice after the page loads, so the first decline found nothing and
+    the notice's backdrop blocked the clicks that open the dropdowns: "Notice Period" was read with no choices
+    (Thorlabs, 2026-12-08)."""
+    page = browser.new_page()
+    page.set_content("""<div id="app"></div><script>
+      setTimeout(() => {
+        document.getElementById('app').innerHTML = `<form>
+          <div><label for="em">Email *</label><input id="em" type="email" name="email" required></div>
+          <div><span id="np_label">Notice Period</span><label><input id="np" role="combobox" aria-haspopup="listbox"
+            aria-controls="np_list" aria-labelledby="np_label" readonly></label>
+            <input name="CA_2109" required tabindex="-1" aria-hidden="true" style="opacity:0;width:1px">
+            <ul id="np_list" role="listbox" hidden><li role="option">Available immediately</li>
+              <li role="option">Other</li></ul></div></form>`;
+        document.getElementById('np').addEventListener('click', () => {
+          document.getElementById('np_list').hidden = false; });
+        document.body.insertAdjacentHTML('beforeend', `<div role="dialog" aria-modal="true" aria-label="Cookie Consent"
+          style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9"><p>This website uses cookies.</p>
+          <button onclick="window.cookies='declined'; this.parentNode.remove()">Decline all</button></div>`);
+      }, 300);
+    </script>""")
+    form = generic.find_form(page, timeout_ms=5000)
+    assert form is not None and page.evaluate("() => window.cookies") == "declined"
+    notice = {q.label: q for q in generic.discover(form)}["Notice Period"]
+    assert (notice.type, notice.options, notice.required) == ("select", ["Available immediately", "Other"], True)
+    # the hidden scan that starts a run (and --rescan) reads the same form under a banner already showing
+    page.evaluate("""() => { document.getElementById('np_list').hidden = true; window.cookies = undefined;
+      document.body.insertAdjacentHTML('beforeend', `<div role="dialog" aria-modal="true" aria-label="Cookie Consent"
+        style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9"><p>This website uses cookies.</p>
+        <button onclick="window.cookies='declined'; this.parentNode.remove()">Decline all</button></div>`); }""")
+    scanned = {q.label: q for q in generic.scan_page(page).questions}["Notice Period"]
+    assert (scanned.type, scanned.options) == ("select", ["Available immediately", "Other"])
+    assert page.evaluate("() => window.cookies") == "declined"
     page.close()
 
 
@@ -984,6 +1110,36 @@ def test_an_upload_the_site_takes_its_time_with_is_waited_for(browser: Any, tmp_
     page.close()
 
 
+def test_an_upload_still_spinning_is_waited_for(browser: Any, tmp_path: Path) -> None:
+    """Ashby (CodeRabbit and Austin Sensing, 2026-12-07): the file's name shows at once beside a spinner and a disabled
+    Replace button; Submit clicked before the spinner went away sent nothing."""
+    from helper.adapters import dom
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><div><label for="cv">Resume*</label><input id="cv" type="file"><div id="item"></div>
+      <button id="replace" type="button">Upload File</button></div>
+      <script>document.getElementById('cv').addEventListener('change', e => {
+        const name = e.target.files[0].name, replace = document.getElementById('replace');
+        document.getElementById('item').innerHTML = '<p><svg class="loadingSvg"></svg><span>' + name + '</span></p>';
+        replace.textContent = 'Replace'; replace.disabled = true;
+        setTimeout(() => { document.getElementById('item').innerHTML = '<p><span>' + name + '</span></p>'
+          + '<button type="button" title="Delete file" id="done">x</button>'; replace.disabled = false; }, 1500); });
+      </script></form>""")
+    upload = next(q for q in generic.discover(page) if q.type == "file")
+    pdf = tmp_path / "VatsalPatel_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    answer = PlannedAnswer(field=upload.field_name, label=upload.label, type="file", required=True, kind="auto",
+                           value=str(pdf), confidence=1.0, source="resume")
+    results = generic.fill_form(page, [answer], pdf, country=None, city=None, pause=lambda: None)
+    assert [r.ok for r in results] == [True], [r.detail for r in results]
+    assert page.locator("#done").count() == 1  # the upload was done before fill_form returned
+    # a spinner that never goes away: the field is reported, so auto-submit holds
+    page.evaluate("""document.getElementById('item').innerHTML = '<svg class="loadingSvg"></svg>'""")
+    assert not dom.upload_finished(page, timeout_ms=300)
+    page.close()
+
+
 def test_a_date_box_is_filled_without_sending_its_form(browser: Any, tmp_path: Path) -> None:
     """McKinstry's Jobvite form (2026-12-04): Enter after typing "Today's Date" (a type=date box on the last page)
     sent the form, so two review-mode fills submitted the applications themselves. Enter stays only where no form can
@@ -1033,4 +1189,106 @@ def test_jobvites_application_sent_page_is_a_confirmation(browser: Any) -> None:
     page.set_content("<body><h1>AI Intern</h1><p>Before your application is sent, review each step.</p>"
                      "<button type='submit'>Send Application</button></body>")
     assert generic.is_confirmation(page) is False
+    page.close()
+
+
+def test_rippling_radios_are_named_by_their_options_and_picked(browser: Any, tmp_path: Path) -> None:
+    """Rippling hides each radio input inside a role=radio option named by aria-labelledby, with the value "true" or
+    "false": helper read the text-message consent choices as "true" and "false", left them, and Apply stayed off
+    (FieldPulse, 2026-12-08)."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><div><p>Check <strong>Yes</strong> or <strong>No</strong> to indicate your agreement to
+      receive text message updates from FieldPulse regarding your job application.</p>
+      <div data-testid="field"><div data-testid="sms_opt_in" id="field-124" role="radiogroup">
+        <div data-value="true" role="radio" tabindex="0" aria-labelledby="label-127" aria-checked="false">
+          <input aria-hidden="true" tabindex="-1" type="radio" value="true" name="sms_opt_in" style="opacity:0">
+          <div id="label-127"><p>Yes - I consent to receiving text messages</p></div></div>
+        <div data-value="false" role="radio" tabindex="-1" aria-labelledby="label-128" aria-checked="false">
+          <input aria-hidden="true" tabindex="-1" type="radio" value="false" name="sms_opt_in" style="opacity:0">
+          <div id="label-128"><p>No - I do not consent to receiving text messages</p></div></div>
+      </div></div></div></form>
+    <script>
+      document.querySelectorAll('[role=radio]').forEach(r => r.addEventListener('click', () => {
+        document.querySelectorAll('[role=radio]').forEach(o => o.setAttribute('aria-checked', String(o === r)));
+        r.querySelector('input').checked = true; }));
+    </script>""")
+    (question,) = generic.discover(page)
+    assert question.type == "radio" and "text message updates" in question.label
+    assert question.options == ["Yes - I consent to receiving text messages",
+                                "No - I do not consent to receiving text messages"]
+    sms = PlannedAnswer(field=question.field_name, label=question.label, type="radio", required=False, kind="auto",
+                        value="Yes - I consent to receiving text messages", confidence=0.9, source="rule")
+    (result,) = generic.fill_form(page, [sms], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert result.ok, result.detail
+    assert page.evaluate("() => document.querySelector('[data-value=true]').getAttribute('aria-checked')") == "true"
+    page.close()
+
+
+def test_an_eightfold_country_code_combobox_is_a_dropdown(browser: Any) -> None:
+    """Eightfold's "Country code" is an input role=combobox that names only the list it controls (no aria-haspopup),
+    and the list is drawn on a click: helper typed the country into it as text and the phone number was rejected
+    (Boston Scientific, 2026-12-08)."""
+    page = browser.new_page()
+    page.set_content("""<form>
+      <div><input aria-controls="list-6" aria-expanded="false" aria-required="true" role="combobox"
+                  aria-label="Country code" id="input-8" placeholder="Select country code" type="text" value=""></div>
+      <div><label for="Contact_Information_phone">Phone Number</label>
+        <input id="Contact_Information_phone" placeholder="Phone Number" type="text" aria-required="true"></div>
+    </form>
+    <script>
+      const box = document.getElementById('input-8');
+      box.addEventListener('click', () => {
+        if (document.getElementById('list-6')) return;
+        const ul = document.createElement('ul'); ul.id = 'list-6'; ul.setAttribute('role', 'listbox');
+        for (const name of ['United States (+1)', 'Canada (+1)', 'India (+91)']) {
+          const li = document.createElement('li'); li.setAttribute('role', 'option'); li.textContent = name;
+          li.addEventListener('click', () => { box.value = name; ul.remove(); });
+          ul.appendChild(li);
+        }
+        box.after(ul); box.setAttribute('aria-expanded', 'true');
+      });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') { const ul = document.getElementById('list-6'); if (ul) ul.remove(); } });
+    </script>""")
+    got = {q.label: q for q in generic.discover(page)}
+    code = got["Country code"]
+    assert code.type == "select" and code.required
+    assert "United States (+1)" in code.options
+    assert got["Phone Number"].type == "text"
+    page.close()
+
+
+def test_a_dropdown_under_a_chat_backdrop_is_still_picked(browser: Any, tmp_path: Path) -> None:
+    """Eightfold's "Olivia" chat assistant opened with a backdrop over the form, and every dropdown's click timed out
+    (Boston Scientific, 2026-12-08): the click goes to the box and its option directly."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form>
+      <div><span id="src_label">Source</span>
+        <input aria-controls="list-15" aria-expanded="false" aria-labelledby="src_label" role="combobox"
+               id="input-17" placeholder="Select" type="text" value=""></div>
+    </form>
+    <div id="backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:10"></div>
+    <script>
+      const box = document.getElementById('input-17');
+      box.addEventListener('click', () => {
+        if (document.getElementById('list-15')) return;
+        const ul = document.createElement('ul'); ul.id = 'list-15'; ul.setAttribute('role', 'listbox');
+        for (const name of ['Agency', 'Career site', 'College/University']) {
+          const li = document.createElement('li'); li.setAttribute('role', 'option'); li.textContent = name;
+          li.addEventListener('click', () => { box.value = name; ul.remove(); box.setAttribute('aria-expanded', 'false'); });
+          ul.appendChild(li);
+        }
+        box.after(ul); box.setAttribute('aria-expanded', 'true');
+      });
+    </script>""")
+    (question,) = generic.discover(page)
+    assert question.type == "select" and question.options == ["Agency", "Career site", "College/University"]
+    source = PlannedAnswer(field=question.field_name, label="Source", type="select", required=True, kind="auto",
+                           value="Career site", confidence=1.0, source="profile")
+    (result,) = generic.fill_form(page, [source], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert (result.ok, result.value) == (True, "Career site"), result.detail
+    assert page.evaluate("() => document.getElementById('input-17').value") == "Career site"
     page.close()
