@@ -60,7 +60,10 @@ if (!/successfactors/.test(location.hostname)) {           // the company's care
         localStorage.setItem('privacy', '1'); document.getElementById('dlg').remove(); }}),
       el('button', {id: 'dlgButton_22:', text: 'Decline', onclick: () => document.getElementById('dlg').remove()})));
   }}), status);
-  app.append(el('button', {id: 'fbclc_createAccountButton', text: 'Create Account', onclick: () => {
+  // Westinghouse (2026-12-09): something sits over the button, so a click never lands (his click goes through)
+  const holder = el('div', {style: 'position:relative;display:inline-block'}); app.append(holder);
+  if (localStorage.getItem('stuck')) holder.append(el('div', {id: 'cover', style: 'position:absolute;inset:0;z-index:9'}));
+  holder.append(el('button', {id: 'fbclc_createAccountButton', text: 'Create Account', onclick: () => {
     const v = id => document.getElementById(id).value;
     const pref = [0, 1, 2].find(i => document.getElementById('pref' + i).checked);
     rec('create', {email: v('fbclc_userName'), emailConf: v('fbclc_emailConf'), pwdSame: v('fbclc_pwd') === v('fbclc_pwdConf') && !!v('fbclc_pwd'),
@@ -94,6 +97,7 @@ function renderForm() {
   const id = () => String(n++) + ':';
   const G = !!localStorage.getItem('grainger');   // Grainger's layout (2026-12-04)
   const A = !!localStorage.getItem('armstrong');  // Armstrong's section names, and a resume that adds no rows (2026-12-09)
+  const W = !!localStorage.getItem('westinghouse');  // Westinghouse's (2026-12-09): empty rows, City and Start Date in a job
   app.innerHTML = '';
   app.append(el('h1', {text: 'Software Engineering Intern (Summer 2027) (123)'}));
   app.append(el('p', {text: 'Thank you for your interest in our company.'}));
@@ -102,8 +106,9 @@ function renderForm() {
   const expanded = !!S._expanded;
   app.append(el('a', {href: 'javascript:void(0)', text: 'Expand all sections', onclick: () => { S._expanded = true; save(); renderForm(); }}));
   const sections = {};
-  const WORK = G ? 'Work Experience' : A ? 'Please provide the 3 most recent employers' : 'Employment History';
-  const EDU = A ? 'Please provide your formal education' : 'Formal Education';
+  const WORK = G ? 'Work Experience' : A ? 'Please provide the 3 most recent employers'
+             : W ? 'Previous Employment - List a minimum of 5 years beginning with the most recent.' : 'Employment History';
+  const EDU = A ? 'Please provide your formal education' : W ? 'Education' : 'Formal Education';
   for (const name of ['My Documents', 'Profile Information', WORK, EDU, 'Certifications/Licenses',
                       'Language Skills', 'Job-Specific Information']) {
     app.append(el('button', {id: id() + 'topBar', text: name}));
@@ -148,7 +153,8 @@ function renderForm() {
     if (S['doc_' + kind]) holder.append(el('span', {text: 'Download document ' + S['doc_' + kind]}), el('span', {text: 'Delete document ' + S['doc_' + kind]}));
     else { const icon = el('span', {id: id() + '_attachIcon', 'aria-label': prompt + ' Opens a dialog', text: prompt, onclick: () => {
       const f = el('input', {type: 'file', id: id() + '_file'}); f.onchange = () => { S['doc_' + kind] = f.files[0].name; rec(kind, f.files[0].name);
-        if (kind === 'resume' && !A) { S.jobs = [{company: 'Example Corp', title: 'Software Intern'}]; S.schools = 2; } save(); renderForm(); };
+        if (kind === 'resume' && !A) { S.jobs = W ? [{company: '', title: ''}, {company: '', title: ''}]
+                                                  : [{company: 'Example Corp', title: 'Software Intern'}]; S.schools = 2; } save(); renderForm(); };
       holder.append(el('span', {text: 'Upload from Device'}), f); }});
       holder.append(icon); }
     docs.append(holder);
@@ -164,12 +170,18 @@ function renderForm() {
   text(p, 'city', 'City:', true, 'city'); text(p, 'zip', 'Zip/Postal Code:', true, 'zip');
   combo(p, 'military', 'Have you ever served in the military?', false, ['I prefer not to answer', 'No', 'Yes']);
   const w = sections[WORK];
-  const dates = i => { for (const [k, label] of [['from', 'From Date'], ['end', 'End Date']]) { const key = 'job' + i + k;
+  const dates = (i, names) => { for (const [k, label] of [['from', (names || [])[0] || 'From Date'], ['end', 'End Date']]) { const key = 'job' + i + k;
       const box = el('div', {id: id() + '_datepicker', class: 'datePicker'});
       const dp = el('ui5-date-picker-xweb-calendar-widget', {'ui5-date-picker': '', placeholder: 'MM/DD/YYYY', title: label, 'accessible-name': label, value: S[key] || ''});
       dp.addEventListener('change', () => { S[key] = dp.getAttribute('value'); save(); }); box.append(dp);
       const f = el('div', {class: 'RCMFormField'}, el('label', {for: box.id, text: label}), box); w.append(f); } };
   (S.jobs || []).forEach((j, i) => {
+    if (W) {                                                   // Westinghouse: no location list, no current-job question
+      text(w, 'job' + i + 'co', 'Company Name', true, 'VFLD1'); text(w, 'job' + i + 'title', 'Title', true, 'VFLD3');
+      text(w, 'job' + i + 'resp', 'Key Responsibilities', false, 'VFLD5'); text(w, 'job' + i + 'city', 'City', false, 'VFLD4');
+      dates(i, ['Start Date']); text(w, 'job' + i + 'why', 'Reason for Leaving?', false, 'VFLD9');
+      return;
+    }
     combo(w, 'job' + i + 'cur', 'Is this current position?', false, ['No', 'Yes']);
     if (G) {                                                   // Grainger: Company Name, Industry, Title
       dates(i);
@@ -186,6 +198,7 @@ function renderForm() {
   w.append(el('div', {id: id() + '_addRowBtn', text: 'Add', onclick: () => { S.jobs = (S.jobs || []).concat([{company: '', title: ''}]); save(); renderForm(); }}));
   const e = sections[EDU];
   for (let i = 0; i < (S.schools || 0); i++) {
+    if (W) { text(e, 'sch' + i + 'school', 'Institution/School', true, 'VFLD1'); continue; }
     if (G) {                                                   // Grainger: each row asks the highest level completed
       combo(e, 'sch' + i + 'level', 'What is the highest level of education you have completed, if any?', true,
             ['High School or Equivalent', "Associate's Degree", "Bachelor's Degree", "Master's Degree", 'Doctorate']);
@@ -227,7 +240,8 @@ function renderForm() {
   combo(q, 'hear', 'How did you hear about this position?', true, ['Job Board', 'Social Media', 'Others']);
   text(q, 'salary', 'Desired annual base salary', true, 'cust_salaryExpect');
   q.append(el('p', {text: 'By typing my name below, I declare that the information provided in this application is correct.'}));
-  text(q, 'sig', 'Typed Signature', true, 'disclaimerAcknowledge');
+  text(q, 'sig', W ? 'Electronic Signature : Please sign with your full name (first name and last name or surname)'
+                   : 'Typed Signature', true, 'disclaimerAcknowledge');
   const dbox = el('div', {id: id() + '_datepicker', class: 'datePicker'});
   const d = el('ui5-date-picker-xweb-calendar-widget', {'ui5-date-picker': '', placeholder: 'MM/DD/YYYY', title: 'Date', 'accessible-name': 'Date', value: S.date || ''});
   d.addEventListener('change', () => { S.date = d.getAttribute('value'); save(); }); dbox.append(d);

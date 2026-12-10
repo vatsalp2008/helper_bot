@@ -550,3 +550,15 @@ def test_a_drafted_application_says_nothing_about_a_workday_account(repo: Path) 
     finally:
         conn.close()
     assert _has_workday_account(paths, cfg, state, job)  # an application sent there means the account exists
+
+
+def test_workday_holds_a_review_page_without_the_resume() -> None:  # Caterpillar, 2026-12-09: sent with no resume
+    from helper.apply import resume_missing
+
+    failed = FieldResult("workday:resume", "Resume/CV", False, "VatsalPatel_Resume.pdf", "the upload didn't finish")
+    other = FieldResult("workday:q1", "Transcript", True, "Transcript.pdf", "")
+    assert "isn't on the Review page" in (resume_missing([failed, other], "Resume/CV\nNo Response\nWebsites") or "")
+    # a slow upload that finished shows the file on Review (M&T, S&T, Proofpoint, RTX): it still goes
+    assert resume_missing([failed], "Resume/CV\nVatsalPatel_Resume.pdf\n165.69 KB") is None
+    ok = FieldResult("workday:resume", "Resume/CV", True, "VatsalPatel_Resume.pdf", "")
+    assert resume_missing([ok, other], "Resume/CV\nNo Response") is None

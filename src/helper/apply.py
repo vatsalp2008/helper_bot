@@ -980,6 +980,13 @@ def _flow_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, planned: l
         reasons = ["the Review page shows errors: " + "; ".join(_clip(e) for e in errors[:3])] if errors else []
         if not hasattr(adapter, "submit_review"):
             reasons.append("helper can't click this site's Submit button")
+        try:
+            shown = page.inner_text("body")
+        except Exception:
+            shown = ""
+        missing = resume_missing(result.results, shown)
+        if missing:
+            reasons.append(missing)
         return reasons
     gate = Gate(ats=job.ats, clean_runs=clean,
                 min_clean_runs=cfg.auto_submit_min_clean_runs_by_site.get(job.ats, cfg.auto_submit_min_clean_runs),
@@ -989,6 +996,20 @@ def _flow_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, planned: l
     reasons += [f"not filled: {r.label[:70]}" for r in result.results if not r.ok]
     reasons += [f"you had to step in: {p[:90]}" for p in pauses if re.search(r"(?i)answer these|fix it in the window", p)]
     return list(dict.fromkeys(reasons))
+
+
+def resume_missing(results: list[Any], review_text: str) -> Optional[str]:
+    """Why Workday's Review page must not be submitted: the resume upload didn't finish and the page doesn't list the
+    file. Caterpillar (2026-12-09) doesn't require a resume, so Review appeared without it and the application went
+    with none; four slow uploads (M&T, S&T, Proofpoint, RTX) did finish and showed on Review, so those still go."""
+    for r in results:
+        if getattr(r, "field", "") != "workday:resume" or getattr(r, "ok", True):
+            continue
+        name = Path(str(getattr(r, "value", "") or "")).stem
+        if not name or name not in (review_text or ""):
+            return ("the resume isn't on the Review page (its upload didn't finish): go back to My Experience, upload "
+                    f"{getattr(r, 'value', '') or 'the resume'}, then Submit")
+    return None
 
 
 EARLIER_ANSWERS = "claude_answers.json"  # field -> Claude's answer, for this run only
@@ -1080,6 +1101,12 @@ def _ask_claude_midfill(paths: Paths, state: Any, job: Job, answers: list[Planne
     _say("No answers from Claude in time; those questions are left for you in the window.")
 
 
+# a label that names no question: Westinghouse's export-control "Make Selection Here" (2026-12-09) answers the
+# paragraph above it, so another posting's "Make Selection Here" is a different question
+_GENERIC_LABEL_RE = re.compile(r"(?i)^\W*(make (a |your )?selection( here)?|(please )?(select|choose)( one| an option| here)?"
+                               r"|answer|response|your answer)\W*$")
+
+
 def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
     """Save answers to choice questions (dropdowns, radios, checkboxes) in data/answers.yaml, so the same question
     is answered the same way on later postings (Vatsal, 2026-11-15). Returns how many were added or changed."""
@@ -1092,7 +1119,7 @@ def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
     current = AnswersFile.model_validate(load_yaml(path) or {}) if path.is_file() else AnswersFile()
     changed = 0
     for a in answers:
-        if a.type not in CHOICE_TYPES or not a.value or a.key in NEVER_REMEMBERED:
+        if a.type not in CHOICE_TYPES or not a.value or a.key in NEVER_REMEMBERED or _GENERIC_LABEL_RE.search(a.label):
             continue
         hit = next((e for e in current.answers if any(re.search(p, a.label, re.IGNORECASE)
                                                        for p in e.question_patterns)), None)

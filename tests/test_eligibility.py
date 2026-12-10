@@ -138,6 +138,12 @@ def test_cpt_opt_welcome_and_unclear_mentions() -> None:
     assert levels(goaly)["visa_welcome"] == "note" and "cpt_opt_mentioned" not in levels(goaly)
     none = check("No OPT/CPT support is available for this role.")
     assert "visa_welcome" not in levels(none)
+    # authorized "including through CPT or OPT" counts them (Bayesian Health, 2026-12-09); no sponsorship stays a warning
+    bayesian = check("- Work authorization: This internship is open to students who are legally authorized to work in "
+                     "the United States for the duration of the internship, including through CPT or OPT. We are not "
+                     "able to provide visa sponsorship for this internship.")
+    got = levels(bayesian)
+    assert got["visa_welcome"] == "note" and "cpt_opt_mentioned" not in got and got["no_sponsorship"] == "warning"
 
 
 @pytest.mark.parametrize("text", [
@@ -596,6 +602,19 @@ def test_a_phd_only_posting_pauses() -> None:  # ASML, 2026-11-16
 def test_graduating_no_sooner_than_is_a_lower_bound() -> None:  # Micron, 2026-11-16
     micron = check("Must be graduating no sooner than September 2027.", title="Intern - Segment Marketing Data Analyst")
     assert micron.grad_date == "December 2027" and not micron.blocked
+
+
+def test_graduates_ruled_out_before_a_date_set_a_lower_bound() -> None:  # Keysight, 2026-12-09: chose May 2027
+    keysight = ("- Candidates who wish to be considered must be currently enrolled in an accredited college/university "
+                "as of September 2027\n- Applicants who have graduated before September 2027 will not be considered "
+                "unless they are starting a MS or PHD program after graduating\n")
+    got = check(keysight, title="Machine Learning Engineer - Internship")
+    assert got.grad_date == "December 2027" and not got.blocked
+    late = check("Students graduating after May 2028 are not eligible.", title="Software Engineering Intern")
+    assert late.grad_date == "May 2027" and not late.blocked
+    # a plain "graduating before" is still an upper bound
+    assert check("Must be graduating before September 2027.", title="Software Engineering Intern").grad_date \
+        == "May 2027"
 
 
 def test_slash_joined_seasons_make_one_window() -> None:  # Atoms, 2026-11-18

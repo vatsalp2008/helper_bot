@@ -451,6 +451,10 @@ def test_choice_answers_are_remembered_for_later_postings(repo: Path) -> None:
     again = one(q("Which best describes your status?", "select", ["I’m in my final year of school",
                                                                  "I’m in an earlier year of school"]), approved=approved)
     assert again.source != "data/answers.yaml (remembered)"  # helper's own rule (the graduation date) comes first
+    # a label that names no question isn't remembered: Westinghouse's export-control "Make Selection Here" (2026-12-09)
+    generic = PlannedAnswer(field="q4", label="Make Selection Here", type="select", required=True, kind="auto",
+                            value="2 - No", options=["1 - Yes", "2 - No", "3 - Not Required"], status="needs_review")
+    assert remember(paths, [generic]) == 0
 
 
 def test_where_he_would_move_from_is_home() -> None:
@@ -905,6 +909,19 @@ def test_unrestricted_unlimited_authorization_is_permanent_work() -> None:  # Mo
     assert answer.key == "permanent_work" and answer.value == "No"
 
 
+def test_an_unrestricted_right_to_work_is_permanent_work() -> None:  # Salesforce and AAA, 2026-12-09: both got Yes
+    for label in ("Do you have the unrestricted right to work in the country to which you're applying? (You must answer "
+                  "“No” if you are on any visa or possess any government issued work authorization document that has "
+                  "an expiration date; you should answer “Yes” if you have DACA or TPS authorization in the US)",
+                  "Can you, after employment, submit verification of your unrestricted legal right to work in the "
+                  "United States?"):
+        answer = one(q(label, "select", ["Yes", "No"]))
+        assert (answer.key, answer.value) == ("permanent_work", "No"), label
+    # the plain questions keep the work-authorization Yes
+    assert one(q("Are you legally authorized to work in the United States?", "select", ["Yes", "No"])).key \
+        == "work_authorization"
+
+
 def test_permit_ai_processing_questions_opt_in() -> None:  # Labcorp, 2026-11-17: "answer yes always"
     profile = PROFILE.model_copy(deep=True)
     profile.tier2.ai_screening_consent.value = "Yes"
@@ -1140,6 +1157,10 @@ def test_heartflow_smartsheet_ally_and_northmarq_questions() -> None:  # 2026-12
     assert key_for(q("Will you now or in the future require sponsorship, employment, immigration support or otherwise "
                      "to work legally in the U.S.?", "select", yes_no))[0] == "sponsorship"
     assert key_for(q("Electronic Signature (type your name):"))[0] == "full_name"  # Armstrong
+    # Westinghouse (2026-12-09): planned as the first name alone
+    assert key_for(q("Electronic Signature : Please sign with your full name (first name and last name or surname)"))[0] \
+        == "full_name"
+    assert key_for(q("First Name"))[0] == "first_name"
     # cents after a comma-grouped amount ended the range at its low end (Northmarq)
     assert posted_pay("The salary range is $75,000.00 to $90,000.00 annually.") == Pay(75000, 90000, "year")
 

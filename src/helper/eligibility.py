@@ -203,6 +203,14 @@ _VISA_POSITIVE_RE = re.compile(rf"(?i)\b{_VISA}\b[^.\n]{{0,60}}?\b(?:welcome|are
 # unless the sentence says there is none ("No OPT/CPT support is available")
 _VISA_SUPPORT_RE = re.compile(rf"(?i)\b{_VISA}\b[^.\n]{{0,30}}?\bsupport\s+(?:is\s+|are\s+)?(?:available|offered|provided)\b")
 _NEGATED_RE = re.compile(r"(?i)\b(?:no|not|isn't|aren't|without|unable|cannot|can't)\b")
+# "open to students who are legally authorized to work in the United States for the duration of the internship,
+# including through CPT or OPT" (Bayesian Health, 2026-12-09) counts them as authorized
+_VISA_INCLUDED_RE = re.compile(rf"(?i)\b(?:authori[sz]ed|eligible|permitted) to work\b[^.\n]{{0,120}}?\bincluding\s+"
+                               rf"(?:through|via|on|with|under)?\s*(?:an?\s+)?{_VISA}")
+# a graduation date that rules applicants out: "Applicants who have graduated before September 2027 will not be
+# considered" (Keysight, 2026-12-09)
+_GRAD_EXCLUDED_RE = re.compile(r"(?i)\b(?:will not|won't|would not|cannot|can't|are not|aren't|is not|isn't)\s+(?:be\s+)?"
+                               r"(?:considered|eligible|accepted)\b|\bineligible\b")
 _CPT_OPT_RE = re.compile(rf"\b{_CPT_OPT}\b|(?i:\b(?:curricular|optional) practical training\b)")
 _NO_SPONSOR_RE = re.compile(
     r"(?i)\bwithout (?:the need for |requiring |needing |requiring the need for )?(?:current or future |future |"
@@ -554,6 +562,9 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
         if not found:
             # Longest phrases first: "before or in June 2027" is an upper bound, not "in June 2027".
             bounds: list[tuple[Optional[tuple[int, int]], Optional[tuple[int, int]]]] = []
+            # "Applicants who have graduated before September 2027 will not be considered" (Keysight, 2026-12-09) rules
+            # those dates out: the graduation is September 2027 or later (read as "by August 2027", it chose May 2027)
+            excluded = bool(_GRAD_EXCLUDED_RE.search(s))
             for m in re.finditer(rf"(?i)\b(before or (?:in|by|on)|on or before|by or before|no later than|prior to"
                                  rf"|on or after|no (?:earlier|sooner) than|not (?:earlier than|before)|by|before|in|during"
                                  rf"|after)\s+(?:the\s+)?"
@@ -579,6 +590,13 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
                     continue
                 m_lo: Optional[tuple[int, int]] = None
                 m_hi: Optional[tuple[int, int]] = None
+                if excluded:
+                    if word in ("before", "prior to"):
+                        bounds.append((r[0], None))
+                    elif word == "after":
+                        bounds.append((None, r[1]))
+                    found = found or word in ("before", "prior to", "after")
+                    continue
                 if word in ("by", "no later than", "in", "during", "on or before", "by or before") or word.startswith(
                         "before or"):
                     m_hi = r[1]
@@ -871,6 +889,7 @@ def check_eligibility(
     else:
         positive = _matching(sentences, _VISA_POSITIVE_RE)
         positive += [q for q in _matching_unless(sentences, _VISA_SUPPORT_RE, _NEGATED_RE) if q not in positive]
+        positive += [q for q in _matching(sentences, _VISA_INCLUDED_RE) if q not in positive]
         if positive:
             flag("visa_welcome", "note", "The posting welcomes CPT/OPT or international students.", positive)
         no_sponsor = _matching(sentences, _NO_SPONSOR_RE)

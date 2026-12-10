@@ -22,7 +22,7 @@ import json
 import re
 import time
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
@@ -327,6 +327,18 @@ def _sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
 _ALREADY_RE = re.compile(r"(?i)\balready (exists|registered|in use)\b|\balready have an account\b|\bis already\b")
 
 
+def _his_create(page: Any, ctx: FlowContext, out: FlowResult, message: str) -> bool:
+    """Vatsal clicks Create Account. Once the page moves the account is his, so it's noted and the next window signs
+    in (Westinghouse, 2026-12-09: the next window tried to create it again and stuck on the same button)."""
+    if _hand_over(page, ctx, message) == "timeout":
+        return False
+    out.done.add("created")
+    if not _ALREADY_RE.search(_text(page)):
+        out.account = "created"
+        ctx.on_account("created")
+    return True
+
+
 def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     """SuccessFactors' Create an Account form with the application login (rule 8's exception, 2026-12-03)."""
     creds = ctx.credentials
@@ -357,13 +369,21 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     before = signature(page)
     button = _visible(page, "#fbclc_createAccountButton")
     if not button:
-        return _hand_over(page, ctx, "click Create Account in the window.") != "timeout"
+        return _his_create(page, ctx, out, "click Create Account in the window.")
     out.done.add("created")  # one attempt, whatever happens
     if checkbox_captcha(page):
-        return _hand_over(page, ctx, "SuccessFactors' Create an Account form has an \"I'm not a robot\" box. The form is "
-                                     "filled in: tick the box (and solve any picture check), then click Create Account. "
-                                     "helper never does (rule 6) and carries on when the page moves.") != "timeout"
-    button[0].click(timeout=10000)
+        return _his_create(page, ctx, out, "SuccessFactors' Create an Account form has an \"I'm not a robot\" box. The "
+                                           "form is filled in: tick the box (and solve any picture check), then click "
+                                           "Create Account. helper never does (rule 6) and carries on when the page moves.")
+    try:
+        button[0].click(timeout=10000)
+    except Exception:
+        # Westinghouse (2026-12-09): the button never became clickable after the Terms of Use dialog, and the timeout
+        # closed the window. Nothing was sent, so the filled form is his to finish.
+        return _his_create(page, ctx, out, "SuccessFactors' Create Account button didn't respond to helper. The form is "
+                                           "filled in: check the Terms of Use (accept them if they're still open), then "
+                                           "click Create Account yourself. helper never retries it and carries on when "
+                                           "the page moves.")
     if _moved(page, before) == "same":
         text = _text(page)
         if _ALREADY_RE.search(text):
@@ -498,10 +518,12 @@ _FIELDS_JS = r"""() => {
 }"""
 
 # the jobs' section: Hyundai's "Employment History", Grainger's "Work Experience" (2026-12-04), Armstrong's "Please
-# provide the 3 most recent employers" (2026-12-09); the schools': "Formal Education", Armstrong's "Please provide your
-# formal education"
-_WORK_SECTION_RE = re.compile(r"(?i)\b(employment history|work (experience|history)|employers)\b")
-_SCHOOL_SECTION_RE = re.compile(r"(?i)\bformal education\b")
+# provide the 3 most recent employers" (2026-12-09), Westinghouse's "Previous Employment - List a minimum of 5 years
+# beginning with the most recent." (2026-12-09); the schools': "Formal Education", Armstrong's "Please provide your
+# formal education", Westinghouse's plain "Education"
+_WORK_SECTION_RE = re.compile(r"(?i)\b(employment history|(previous|prior|past) employment|work (experience|history)"
+                              r"|employers)\b")
+_SCHOOL_SECTION_RE = re.compile(r"(?i)\bformal education\b|^\s*education\s*$")
 _SKIP_SECTIONS = ("My Documents", "Certifications/Licenses", "Language Skills")
 
 
@@ -686,6 +708,9 @@ def _fill(page: Any, answers: list[Any], fields: dict[str, dict[str, Any]], ctx:
         if current is None:
             results.append(common.FieldResult(a.field, a.label, False, a.value, "not found"))
             continue
+        if _holds(f["kind"], current.get("value") or "", a.value):
+            results.append(common.FieldResult(a.field, a.label, True, a.value, ""))
+            continue
         if f["kind"] == "select":
             if a.searchable and a.value not in (a.options or []):  # past the entries a long list shows: search
                 ok = _pick(page, current, a.value, search=a.value[:24])
@@ -695,12 +720,42 @@ def _fill(page: Any, answers: list[Any], fields: dict[str, dict[str, Any]], ctx:
         elif f["kind"] == "radio":
             ok = _choose_radio(page, key, a.value)
         elif f["kind"] == "date":
-            ok = _type(page, key, a.value, slow=True)
+            ok = _type(page, key, _mmddyyyy(a.value), slow=True)
         else:
             ok = _type(page, key, a.value)
         results.append(common.FieldResult(a.field, a.label, ok, a.value, "" if ok else "not taken"))
         ctx.pause()
     return results
+
+
+def _holds(kind: str, current: str, wanted: str) -> bool:
+    """The box already shows this answer, from a draft saved on an earlier pass. Westinghouse (2026-12-10): after a
+    second sign-in, helper set its Yes/No dropdowns and the "57,000.00" salary again and reported them as not taken."""
+    have, want = " ".join((current or "").lower().split()), " ".join((wanted or "").lower().split())
+    if not have or not want:
+        return False
+    if kind == "date":
+        return have == _mmddyyyy(wanted).lower()
+    if have == want:
+        return True
+    a, b = (re.fullmatch(r"\$?\s*(\d[\d,]*(?:\.\d+)?)", s) for s in (have, want))
+    if a and b:
+        try:
+            return float(a.group(1).replace(",", "")) == float(b.group(1).replace(",", ""))
+        except ValueError:
+            return False
+    return False
+
+
+def _mmddyyyy(value: str) -> str:
+    """SuccessFactors' date boxes take MM/DD/YYYY: "May 1, 2027" (the start-date rule's wording) didn't take
+    (Westinghouse, 2026-12-09)."""
+    for fmt in ("%B %d, %Y", "%b %d, %Y", "%B %Y", "%b %Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime((value or "").strip(), fmt).strftime("%m/%d/%Y")
+        except ValueError:
+            continue
+    return value
 
 
 def _current_fields(page: Any) -> dict[str, dict[str, Any]]:
@@ -841,6 +896,7 @@ def _set_pick(page: Any, field: Optional[dict[str, Any]], value: Optional[str], 
 
 
 _OTHER_SCHOOL = r"^if you select .?others"  # the box for a school the list doesn't have (not School's own label)
+_SCHOOL = r"^(school|institution)"  # "School (If you select 'GED'...)", Westinghouse's "Institution/School"
 _SCHOOL_WORDS = {"university", "college", "institute", "of", "the", "school", "and", "at", "state"}
 
 
@@ -852,13 +908,21 @@ def _sections(page: Any) -> list[str]:
         return []
 
 
+def _city(location: Optional[str]) -> Optional[str]:
+    """"Mumbai, India" -> "Mumbai"; "Seattle, WA" -> "Seattle"."""
+    first = (location or "").split(",")[0].strip()
+    return first or None
+
+
 def _fill_work(page: Any, ctx: FlowContext) -> list[Any]:
     results: list[Any] = []
     heads = _sections(page)
     section = next((s for s in heads if _WORK_SECTION_RE.search(s)), None)
     if section is None:  # no jobs section on this application
         return results
-    for entry in ctx.work:
+    # the most recent job first, as these sections ask ("beginning with the most recent", Westinghouse, 2026-12-09)
+    newest = sorted(ctx.work, key=lambda e: (e.start.year, e.start.month) if e.start else (0, 0), reverse=True)
+    for entry in newest:
         rows = _rows(_read(page).get("fields", []), section)
         row = next((r for r in rows if _same((_field(r, r"company") or {}).get("value", ""), entry.company)), None)
         if row is None:
@@ -872,6 +936,7 @@ def _fill_work(page: Any, ctx: FlowContext) -> list[Any]:
         _set_text(page, _field(row, r"company"), entry.company, results, "Company Name")
         _set_text(page, _field(row, r"title"), entry.title, results, "Job Title")
         _set_pick(page, _field(row, r"location"), _country(entry.location), results, "Job Location")
+        _set_text(page, _field(row, r"^city\b"), _city(entry.location), results, "City")  # Westinghouse
         _set_pick(page, _field(row, r"current"), "Yes" if entry.current else "No", results, "Is this current position?")
         for f in row:  # dates, when the company asks for them
             when = None
@@ -902,7 +967,7 @@ def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
         rows = _rows(_read(page).get("fields", []), section)
 
         def school_of(r: list[dict[str, Any]]) -> str:
-            return (_field(r, r"^school") or {}).get("value", "") or (_field(r, _OTHER_SCHOOL) or {}).get("value", "")
+            return (_field(r, _SCHOOL) or {}).get("value", "") or (_field(r, _OTHER_SCHOOL) or {}).get("value", "")
 
         pick = next((i for i, r in enumerate(rows) if i not in done and _same(school_of(r), entry.school)), None)
         if pick is None:
@@ -926,7 +991,7 @@ def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
                       results, "Education Level")
         _set_pick(page, _field(row, r"^location"), _country(getattr(entry, "location", None)), results, "Location")
         page.wait_for_timeout(800)
-        school = _field(row, r"^school")
+        school = _field(row, _SCHOOL)
         if school is not None and not school_of(row):
             if school["kind"] != "select":  # a plain box (Grainger, 2026-12-04)
                 _set_text(page, school, entry.school, results, "School")

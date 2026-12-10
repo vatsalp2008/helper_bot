@@ -49,6 +49,9 @@ def test_links_and_routing() -> None:
 def test_small_helpers() -> None:
     assert sf._country("Seattle, WA") == "United States" and sf._country("Mumbai, India") == "India"
     assert sf._country(None) is None
+    # the start-date rule's "May 1, 2027" didn't take in Westinghouse's date box (2026-12-09)
+    assert sf._mmddyyyy("May 1, 2027") == "05/01/2027" and sf._mmddyyyy("12/09/2026") == "12/09/2026"
+    assert sf._city("Mumbai, India") == "Mumbai" and sf._city(None) is None
     levels = ["Associates", "Bachelors", "Masters", "Others", "Ph.D / Doctorate"]
     assert sf._level("Master of Science", levels) == "Masters"
     assert sf._level("Bachelor of Engineering", levels) == "Bachelors"
@@ -56,6 +59,33 @@ def test_small_helpers() -> None:
     fields = [{"section": "Formal Education", "label": label} for label in ("Graduation Year", "Education Level",
                                                                              "Graduation Year", "Education Level")]
     assert [len(r) for r in sf._rows(fields, "Formal Education")] == [2, 2]
+    # a box that already shows the answer (a draft saved on an earlier pass; Westinghouse, 2026-12-10)
+    assert sf._holds("select", "Yes", "yes") and sf._holds("text", "57,000.00", "57000")
+    assert sf._holds("text", "$57,000", "57000") and sf._holds("date", "05/01/2027", "May 1, 2027")
+    assert not sf._holds("select", "No", "Yes") and not sf._holds("text", "", "57000")
+    assert not sf._holds("text", "57,000.00", "58000") and not sf._holds("date", "", "May 1, 2027")
+
+
+def test_a_second_pass_leaves_answers_the_draft_already_holds() -> None:
+    # Westinghouse (2026-12-10): after a second sign-in the saved draft showed Yes, No and 57,000.00, and helper set
+    # them again and reported "couldn't finish" for each
+    from types import SimpleNamespace
+
+    shown = [{"key": "age", "kind": "select", "value": "Yes"}, {"key": "pay", "kind": "text", "value": "57,000.00"},
+             {"key": "start", "kind": "date", "value": "05/01/2027"}]
+
+    class Frame:
+        def evaluate(self, js: str, *args: Any) -> Any:
+            return {"fields": shown, "broken": []}
+
+        def locator(self, *args: Any) -> Any:
+            raise AssertionError("nothing should be set again")
+
+    page = SimpleNamespace(main_frame=Frame(), wait_for_timeout=lambda ms: None)
+    answers = [SimpleNamespace(field="sf:" + f["key"], label=f["key"], kind="auto", value=v, searchable=False,
+                               options=[]) for f, v in zip(shown, ("Yes", "57000", "May 1, 2027"))]
+    results = sf._fill(page, answers, {"sf:" + f["key"]: f for f in shown}, SimpleNamespace(pause=lambda: None))
+    assert [r.ok for r in results] == [True, True, True]
 
 
 def _mail(sender: str, subject: str, body: str, at: float) -> bytes:
@@ -279,6 +309,55 @@ def test_armstrong_s_sections_get_their_rows_added(page: Any, tmp_path: Path) ->
     assert sf._row_section("Please provide your formal education") and sf._row_section("Work History")
     assert not any(sf._row_section(s) for s in ("Please indicate your current career interest", "Certifications/Licenses",
                                                 "Please provide your geographic mobility", "Job-Specific Information"))
+
+
+def test_westinghouse_s_previous_employment_and_education_rows(page: Any, tmp_path: Path) -> None:
+    """Westinghouse (2026-12-09): "Previous Employment - List a minimum of 5 years beginning with the most recent." and
+    "Education" weren't known as row sections, so the job rows' Start Date got his start date (May 2027), both school
+    boxes got the master's school, and "Please sign with your full name (first name and last name...)" got his first
+    name alone."""
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); "
+                  "localStorage.setItem('westinghouse', '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    ctx = flow(said, pdf, has_account=True)
+    ctx.work.reverse()  # the resume's order: the most recent job goes in the first row all the same
+    sf.run_flow(page, ctx)
+    f = _recorded(page)["form"]
+    assert (f["job0co"], f["job0title"], f["job0city"], f["job0from"], f["job0end"]) == (
+        "Example Corp", "Software Intern", "Springfield", "01/01/2024", "04/01/2024")
+    assert (f["job1co"], f["job1title"], f["job1city"], f["job1from"]) == ("Mock Labs", "Data Intern", "Mumbai",
+                                                                          "05/01/2023")
+    assert (f["sch0school"], f["sch1school"]) == ("Example University", "Mock Institute of Technology")
+    assert f["sig"] == PROFILE.tier1.full_name
+    assert sf._row_section("Previous Employment - List a minimum of 5 years beginning with the most recent.")
+    assert sf._row_section("Education") and not sf._row_section("Education Level")
+
+
+def test_an_account_he_creates_by_hand_is_noted(page: Any, tmp_path: Path) -> None:
+    """Westinghouse (2026-12-09): helper's click on Create Account never landed, Vatsal clicked it, and the account
+    wasn't noted, so the next window tried to create it again."""
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('stuck', '1'); }")
+    said: list[str] = []
+    noted: list[str] = []
+    ctx = flow(said, pdf)
+    ctx.wait_seconds = 5
+
+    def say(message: str) -> None:
+        said.append(message)
+        if "Create Account button didn't respond" in message:  # Vatsal clicks it
+            page.evaluate("() => { document.getElementById('cover').remove(); "
+                          "document.getElementById('fbclc_createAccountButton').click(); }")
+
+    ctx.say, ctx.on_account = say, noted.append
+    page.goto(POSTING)
+    result = sf.run_flow(page, ctx)
+    assert noted == ["created"] and result.account == "created"
+    assert _recorded(page)["passcode"] == "482913" and _recorded(page)["saved"] is True
 
 
 def test_an_account_that_already_exists_is_signed_in_to(page: Any, tmp_path: Path) -> None:

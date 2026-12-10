@@ -255,8 +255,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("signature_and_date", r"\bsignature\s*(and|&|/)\s*date\W*$", 0.9),
     # "By typing my name below, I confirm that the facts ... in my resume ... are true" is a signature box, not the
     # resume upload (GoFundMe, 2026-12-01: planned as the resume PDF)
+    # "Electronic Signature : Please sign with your full name (first name and last name or surname)" (Westinghouse on
+    # SuccessFactors, 2026-12-09: planned as the first name alone)
     ("full_name", r"\bby typing (my|your) (full |legal )?name\b|\b(type|enter) (my|your) (full |legal )?name\b.{0,60}"
-                  r"\b(sign|signature|confirm|acknowledg|attest|certif)", 0.9),
+                  r"\b(sign|signature|confirm|acknowledg|attest|certif)"
+                  r"|\bsign (with |using )?(my|your) (full |legal )?name\b", 0.9),
     ("resume", r"\bresume\b|\bcv\b|^\W*upload (a |your )?files?\b(?!.*\b(additional|other|supporting)\b)", 0.95),
     # ^ Workday's resume box can say only "Upload a file (5MB max)" (ASML, 2026-11-16)
     # "Chosen Name" (MongoDB on Greenhouse, 2026-11-19) asks the same thing
@@ -317,7 +320,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                        # any employer in the United States for an unlimited duration?" (Motorola Solutions' IRCA
                        # question, 2026-12-03): CPT/OPT is limited to one employer and a set time
                        r"|\bunrestricted (employment|work) authori[sz]ation\b.{0,120}\b(unlimited|indefinite) (duration|period"
-                       r"|time)\b", 0.95),
+                       r"|time)\b"
+                       # "Do you have the unrestricted right to work in the country...? (You must answer "No" if you are
+                       # on any visa ...)" (Salesforce, 2026-12-09) and "submit verification of your unrestricted legal
+                       # right to work" (AAA, 2026-12-09) got the work-authorization Yes; a visa's right has limits
+                       r"|\bunrestricted (legal )?right to work\b", 0.95),
     ("sponsorship", r"\bsponsor", 0.95),
     # "Will you now or in the future require Vertiv to help you obtain an employment visa?" (Vertiv on Oracle, 2026-11-19)
     ("sponsorship", r"\brequire\b.{0,40}\bhelp you (obtain|get|secure)\b.{0,30}\b(employment|work) visa\b", 0.95),

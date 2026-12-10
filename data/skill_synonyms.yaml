@@ -1176,3 +1176,39 @@ synonyms:
       - "skills: signal filtering (One Euro, Kalman, EMA); already approved: Digital Signal Processing"
     approved: true
     note: Added 2026-12-09 for Persona AI's Intern, Data Collection Engineer ("Coursework or project experience with computer vision, time-series data, or sensor processing"). Camera, LiDAR and simulated sensor data and filtered hand-tracking signals; no IMU, force-torque, tactile or proprioception sensors, which stay gaps.
+
+  - term: Experiment Design
+    evidence:
+      - "echocoach: designed a from-scratch LLM-as-judge evaluation to compare two system prompt variants (baseline vs. variant) on a 25-30 case labeled test set across 5 difficulty tiers, with a 4-axis rubric and t-tests with p-values (+1.3 actionability at p < 0.01; tone p = 0.06 borderline)"
+      - "experimentiq: end-to-end A/B testing and causal inference platform with power analysis, sequential testing and CUPED"
+      - "traffic_accident: benchmarked 3 baselines, then tuned XGBoost via GridSearchCV against Recall >0.70 and F1 >0.65 targets"
+      - "already approved: Experimental Design, Hypothesis Testing, Model Evaluation"
+    approved: true
+    note: Added 2026-12-09 for Keysight Technologies' Machine Learning Engineer - Internship (Keysight AI Labs, Santa Rosa) ("Strong ML fundamentals, including experiment design, metric selection, and model validation"; "Design experiments, benchmark models against baselines, and report results with clear metrics"). The posting's spelling of the approved Experimental Design.
+
+  - term: Data Transformation
+    evidence:
+      - "experimentiq: dbt transformation layer (staging/intermediate/marts) over DuckDB (local) and Snowflake (production-scale)"
+      - "f1_analytics: 500K+ historical data points across 10+ seasons processed via Apache Spark into 70+ features"
+      - "pnwer: Python (pandas) data pipeline pulling official public data from U.S. Census Bureau, Statistics Canada, BLS, BEA, Bank of Canada and the Federal Register"
+      - "already approved: ETL, ELT, Data Wrangling, Data Manipulation"
+    approved: true
+    note: Added 2026-12-09 for Westinghouse Electric's Summer Intern - Reporting & Analytics ("enterprise data sources, data transformation, semantic models"; "data ingestion, transformation, validation"). dbt, Spark and pandas transformations in his own projects; no Microsoft Fabric, Databricks or Power Query work, which stay gaps.
+
+  - term: Data Storytelling
+    evidence:
+      - "traffic_accident: built a Tableau Public dashboard translating model findings into a visual narrative for non-technical stakeholders"
+      - "f1_analytics: built a genuine Power BI report as an additional reporting layer alongside the React/D3.js dashboard, for business/analyst-facing contexts"
+      - "pnwer: 360 auto-generated two-page fact sheets with PDF and PNG chart exports; presented the policy question and project timeline at the team's October 29 midterm review"
+      - "already approved: Data Visualization, Data Presentation, Business Intelligence"
+    approved: true
+    note: Added 2026-12-09 for Post Holdings' Applied Analytics Intern ("building clear and compelling data stories"; "data and analytics concepts (data storytelling, ...)"). No PowerPoint in the master list, which stays a gap.
+
+  - term: Cloud Infrastructure
+    evidence:
+      - "ecommerce_platform: Terraform modules provisioning production AWS infrastructure (an RDS instance per microservice, a VPC with segmented subnets/security groups, an ECS cluster, scoped IAM roles per service); Sentry and CloudWatch monitoring; one service migrated to Cosmos DB (Azure)"
+      - "pulsetrader: migrated the analytical storage layer to BigQuery for scalable historical/batch querying"
+      - "skills: Cloud & DevOps group (AWS, Google Cloud, Azure, Vercel, Fly.io, Docker, Kubernetes, Terraform)"
+      - "already approved: Cloud Computing, Cloud Services, Infrastructure as Code"
+    approved: true
+    note: Added 2026-12-09 for iCapital's AI - Summer 2027 Intern ("Experience with modern cloud infrastructure is highly preferred"). The posting's name for the approved Cloud Computing.
