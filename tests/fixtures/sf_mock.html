@@ -93,6 +93,7 @@ function renderForm() {
   let n = (S._draw || 0) * 300 + 10; S._draw = (S._draw || 0) + 1; save();
   const id = () => String(n++) + ':';
   const G = !!localStorage.getItem('grainger');   // Grainger's layout (2026-12-04)
+  const A = !!localStorage.getItem('armstrong');  // Armstrong's section names, and a resume that adds no rows (2026-12-09)
   app.innerHTML = '';
   app.append(el('h1', {text: 'Software Engineering Intern (Summer 2027) (123)'}));
   app.append(el('p', {text: 'Thank you for your interest in our company.'}));
@@ -101,8 +102,9 @@ function renderForm() {
   const expanded = !!S._expanded;
   app.append(el('a', {href: 'javascript:void(0)', text: 'Expand all sections', onclick: () => { S._expanded = true; save(); renderForm(); }}));
   const sections = {};
-  const WORK = G ? 'Work Experience' : 'Employment History';
-  for (const name of ['My Documents', 'Profile Information', WORK, 'Formal Education', 'Certifications/Licenses',
+  const WORK = G ? 'Work Experience' : A ? 'Please provide the 3 most recent employers' : 'Employment History';
+  const EDU = A ? 'Please provide your formal education' : 'Formal Education';
+  for (const name of ['My Documents', 'Profile Information', WORK, EDU, 'Certifications/Licenses',
                       'Language Skills', 'Job-Specific Information']) {
     app.append(el('button', {id: id() + 'topBar', text: name}));
     const body = el('div', {class: expanded || name === 'My Documents' ? '' : 'hidden'}); app.append(body); sections[name] = body;
@@ -146,7 +148,7 @@ function renderForm() {
     if (S['doc_' + kind]) holder.append(el('span', {text: 'Download document ' + S['doc_' + kind]}), el('span', {text: 'Delete document ' + S['doc_' + kind]}));
     else { const icon = el('span', {id: id() + '_attachIcon', 'aria-label': prompt + ' Opens a dialog', text: prompt, onclick: () => {
       const f = el('input', {type: 'file', id: id() + '_file'}); f.onchange = () => { S['doc_' + kind] = f.files[0].name; rec(kind, f.files[0].name);
-        if (kind === 'resume') { S.jobs = [{company: 'Example Corp', title: 'Software Intern'}]; S.schools = 2; } save(); renderForm(); };
+        if (kind === 'resume' && !A) { S.jobs = [{company: 'Example Corp', title: 'Software Intern'}]; S.schools = 2; } save(); renderForm(); };
       holder.append(el('span', {text: 'Upload from Device'}), f); }});
       holder.append(icon); }
     docs.append(holder);
@@ -182,7 +184,7 @@ function renderForm() {
     dates(i);
   });
   w.append(el('div', {id: id() + '_addRowBtn', text: 'Add', onclick: () => { S.jobs = (S.jobs || []).concat([{company: '', title: ''}]); save(); renderForm(); }}));
-  const e = sections['Formal Education'];
+  const e = sections[EDU];
   for (let i = 0; i < (S.schools || 0); i++) {
     if (G) {                                                   // Grainger: each row asks the highest level completed
       combo(e, 'sch' + i + 'level', 'What is the highest level of education you have completed, if any?', true,

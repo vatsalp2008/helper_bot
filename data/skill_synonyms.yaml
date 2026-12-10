@@ -1158,3 +1158,21 @@ synonyms:
       - "already claimable: Code Review"
     approved: true
     note: Added 2026-12-08 for GEICO's TDP Software and AI Internship ("Hands-on experience with user requirements, web applications, coding reviews and code quality"). Lint-clean, reviewed and tested code in his own and open-source work; no static-analysis platform (SonarQube and the like), which would stay a gap.
+
+  - term: Process Optimization
+    evidence:
+      - "kalini_sde: automation tools (Python, Bash, 8 workflows, 3.2 hours daily savings, Slack API integration)"
+      - "kalini_sde: predictive maintenance (Random Forest, Logistic Regression, 85% accuracy, 20% downtime reduction, $50K quarterly savings)"
+      - "baps: grew program attendance by 30% over 2 years by identifying operational gaps through participant feedback and improving scheduling, communication and resource allocation"
+      - "already approved: Process Improvement, Operational Improvement, Workflow Automation"
+    approved: true
+    note: Added 2026-12-08 for Lucid Motors' Intern, Supply Chain - Summer 2027 ("Understanding of process optimization"). The posting's name for the approved Process Improvement.
+
+  - term: Sensor Processing
+    evidence:
+      - "perceptnet: multi-modal perception fusing RGB camera + LiDAR (YOLO v8 camera branch, PointPillars LiDAR branch, extrinsic calibration, MLP fusion head); <8% mAP drop under LiDAR dropout"
+      - "scenarioforge: physics-grounded sensor noise models calibrated to real hardware specs, full sensor suite in CARLA"
+      - "afterglow: signal-processing layer (One Euro, Kalman and EMA filters) over MediaPipe hand-tracking frames carrying capture timestamps"
+      - "skills: signal filtering (One Euro, Kalman, EMA); already approved: Digital Signal Processing"
+    approved: true
+    note: Added 2026-12-09 for Persona AI's Intern, Data Collection Engineer ("Coursework or project experience with computer vision, time-series data, or sensor processing"). Camera, LiDAR and simulated sensor data and filtered hand-tracking signals; no IMU, force-torque, tactile or proprioception sensors, which stay gaps.

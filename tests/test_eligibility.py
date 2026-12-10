@@ -132,6 +132,12 @@ def test_cpt_opt_welcome_and_unclear_mentions() -> None:
     assert levels(unclear)["cpt_opt_mentioned"] == "warning"
     spelled = check("Tell us whether you will need Optional Practical Training.")
     assert levels(spelled)["cpt_opt_mentioned"] == "warning"
+    # "support available" offers it too (Goaly, 2026-12-09): the warning kept its auto-submit from going ahead
+    goaly = check("H-1B sponsorship available; OPT/CPT candidates welcome.\n"
+                  "Visa sponsorship: H-1B and OPT/CPT support available, with immigration counsel.")
+    assert levels(goaly)["visa_welcome"] == "note" and "cpt_opt_mentioned" not in levels(goaly)
+    none = check("No OPT/CPT support is available for this role.")
+    assert "visa_welcome" not in levels(none)
 
 
 @pytest.mark.parametrize("text", [
@@ -580,6 +586,11 @@ def test_a_phd_only_posting_pauses() -> None:  # ASML, 2026-11-16
     studying = check("Studying towards a PhD degree in Physics, Engineering, Scientific computing or a related technical "
                      "discipline.", title="Internship: AI & Computational Science")  # ASML, 2026-11-30
     assert studying.blocked and levels(studying)["phd_only"] == "blocker"
+    # Marvell, 2026-12-08: what PhD interns are paid isn't who may apply
+    marvell = check("Currently pursuing a Bachelor's degree in Business Administration, Operations Management, Finance, "
+                    "or a related field, with an expected graduation date between Fall 2027 and Summer 2028. Additional "
+                    "compensation may be available for intern PhD candidates.", title="Business Analyst Intern, BS - Summer 2027")
+    assert "phd_only" not in levels(marvell) and not marvell.blocked
 
 
 def test_graduating_no_sooner_than_is_a_lower_bound() -> None:  # Micron, 2026-11-16
@@ -816,6 +827,11 @@ def test_a_summer_start_named_only_by_its_date_is_summer() -> None:  # Illumio a
     assert _season("Manufacturing Software Engineer Intern", veolia) == ("summer", 2027)
     assert check(veolia, title="Manufacturing Software Engineer Intern").grad_date == "December 2027"
     assert _season("Data Analyst", "Start date: June 2027. A full-time role.") == (None, None)
+    # a two-digit year (Sallie Mae, 2026-12-09): "starting 6/07/27" got the default May 2027
+    sallie = "- Open to rising Seniors\n- Available to work up to 40 hours per week starting 6/07/27\n"
+    assert _season("College Intern - Product Management Student Lending", sallie) == ("summer", 2027)
+    assert check(sallie, title="College Intern - Product Management Student Lending").grad_date == "December 2027"
+    assert _season("Data Analyst", "Starting 6/07/27. A full-time role.") == (None, None)
 
 
 @pytest.mark.parametrize("title", [

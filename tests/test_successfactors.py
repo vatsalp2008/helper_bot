@@ -258,6 +258,29 @@ def test_grainger_s_layout_is_filled_too(page: Any, tmp_path: Path) -> None:
     assert rec["saved"] is True and not rec.get("applied")
 
 
+def test_armstrong_s_sections_get_their_rows_added(page: Any, tmp_path: Path) -> None:
+    """Armstrong (2026-12-09): the sections read "Please provide the 3 most recent employers" and "Please provide your
+    formal education", the resume upload added no rows, and helper found neither section: both schools were left
+    as "no row for it" and the jobs were skipped without a word."""
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); "
+                  "localStorage.setItem('armstrong', '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    result = sf.run_flow(page, flow(said, pdf, has_account=True))
+    f = _recorded(page)["form"]
+    assert (f["job0co"], f["job0title"], f["job0loc"], f["job0from"]) == ("Example Corp", "Software Intern",
+                                                                         "United States", "01/01/2024")
+    assert (f["job1co"], f["job1title"], f["job1loc"]) == ("Mock Labs", "Data Intern", "India")
+    assert (f["sch0level"], f["sch0school"], f["sch0status"]) == ("Masters", "EXAMPLE UNIVERSITY", "In Progress")
+    assert (f["sch1level"], f["sch1school"], f["sch1other"]) == ("Bachelors", "Others", "Mock Institute of Technology")
+    assert "no row for it" not in [r.detail for r in result.results]
+    assert sf._row_section("Please provide your formal education") and sf._row_section("Work History")
+    assert not any(sf._row_section(s) for s in ("Please indicate your current career interest", "Certifications/Licenses",
+                                                "Please provide your geographic mobility", "Job-Specific Information"))
+
+
 def test_an_account_that_already_exists_is_signed_in_to(page: Any, tmp_path: Path) -> None:
     pdf = _files(tmp_path)
     page.goto(SF_HOME)

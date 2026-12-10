@@ -199,6 +199,10 @@ _INCLUDES_VISA_RE = re.compile(
     rf"(?i)^(?:this|that)\s+(?:also\s+)?(?:includes?|applies to|extends to)\b[^.\n]{{0,120}}?\b{_VISA}\b"
     r"(?![^.\n]{0,40}?\b(?:welcome|are eligible|is eligible|encouraged)\b)")
 _VISA_POSITIVE_RE = re.compile(rf"(?i)\b{_VISA}\b[^.\n]{{0,60}}?\b(?:welcome|are eligible|is eligible|encouraged|supported)\b")
+# "Visa sponsorship: H-1B and OPT/CPT support available, with immigration counsel." offers it too (Goaly, 2026-12-09),
+# unless the sentence says there is none ("No OPT/CPT support is available")
+_VISA_SUPPORT_RE = re.compile(rf"(?i)\b{_VISA}\b[^.\n]{{0,30}}?\bsupport\s+(?:is\s+|are\s+)?(?:available|offered|provided)\b")
+_NEGATED_RE = re.compile(r"(?i)\b(?:no|not|isn't|aren't|without|unable|cannot|can't)\b")
 _CPT_OPT_RE = re.compile(rf"\b{_CPT_OPT}\b|(?i:\b(?:curricular|optional) practical training\b)")
 _NO_SPONSOR_RE = re.compile(
     r"(?i)\bwithout (?:the need for |requiring |needing |requiring the need for )?(?:current or future |future |"
@@ -300,6 +304,10 @@ _RESEARCH_ROLE_RE = re.compile(
 )
 _MASTERS_RE = re.compile(r"(?i)\b(?:master['’]?s|M\.?S\.?(?!\w)|MSc|graduate students?)")
 _DEGREE_ASK_RE = re.compile(r"(?i)\b(?:pursuing|enrolled|degree|students?)\b")
+# a sentence about what PhD interns are paid says nothing about who may apply: "Additional compensation may be
+# available for intern PhD candidates" blocked Marvell's Business Analyst Intern, BS (2026-12-08)
+_PHD_UNLESS_RE = re.compile(_MASTERS_RE.pattern + r"|\b(?:compensation|salary|salaries|pay|paid|stipends?|bonus)\b",
+                            re.IGNORECASE)
 _GRAD_LEVEL_RE = re.compile(r"(?i)\b(?:master['’]?s|M\.?S\.?|graduate (?:students?|degree|program)|Ph\.?D\.?|MBA)\b")
 # "pursuing a bachelor's degree (or higher)" takes graduate students too (Honeywell Aerospace, 2026-11-20); the "or
 # higher" belongs to the degree, not to a GPA later in the sentence
@@ -725,10 +733,13 @@ def _season_named(title: str, text: str, today: Optional[date] = None) -> tuple[
     # (Illumio), "sessions starting with the following dates: 6/2/2027 or 6/14/2027" (ASML), 2026-11-23; or by its
     # month alone: "a full-time, on-site internship starting in May 2027" (Veolia, 2026-12-04)
     # "Must be able to start internship on May 17th or 24th, 2027" (Boston Scientific, 2026-12-08)
+    # "Available to work up to 40 hours per week starting 6/07/27" has a two-digit year (Sallie Mae, 2026-12-09)
     m = re.search(r"(?i)\b(?:begin\w*|start\w*|commenc\w*)\b[^.\n]{0,60}?\b(?:(?:may|june)(?:\s+\d{1,2}(?:st|nd|rd|th)?"
-                  r"(?:\s*(?:or|and|,|/)\s*\d{1,2}(?:st|nd|rd|th)?)*,?)?\s+(20\d\d)|0?[56]/\d{1,2}/(20\d\d))", text[:6000])
+                  r"(?:\s*(?:or|and|,|/)\s*\d{1,2}(?:st|nd|rd|th)?)*,?)?\s+(20\d\d)|0?[56]/\d{1,2}/(20\d\d|\d\d)\b)",
+                  text[:6000])
     if m and re.search(r"(?i)\bintern", f"{title} {text[:6000]}"):
-        return "summer", int(m.group(1) or m.group(2))
+        year = int(m.group(1) or m.group(2))
+        return "summer", year + 2000 if year < 100 else year
     # "Our internship program runs from June to August" names no year: the coming summer (Cboe, 2026-11-24); so does
     # "over an 11 week period (end of May through August)" (First Financial Bank, 2026-12-04)
     edge = r"(?:(?:the\s+)?(?:end|middle|beginning|start)\s+of\s+|(?:early|mid|late)[- ])"
@@ -859,6 +870,7 @@ def check_eligibility(
         flag("visa_excluded", "blocker", "The posting names F-1, OPT or CPT candidates as ineligible.", excluded)
     else:
         positive = _matching(sentences, _VISA_POSITIVE_RE)
+        positive += [q for q in _matching_unless(sentences, _VISA_SUPPORT_RE, _NEGATED_RE) if q not in positive]
         if positive:
             flag("visa_welcome", "note", "The posting welcomes CPT/OPT or international students.", positive)
         no_sponsor = _matching(sentences, _NO_SPONSOR_RE)
@@ -907,7 +919,7 @@ def check_eligibility(
         flag("undergrad_only", "note", "It asks for undergraduates; you apply anyway as an MS student (you may be "
              "screened out).", undergrad)
     # "We are seeking a PhD research intern ... Currently pursuing a PhD in ..." (ASML, 2026-11-16)
-    phd_only = _matching_unless([job.role_title, *sentences], _PHD_ONLY_RE, _MASTERS_RE)
+    phd_only = _matching_unless([job.role_title, *sentences], _PHD_ONLY_RE, _PHD_UNLESS_RE)
     if phd_only and not any(_MASTERS_RE.search(s) for s in sentences if _DEGREE_ASK_RE.search(s)):
         flag("phd_only", "blocker", "It's for PhD students; you're in a master's program.", phd_only[:2])
     research = _matching(sentences, _RESEARCH_ROLE_RE)

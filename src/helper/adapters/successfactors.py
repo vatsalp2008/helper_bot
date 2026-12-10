@@ -497,10 +497,18 @@ _FIELDS_JS = r"""() => {
   return {fields: out, broken};
 }"""
 
-# the jobs' section: Hyundai's "Employment History", Grainger's "Work Experience" (2026-12-04)
-_WORK_SECTIONS = ("Employment History", "Work Experience")
-_ROW_SECTIONS = _WORK_SECTIONS + ("Formal Education",)
-_SKIP_SECTIONS = ("My Documents", "Certifications/Licenses", "Language Skills") + _ROW_SECTIONS
+# the jobs' section: Hyundai's "Employment History", Grainger's "Work Experience" (2026-12-04), Armstrong's "Please
+# provide the 3 most recent employers" (2026-12-09); the schools': "Formal Education", Armstrong's "Please provide your
+# formal education"
+_WORK_SECTION_RE = re.compile(r"(?i)\b(employment history|work (experience|history)|employers)\b")
+_SCHOOL_SECTION_RE = re.compile(r"(?i)\bformal education\b")
+_SKIP_SECTIONS = ("My Documents", "Certifications/Licenses", "Language Skills")
+
+
+def _row_section(name: str) -> bool:
+    return bool(_WORK_SECTION_RE.search(name or "") or _SCHOOL_SECTION_RE.search(name or ""))
+
+
 _EEO_RE = re.compile(r"(?i)\b(gender|race|ethnic|hispanic|latino|veteran|disabilit|sexual orientation|pronoun)")
 
 
@@ -650,7 +658,7 @@ def _questions(page: Any) -> tuple[list[FormQuestion], dict[str, dict[str, Any]]
     fields: dict[str, dict[str, Any]] = {}
     questions: list[FormQuestion] = []
     for f in seen.get("fields", []):
-        if f["section"] in _SKIP_SECTIONS or not f["label"] or f.get("disabled"):
+        if f["section"] in _SKIP_SECTIONS or _row_section(f["section"]) or not f["label"] or f.get("disabled"):
             continue
         options = list(f.get("options") or [])
         if f["kind"] == "select":
@@ -847,7 +855,7 @@ def _sections(page: Any) -> list[str]:
 def _fill_work(page: Any, ctx: FlowContext) -> list[Any]:
     results: list[Any] = []
     heads = _sections(page)
-    section = next((s for s in _WORK_SECTIONS if s in heads), None)
+    section = next((s for s in heads if _WORK_SECTION_RE.search(s)), None)
     if section is None:  # no jobs section on this application
         return results
     for entry in ctx.work:
@@ -889,8 +897,9 @@ def _level(degree: str, options: list[str]) -> Optional[str]:
 def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
     results: list[Any] = []
     done: set[int] = set()
+    section = next((s for s in _sections(page) if _SCHOOL_SECTION_RE.search(s)), "Formal Education")
     for entry in ctx.schools:
-        rows = _rows(_read(page).get("fields", []), "Formal Education")
+        rows = _rows(_read(page).get("fields", []), section)
 
         def school_of(r: list[dict[str, Any]]) -> str:
             return (_field(r, r"^school") or {}).get("value", "") or (_field(r, _OTHER_SCHOOL) or {}).get("value", "")
@@ -898,8 +907,8 @@ def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
         pick = next((i for i, r in enumerate(rows) if i not in done and _same(school_of(r), entry.school)), None)
         if pick is None:
             pick = next((i for i, r in enumerate(rows) if i not in done and not school_of(r)), None)
-        if pick is None and _add_row(page, "Formal Education"):
-            rows = _rows(_read(page).get("fields", []), "Formal Education")
+        if pick is None and _add_row(page, section):
+            rows = _rows(_read(page).get("fields", []), section)
             pick = next((i for i, r in enumerate(rows) if i not in done and not school_of(r)), None)
         if pick is None:
             results.append(common.FieldResult("sf:school", entry.school, False, entry.degree, "no row for it"))

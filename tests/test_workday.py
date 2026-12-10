@@ -1220,6 +1220,35 @@ def test_a_closed_posting_ends_the_flow_at_once(browser: Any, tmp_path: Path) ->
     page.close()
 
 
+def test_a_blank_page_is_refreshed_once_before_it_is_handed_over(browser: Any, tmp_path: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    # Symbotic (2026-12-09): four windows opened at once and the page showed only Workday's header and footer; helper
+    # said "can't find Workday's application pages" without a refresh, which brought the posting back
+    monkeypatch.setattr(wd, "LOST_LIMIT", 2)
+    said: list[str] = []
+    html = tmp_path / "blank_then_page.html"
+    html.write_text("<header>Mockco <a>Sign In</a></header><main id='m'></main><script>"
+                    "if (sessionStorage.getItem('seen')) document.getElementById('m').innerHTML = "
+                    "'<h2>The page you are looking for doesn&#39;t exist.</h2>';"
+                    "sessionStorage.setItem('seen', '1');</script>")
+    page = browser.new_page()
+    page.goto(f"file://{html}")
+    result = wd.run_flow(page, flow_context(tmp_path, say=said.append))
+    assert said[0] == "Workday's page stayed blank; helper refreshes it once."
+    assert result.closed == "The page you are looking for doesn't exist."  # the refresh showed the real page
+    page.close()
+
+    said.clear()  # a page that stays blank is refreshed only once, then handed over
+    page = browser.new_page()
+    page.set_content("<header>Mockco <a>Sign In</a></header><main></main>")
+    result = wd.run_flow(page, flow_context(tmp_path, say=said.append))
+    assert not result.reached_review and said == [
+        "Workday's page stayed blank; helper refreshes it once.",
+        "helper can't find Workday's application pages here. Fill the application in the window yourself; helper "
+        "still watches for your submit and logs it."]
+    page.close()
+
+
 def test_degree_choices_with_a_note_in_brackets() -> None:  # HPE, 2026-11-18: the required Degree stayed empty
     hpe = ["Other (other type of degree or diploma)", "High School or GED (±11 years of education)",
            "Associates (±13 years of education)", "Bachelors (±16 years of education)",

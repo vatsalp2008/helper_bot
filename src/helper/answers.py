@@ -250,6 +250,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # 12-07: it went to Claude both times): his name, and N/A for the agency, since he applies himself
     ("name_and_agency", r"\b(enter|provide|type|list) (your|my) (full |legal )?name\b.{0,60}\bagency\b.{0,60}"
                         r"\bn/?a\b", 0.9),
+    # "...I certify that the foregoing answers are true and correct... Signature and Date" (Marvell's export
+    # certification, 2026-12-08: went to Claude twice): his typed name and today's date in one box
+    ("signature_and_date", r"\bsignature\s*(and|&|/)\s*date\W*$", 0.9),
     # "By typing my name below, I confirm that the facts ... in my resume ... are true" is a signature box, not the
     # resume upload (GoFundMe, 2026-12-01: planned as the resume PDF)
     ("full_name", r"\bby typing (my|your) (full |legal )?name\b|\b(type|enter) (my|your) (full |legal )?name\b.{0,60}"
@@ -1183,6 +1186,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value(name.split()[0] if name and "first" in q.label.lower() else name, "profile preferred_name")
     if key == "full_name":
         return Value(t1.full_name, "profile full_name")
+    if key == "signature_and_date":
+        return Value(f"{t1.full_name}, {date.today().strftime('%m/%d/%Y')}" if t1.full_name else None,
+                     "profile full_name and today's date (a typed signature)")
     if key == "name_and_agency":
         return Value(f"{t1.full_name}, N/A" if t1.full_name else None, "profile full_name; no agency (he applies himself)")
     if key == "email":

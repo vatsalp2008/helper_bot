@@ -34,6 +34,7 @@ from .common import FieldResult
 
 HOSTS = ("myworkdayjobs.com", "myworkdaysite.com", "workday.com")
 ACCOUNT_FORM_WAIT = 30  # seconds for the sign-in form before helper says so (it keeps watching after)
+LOST_LIMIT = 15  # one-second looks for a Workday step before a blank page is refreshed, then handed over
 _JOBS_RE = re.compile(r"^https?://(?P<tenant>[\w-]+)\.(?P<dc>wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?"
                       r"(?P<site>[^/?#]+)/(?P<path>job/[^?#]+?)/?(?:/apply(?:/[^?#]*)?)?(?:[?#].*)?$")
 _SITE_RE = re.compile(r"^https?://(?P<dc>wd\d+)\.myworkdaysite\.com/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/(?P<tenant>[^/]+)/"
@@ -335,6 +336,7 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
     lost = 0
     starts = 0  # Apply clicks that didn't open the application yet
     reloads = 0  # refreshes after Workday's "Something went wrong"
+    blank_reloaded = False  # one refresh of a page that showed no application step
     trace: list[Any] = [None]
     while time.monotonic() < deadline:
         _settle(page)
@@ -398,7 +400,14 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
                     starts = 0
                 continue
             lost += 1
-            if lost > 15:
+            if lost > LOST_LIMIT and not blank_reloaded:
+                # Symbotic (2026-12-09): with four windows opening at once, the page showed only Workday's header and
+                # footer, and helper handed it over without trying a refresh
+                blank_reloaded, lost = True, 0
+                ctx.say("Workday's page stayed blank; helper refreshes it once.")
+                page.reload(wait_until="domcontentloaded")
+                continue
+            if lost > LOST_LIMIT:
                 ctx.say("helper can't find Workday's application pages here. Fill the application in the window "
                         "yourself; helper still watches for your submit and logs it.")
                 return out
