@@ -621,7 +621,9 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
             return _choose_aria_radio(block, a.value)
         if not boxes and a.type == "multi_select" and block.locator(".cx-select-pill-section").count():
             return _choose_pills(block, [v.strip() for v in a.value.split(";") if v.strip()])
-        wanted = [v.strip() for v in a.value.split(";")] if a.type == "multi_select" else [a.value]
+        # an option's own text can end in ";" ("Asian- ... Thailand, and Vietnam;", Port Authority's Jobvite race
+        # question, 2026-12-11): the empty piece after it is no choice, and "no option matches ''" left it unfilled
+        wanted = [v.strip() for v in a.value.split(";") if v.strip()] if a.type == "multi_select" else [a.value]
         if a.type == "boolean":
             same = " ".join(a.value.strip(" *").split()).lower() == " ".join(a.label.strip(" *").split()).lower()
             if a.value.strip().lower() not in ("yes", "true", "i agree", "agree") and not same:  # "…NDA*" (Shopify)

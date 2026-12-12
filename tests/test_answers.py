@@ -261,6 +261,10 @@ def test_salary_comes_from_the_posting_when_vatsal_says_so() -> None:
         current = one(q(label), job=job, profile=profile)
         assert (current.key, current.kind, current.value) == ("current_salary", "unknown", None), label
     assert one(q("Expected Salary"), job=job, profile=profile).value == "71000"
+    # expectations with a note not to give the current salary are expectations (Assurant, 2026-12-10)
+    told_not_to = one(q("What are your salary/wage compensation expectations? *Please do NOT disclose salary "
+                        "history/current salary information.", "textarea"), job=job, profile=profile)
+    assert (told_not_to.key, told_not_to.value) == ("salary", "71000")
 
 
 def test_ai_screening_and_talent_pool_consents_follow_the_profile() -> None:
@@ -649,6 +653,12 @@ def test_questions_about_past_employers_follow_the_master_list() -> None:  # T-M
                  "currently working as an agency employee, contract worker, intern, or are working in any other "
                  "temporary capacity, select NO and continue with your application.", "select", ["Yes", "No"]))
     assert (toro.key, toro.kind, toro.value) == ("previous_employee", "auto", "No")  # Toro, 2026-11-23
+    umb = one(q("Are you currently an active UMB employee?", "select", ["Yes", "No"]))  # UMB, 2026-12-10
+    biomarin = one(q("Are you a current employee or working for BioMarin in some other capacity?", "select",
+                     ["I am a current employee", "I am a contingent worker",
+                      "I do not work for BioMarin in any capacity"]))  # BioMarin, 2026-12-10
+    assert (biomarin.key, biomarin.value) == ("previous_employee", "I do not work for BioMarin in any capacity")
+    assert (umb.key, umb.kind, umb.value) == ("previous_employee", "auto", "No")
     age = one(q("In order to be employed at T-Mobile, you must be at least 18 years of age. Can you meet this "
                 "requirement?", "select", ["Yes", "No"]))
     assert age.key == "age_18"
@@ -1154,6 +1164,11 @@ def test_heartflow_smartsheet_ally_and_northmarq_questions() -> None:  # 2026-12
     assert (credits.key, credits.value) == ("credit_hours", None)
     lawful = one(q("Do you have lawful authorization to work in the U.S.?", "select", yes_no))  # National Life
     assert (lawful.key, lawful.value) == ("work_authorization", "Yes")
+    # Roku and Ensign-Bickford, 2026-12-10: an adverb before "work", and "live and work"
+    for label in ("Are you authorized to lawfully work for Roku in the country to which you are applying?",
+                  "Do you have a legal right to live and work in the US?"):
+        got = one(q(label, "select", yes_no))
+        assert (got.key, got.value) == ("work_authorization", "Yes"), label
     assert key_for(q("Will you now or in the future require sponsorship, employment, immigration support or otherwise "
                      "to work legally in the U.S.?", "select", yes_no))[0] == "sponsorship"
     assert key_for(q("Electronic Signature (type your name):"))[0] == "full_name"  # Armstrong
@@ -1752,6 +1767,13 @@ def test_a_short_pay_number_and_the_degree_still_in_progress() -> None:  # Marmo
     assert key_for(q("Have you completed your undergraduate or graduate degree?", "select", ["Yes", "No"]))[0] == "degree"
     assert key_for(q("What is the highest level of education you have completed?", "select", choices))[0] == \
         "degree_completed"
+    # Samsung, 2026-12-10: "received" or "currently pursuing" for each degree; he's still pursuing the MS
+    samsung = ["Associates Degree received", "BA currently pursuing", "BA received", "BS currently pursuing",
+               "BS received", "MS currently pursuing", "MS received", "MBA currently pursuing", "MBA received",
+               "PhD currently pursuing", "PhD received"]
+    status = one(q("Degree Status - Please identify your highest degree. Received or the highest degree currently in "
+                   "progress.", "select", samsung))
+    assert (status.key, status.value) == ("degree_in_progress", "MS currently pursuing")
 
 
 def test_a_referring_employees_name_is_never_his_own() -> None:  # Xometry, 2026-12-04

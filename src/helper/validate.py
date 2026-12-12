@@ -212,7 +212,8 @@ class Context:
                 for i in g.items:
                     parts += [i.name, i.note or "", *i.aliases]
         parts += [self.item_text(item) for item in self.master.items()]
-        return "\n".join(p for p in parts if p)
+        # links name no skills: the plural allowance made "HTTP" match "https://github.com/..." (T-Mobile, 2026-12-11)
+        return re.sub(r"(?i)\b(?:https?://|www\.)\S+", " ", "\n".join(p for p in parts if p))
 
     def canonical_of(self, term: str) -> Optional[str]:
         """The technology a whole term names, if it is one."""

@@ -1212,3 +1212,75 @@ synonyms:
       - "already approved: Cloud Computing, Cloud Services, Infrastructure as Code"
     approved: true
     note: Added 2026-12-09 for iCapital's AI - Summer 2027 Intern ("Experience with modern cloud infrastructure is highly preferred"). The posting's name for the approved Cloud Computing.
+
+  - term: Software Quality Assurance
+    evidence:
+      - "chef: triaged ~200 open issues, reproduced and root-caused 2 compounding defects, added 4 RSpec tests that each fail on main and pass with the fix, CI green across 13 unit-spec jobs with 10,939 examples"
+      - "spiceai: found the existing test only asserted the plan's type, not its output; fixed with 2 regression tests and validated against 2,299 tests"
+      - "afterglow: full CI pipeline (lint, typecheck, Vitest unit tests, Playwright end-to-end tests, bundle-size and Lighthouse budgets)"
+      - "already approved: Software Testing, Test Automation, Regression Testing, Test Case Design, Defect Tracking"
+    approved: true
+    note: Added 2026-12-10 for Trimble's Software Testing Engineer Intern, R58077 ("at the forefront of software quality assurance"; "personal projects involving software quality assurance and automated testing"). The posting's name for the approved Software Testing and Test Automation; no formal manual test plans, which stay a gap.
+
+  - term: Data Governance
+    evidence:
+      - "swarm: default-deny compliance architecture, PII redaction, an OAuth token vault with per-Bee scope isolation, and SHA-256 hash-chain audit logging across 18 audit event types"
+      - "pnwer: data-integrity checks that block publishing if totals don't reconcile or Washington's figures don't match the Embassy of Canada's published numbers; build-time validation against a second independent source"
+      - "already approved: AI Governance, Data Quality, Data Privacy, Access Control"
+    approved: true
+    note: Added 2026-12-10 for UMB Bank's Data Product Management Intern, R-9900-1 ("Understand Data Governance. Assist the team in maintaining data quality, lineage, and compliance standards"). The posting's name for the approved AI Governance, Data Quality and Data Privacy; no data lineage tooling, which stays a gap.
+
+  - term: Stakeholder Communication
+    evidence:
+      - "traffic_accident: built a Tableau Public dashboard translating model findings into a visual narrative for non-technical stakeholders"
+      - "kalini_ml, kalini_sde: worked with external clients and customers, talking with them about the products we delivered"
+      - "pnwer: Washington and Idaho research delivered to the client as a 7-page summary and an 11-page full report with 14 follow-up questions; presented the policy question and project timeline at the October 29 midterm review; redesigned the site's palette at the client's request"
+      - "already claimable: Communication; already approved: Data Presentation, Data Storytelling"
+    approved: true
+    note: Added 2026-12-10 for UMB Bank's Data Product Management Intern, R-9900-1 ("support communication between business stakeholders and data engineers"). No formal requirement gathering or Business Requirement Documents, which stay gaps.
+
+  - term: Information Management
+    evidence:
+      - "ai_agent_discovery: data collection pipeline gathering info on 100+ AI agents from GitHub, Hugging Face Spaces and LangChain docs into a searchable store (semantic search, category filtering, popularity sorting), with n8n workflows automating the collection"
+      - "pnwer: wrote the team's technical documentation, including a decision log of 28 architecture and design tradeoffs and a setup guide; a fact-sheet generation system producing 360 two-page sheets (10 jurisdictions x 36 sectors/businesses)"
+      - "already approved: Information Retrieval, Technical Writing, Data Governance"
+    approved: true
+    note: 'Added 2026-12-10 for the BioMarin Pharmaceutical Intern, Data Management Science ("Strong information-management skills and attention to detail, including the ability to create and maintain inventories and structured documentation"). Catalogs, inventories and documentation in his own projects; no records management, SharePoint or Microsoft Lists catalogs, knowledge management or information architecture, which stay gaps.'
+
+  - term: Data Extraction
+    evidence:
+      - "traffic_accident: pulled 7.7M US accident records (49 states, 2016-2023) with the Kaggle API, then took a stratified 10% sample (772,840 rows) with leakage detection, imputation and weather bucketing"
+      - "pnwer: built a Python (pandas) data pipeline pulling official public data only (U.S. Census Bureau, Statistics Canada, BLS, BEA, Bank of Canada, Federal Register)"
+      - "ai_agent_discovery: data collection pipeline gathering info on 100+ AI agents from GitHub, Hugging Face Spaces and LangChain docs, automated with n8n"
+      - "already approved: Data Ingestion, Data Cleaning, Data Analysis, Data Presentation"
+    approved: true
+    note: 'Added 2026-12-11 for TikTok''s Machine Learning Engineer Intern (TikTok Privacy and Security) - 2027 Start ("Experience performing data extraction, cleaning, analysis and presentation for medium to large datasets"). Pulling data from APIs and public sources into his own pipelines; no document or PDF field extraction, which is Document Extraction.'
+
+  - term: Web UI Design
+    evidence:
+      - "nutritrack: food tracking web app with a glassmorphism UI, a real-time nutritional dashboard, category filtering, responsive design and micro-interactions"
+      - "pnwer: built an interactive dashboard where a user picks a sector and a jurisdiction on a map; redesigned the site's visual identity from green to PNWER's navy/royal blue/sky blue palette at the client's request"
+      - "ecommerce_platform: built a comprehensive React and TypeScript frontend with responsive design"
+      - "Tools & Platforms: Figma; already approved: Web Development, Web Application Development"
+    approved: true
+    note: 'Added 2026-12-11 for Zebra Technologies'' 2027 Summer Internship (US) - Software Engineer, JR103651 (Preferred Qualifications "Web UI Design"). Web interfaces he designed and built himself; no formal UX research or design-system work, which stay gaps.'
+
+  - term: Predictive Analytics
+    evidence:
+      - "traffic_accident: severity prediction on 7.7M US accident records, XGBoost tuned via GridSearchCV to ROC-AUC 0.818, findings in a Tableau Public dashboard for non-technical stakeholders"
+      - "investment_prediction: LSTM/GRU time-series forecasting on 1.2M data points spanning 10+ years, 68% directional accuracy with backtesting"
+      - "f1_analytics: XGBoost/TensorFlow models predicting race results (73% podium accuracy, 3.2s MAE on lap times) behind a dashboard and a Power BI report"
+      - "kalini_ml: predictive classification with TensorFlow and Scikit-learn (85% accuracy, 5+ algorithms)"
+      - "already approved: Predictive Modeling, Statistical Modeling"
+    approved: true
+    note: 'Added 2026-12-11 for The Port Authority of NY & NJ''s Summer Intern, Data Analysis & Performance Reporting ("Utilized and develop innovation statistical data modeling (predictive analytics) for improved decision making"). Predictive models he built and reported on; no project financial, cost or schedule forecasting, which stay gaps.'
+
+  - term: Data Processing
+    evidence:
+      - "f1_analytics: 500K+ historical data points across 10+ seasons processed via Apache Spark into 70+ features"
+      - "traffic_accident: stratified 10% sample (772,840 rows) of 7.7M records; preprocessing with leakage detection, imputation, weather bucketing"
+      - "kalini_ml: data pipeline (Pandas, SQL, 20+ features, 15% F1-score improvement)"
+      - "pnwer: Python (pandas) data pipeline over official public sources (U.S. Census Bureau, Statistics Canada, BLS, BEA)"
+      - "already approved: Data Cleaning, Data Transformation, Data Wrangling"
+    approved: true
+    note: 'Added 2026-12-11 for The Port Authority of NY & NJ''s Summer Intern, Data Analysis & Performance Reporting (Desired Qualifications "Background in data processing and statistical modeling"). Cleaning and transforming data in his own pipelines.'

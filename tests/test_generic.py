@@ -316,6 +316,18 @@ def test_a_page_s_jobposting_data_gives_the_employer_and_description() -> None:
     assert remote.location == "Remote"  # iCIMS's placeholder isn't a place
 
 
+def test_a_description_that_holds_its_sections_is_read_once() -> None:  # UHS, 2026-12-10
+    found = generic.job_posting_ld([json.dumps({
+        "@type": "JobPosting", "title": "Software Engineer Intern*",
+        "description": "<p>Responsibilities</p><p>Build reports and dashboards.</p><p>Requirements:</p>"
+                       "<ul><li>Basic SQL scripting experience required.</li></ul>",
+        "responsibilities": "<p>Build reports and dashboards.</p>",
+        "qualifications": "<p>Requirements:</p><ul><li>Basic SQL scripting experience required.</li></ul>",
+        "skills": "UNAVAILABLE"})])
+    assert found.title == "Software Engineer Intern"
+    assert found.description.count("Build reports") == 1 and found.description.count("SQL scripting") == 1
+
+
 def test_when_the_browser_is_turned_away_the_page_itself_is_read() -> None:
     session = FakeSession({JIBE_URL: FakePage(200, JIBE_PAGE)})
     job = generic.fetch_job(JIBE_URL, session, scan=lambda url: generic.Scan(title="403 Forbidden",
@@ -506,6 +518,71 @@ def test_boxes_named_anew_on_every_load_are_found_by_their_label(browser: Any, t
     assert [r.ok for r in results] == [True, True]
     assert page.evaluate("() => [document.getElementById('a1').value, document.getElementById('a2').value]") == [
         "Alex", "alex@example.com"]
+    page.close()
+
+
+def test_a_key_that_names_another_question_on_this_load_is_found_by_its_label(browser: Any, tmp_path: Path) -> None:
+    """Rippling numbers its boxes by position: the planned input-74 ("currently require") was the next question
+    ("in the future") in the window, so that one got both answers and the first stayed empty (apexanalytix, 2026-12-11)."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form>
+        <div><label for="input-70">Do you currently require Visa Sponsorship? *</label><input id="input-70" required></div>
+        <div><label for="input-74">Will you require Visa Sponsorship in the future? *</label><input id="input-74" required>
+        </div></form>""")
+    now = PlannedAnswer(field="generic:input-74", label="Do you currently require Visa Sponsorship?", type="text",
+                        required=True, kind="auto", value="now", confidence=1.0, source="rule")
+    later = PlannedAnswer(field="generic:input-78", label="Will you require Visa Sponsorship in the future?",
+                          type="text", required=True, kind="auto", value="later", confidence=1.0, source="rule")
+    results = generic.fill_form(page, [now, later], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert [r.ok for r in results] == [True, True]
+    assert page.evaluate("() => [document.getElementById('input-70').value, document.getElementById('input-74').value]"
+                         ) == ["now", "later"]
+    page.close()
+
+
+def test_a_required_select_deep_under_a_long_notice_is_read(browser: Any) -> None:
+    """apexanalytix's AI consent dropdown on Rippling sits nine levels under its notice, names itself only "Select",
+    and was never read, so it stayed empty (2026-12-11). A nameless "Search" box that isn't required stays skipped."""
+    page = browser.new_page()
+    page.set_content("""<form>
+      <div><div><div><p>AI Employment Candidate Notice and Consent Form *</p><p>We use AI to sort applications.</p>
+        </div></div>
+        <div data-testid="field"><div><div data-testid="customQuestions.x"><div><div data-testid="select-controller">
+          <div><div id="field-55" role="combobox" aria-haspopup="listbox" aria-label="Select" aria-required="true"
+            tabindex="0"><p>Select</p></div></div></div></div></div></div></div></div>
+      <div><div><p>Phone number *</p></div><div><div><div><div><div><div><div>
+        <div id="cc" role="combobox" aria-label="Search" tabindex="0"></div></div></div></div></div></div></div></div>
+        <input id="ph" name="phone" required></div>
+    </form>""")
+    fields = page.evaluate(generic.DISCOVER_JS)
+    consent = [f for f in fields if f["key"] == "generic:field-55"]
+    assert consent and consent[0]["label"].startswith("AI Employment Candidate Notice and Consent Form")
+    assert consent[0]["type"] == "select" and consent[0]["required"]
+    assert not [f for f in fields if f["key"] == "generic:cc"]
+    page.close()
+
+
+def test_a_choice_whose_own_text_ends_in_a_semicolon_is_ticked(browser: Any, tmp_path: Path) -> None:
+    """Port Authority's race options end in ";" (Jobvite, 2026-12-11): the empty piece after it was read as a second
+    choice, and "no option matches ''" left the required question empty."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><fieldset id="race"><legend>What is your race? Select one or more. *</legend>
+        <label><input type="checkbox" name="race" value="a"> Asian- A person having origins in Asia, for example
+        Thailand, and Vietnam;</label>
+        <label><input type="checkbox" name="race" value="w"> White- A person having origins in Europe;</label>
+        </fieldset></form>""")
+    fields = page.evaluate(generic.DISCOVER_JS)
+    race = next(f for f in fields if f["label"].startswith("What is your race"))
+    answer = PlannedAnswer(field=race["key"], label=race["label"], type="multi_select", required=True, kind="confirm",
+                           value="Asian- A person having origins in Asia, for example Thailand, and Vietnam;",
+                           confidence=0.9, source="profile")
+    results = generic.fill_form(page, [answer], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert results[0].ok, results[0].detail
+    assert page.evaluate("() => [...document.querySelectorAll('input[name=race]')].map(e => e.checked)") == [True, False]
     page.close()
 
 
@@ -1292,3 +1369,36 @@ def test_a_dropdown_under_a_chat_backdrop_is_still_picked(browser: Any, tmp_path
     assert (result.ok, result.value) == (True, "Career site"), result.detail
     assert page.evaluate("() => document.getElementById('input-17').value") == "Career site"
     page.close()
+
+
+_JOBVITE_CONSENT = """<body><h3>Data Consent</h3>
+<form name="consentForm" class="jv-form" method="POST" action="#" onsubmit="event.preventDefault();
+  document.body.setAttribute('data-accepted', document.getElementById('jv-country-select').value)">
+<label for="jv-country-select">Location of Residence and Language:</label>
+<select id="jv-country-select"><option value="">Select your location of residence and language</option></select>
+<div id="details" style="display:none"><p>We process your data...</p>
+<button type="submit" class="jv-button jv-button-primary">Accept</button><a href="#no">Decline</a></div>
+</form>
+<script>
+  setTimeout(() => {  // Jobvite's script fills the list after the page loads
+    const s = document.getElementById('jv-country-select');
+    for (const [v, t] of __OPTIONS__) { const o = document.createElement('option'); o.value = v; o.textContent = t;
+      s.appendChild(o); }
+    s.addEventListener('change', () => { document.getElementById('details').style.display = 'block'; });
+  }, 300);
+</script></body>"""
+
+
+def test_jobvite_data_consent_picks_the_us_and_accepts(browser: Any) -> None:
+    """BioMarin's Jobvite (2026-12-10) asks for the location of residence and a data consent before the form."""
+    page = browser.new_page()
+    page.set_content(_JOBVITE_CONSENT.replace("__OPTIONS__", json.dumps(
+        [["7", "European Economic Area - English"], ["9", "United States - English"], ["10", "United States - Spanish"]])))
+    assert generic.jobvite_consent(page, wait_ms=3000)
+    assert page.evaluate("() => document.body.getAttribute('data-accepted')") == "9"
+    # no U.S. choice: nothing is picked or accepted
+    page.set_content(_JOBVITE_CONSENT.replace("__OPTIONS__", json.dumps([["7", "European Economic Area - English"]])))
+    assert not generic.jobvite_consent(page, wait_ms=1500)
+    assert page.evaluate("() => document.body.getAttribute('data-accepted')") is None
+    page.set_content("<body><form><label>First name<input></label></form></body>")
+    assert not generic.jobvite_consent(page, wait_ms=500)  # no consent step at all

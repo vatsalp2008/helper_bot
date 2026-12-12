@@ -373,8 +373,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # a list of statuses ("US Citizen / Lawful Permanent Resident / Protected Person / None"; Muon Space, 2026-11-15)
     ("us_citizen", r"\b(immigration|citizenship)\b.{0,60}\bstatus\b|\bU\.?\s?S\.? persons?\b|"
                    r"^\W*please indicate your current status\W*$", 0.9),
-    ("work_authorization", r"\b(legally )?(authori[sz]ed|eligible|permitted) to work\b|\bwork authori[sz]ation\b"
-                           r"|\bright to work\b", 0.95),
+    # "Are you authorized to lawfully work for Roku...?" (Roku), "Do you have a legal right to live and work in the
+    # US?" (Ensign-Bickford, 2026-12-10)
+    ("work_authorization", r"\b(legally )?(authori[sz]ed|eligible|permitted) to (lawfully |legally )?work\b"
+                           r"|\bwork authori[sz]ation\b|\bright to (live and )?work\b", 0.95),
     ("us_citizen", r"\bcitizen\b|\bpermanent resident\b|\bgreen card\b|\bU\.?\s?S\.? persons?\b", 0.9),
     # "Please confirm the number of hours per week you can work and be present in the office..." (Snowflake,
     # 2026-11-19) asks for a number: the on-site rule's "Yes" went into a numbers-only box, which refused it
@@ -448,6 +450,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                           r"|\bare you (currently|now) an? (employee|contractor|consultant)\b"
                           # "Are you currently an active Contractor/Consultant (Contingent Worker) with Insulet"
                           r"|\bare you (currently|now) an? (active |current )?(contractor|consultant|contingent)\b"
+                          # "Are you currently an active UMB employee?" (UMB, 2026-12-10): the company's name between
+                          r"|\bare you (currently |now )?an? (active |current )?([\w&.'-]+ ){1,3}(employee|associate|"
+                          r"team member|contractor)\b"
                           # "Are you or have you in the past been a contingent work or contractor for GLOBAL
                           # FOUNDRIES?" (GlobalFoundries, 2026-12-02)
                           r"|\bhave you\b.{0,25}\bbeen an? (contingent|contractor|consultant)\b"
@@ -706,6 +711,8 @@ _FILE_KEYS = ("resume", "cover_letter", "transcript")
 _PLUS_PHONE_SITES = ("greenhouse", "lever", "ashby", "workday", "icims",  # take "+1..." as typed
                      "successfactors")  # Hyundai's Primary Phone took it (2026-12-03)
 _DATE_KEYS = ("graduation_date", "start_date", "signature_date", "full_time_start")
+# a degree choice still under way: "No - Graduate in progress" (Marmon), "MS currently pursuing" (Samsung)
+_IN_PROGRESS_OPTION = r"(?i)\bin progress\b|\b(currently )?pursuing\b"
 
 
 def _hispanic_choices_only(options: list[str]) -> bool:
@@ -753,6 +760,12 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             continue  # Careers@Trimble.com" (Trimble's AI consent) and "your work email address" (Atlanta Fed), 2026-12-01
         if key == "attestation" and not (q.type == "boolean" or q.options):
             continue  # "By typing my name below, I certify that..." is the signature box
+        if key == "current_salary" and re.search(r"(?i)\bexpect\w*|\bdesired\b", text) and re.search(
+                r"(?i)\b(do not|don't|not to|never)\s+(disclose|share|include|provide|list)\b", text):
+            # "What are your salary/wage compensation expectations? *Please do NOT disclose salary history/current
+            # salary information." asks what he wants; the current salary is only what not to give (Assurant,
+            # 2026-12-10: it came to Claude as his current pay)
+            continue
         if key in ("phone", "email") and (q.type == "boolean" or q.options):  # a tick box or choice that mentions his
             # number isn't the number: "...via WhatsApp using the mobile phone number associated with my application"
             # (Disney, 2026-12-02); "a device with a camera and microphone (computer, tablet or mobile phone)?" Yes/No
@@ -789,6 +802,11 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
                     re.search(r"(?i)\bin progress\b", o) for o in q.options):
                 # "Have you completed your undergraduate or graduate degree?" offering "No - Graduate in progress"
                 # (Marmon, 2026-12-04): the degree he's in the middle of; his Master's name guessed "Yes - Graduate"
+                key, confidence = "degree_in_progress", 0.9
+            if key == "degree" and q.options and any(re.search(r"(?i)\breceived\b|\bcompleted\b", o) for o in q.options) \
+                    and any(re.search(_IN_PROGRESS_OPTION, o) for o in q.options):
+                # "Degree Status - Please identify your highest degree. Received or the highest degree currently in
+                # progress." listing "MS received" and "MS currently pursuing" (Samsung, 2026-12-10: it got "MS received")
                 key, confidence = "degree_in_progress", 0.9
             if key.startswith("eeo_") and q.section in ("eeoc", "demographic"):
                 confidence = max(confidence, 0.95)  # a question in the EEO survey means what it says
@@ -1230,8 +1248,8 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         current = next((e for e in ctx.profile.education if e.end == "per_run"), None)
         graduate = bool(current and re.search(r"(?i)\b(master|doctor|ph\.?\s?d|mba)", current.degree))
         for option in q.options if current else []:
-            if re.search(r"(?i)\bin progress\b", option) and bool(re.search(r"(?i)\bundergrad", option)) != graduate \
-                    and (not graduate or re.search(r"(?i)\bgraduate\b|\bmaster", option)):
+            if re.search(_IN_PROGRESS_OPTION, option) and bool(re.search(r"(?i)\bundergrad", option)) != graduate \
+                    and (not graduate or re.search(r"(?i)\bgraduate\b|\bmaster|\bM\.?S\.?(?!\w)", option)):
                 return Value(option, "profile education (the degree in progress)")
         return Value(None, "profile education", note="no choice names the degree in progress")
     if key == "degree_completed":
@@ -1668,7 +1686,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value("No", "master list: no work there (it holds all your experience)", confidence=1.0,
                      aliases=("i have not", "have not worked", "never worked", "never been employed", "none of the above",
                               "never",  # "Never been a contractor or an employee" (Lucid, 2026-11-19)
-                              "not applicable"))  # beside "Prior Employee", "Current Contractor"... (Elevance, 2026-12-03)
+                              "not applicable",  # beside "Prior Employee", "Current Contractor"... (Elevance, 2026-12-03)
+                              # "I do not work for BioMarin in any capacity" (BioMarin, 2026-12-10)
+                              "i do not work", "do not work for"))
     if key == "applied_before":
         windowed, start = window_start(q.label, ctx.today or date.today())
         if windowed and start and ctx.applied_dates_at_company is not None:

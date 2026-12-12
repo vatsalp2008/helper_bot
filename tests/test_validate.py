@@ -217,6 +217,14 @@ def test_requested_experience_must_be_present(base: Context) -> None:
     assert any("requested with --include-experience" in i.message for i in report.errors)
 
 
+def test_links_in_the_master_list_name_no_skill(base: Context) -> None:  # T-Mobile, 2026-12-11
+    """"HTTP" plus the plural allowance matched "https://github.com/...": a gap was refused and a skill let through."""
+    gap = report_for(base, mutated(lambda d: d["keyword_audit"].update(gaps=["HTTP"])))
+    assert not [i for i in gap.errors if i.check == "audit" and "HTTP" in i.message], messages(gap)
+    skill = report_for(base, mutated(lambda d: d["skills_lines"][0]["items"].append("HTTP")))
+    assert [i for i in skill.errors if i.check == "skills" and "'HTTP' is not in the master list" in i.message]
+
+
 def test_approved_synonyms_are_allowed_in_skills_lines(base: Context) -> None:
     data = mutated(lambda d: d["skills_lines"][2]["items"].append("Debugging"))
     assert report_for(base, data).ok, messages(report_for(base, data))

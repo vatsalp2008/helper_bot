@@ -486,7 +486,12 @@ def _role_names(title: str, location: Optional[str]) -> list[str]:
         tail = _letter_words(parts[-1]).split()
         cohort = any(w in ("grad", "grads", "graduate", "graduates", "class") for w in tail) and all(
             w in _COHORT_WORDS or w in _SEASON_WORDS or re.fullmatch(r"(?:19|20)\d\d", w) for w in tail)
-        if not tail or not (cohort or all(w in place or w in _PLACE_WORDS or w in _SEASON_WORDS
+        # a start year: "Machine Learning Engineer - Intern (TikTok Privacy and Security) - 2027 Start" (TikTok,
+        # 2026-12-11: "the Machine Learning Engineer Intern role" was warned to name the role)
+        start = any(re.fullmatch(r"(?:19|20)\d\d", w) for w in tail) and all(
+            w in ("start", "starts", "starting") or w in _SEASON_WORDS or re.fullmatch(r"(?:19|20)\d\d", w)
+            for w in tail)
+        if not tail or not (cohort or start or all(w in place or w in _PLACE_WORDS or w in _SEASON_WORDS
                                           or re.fullmatch(r"(?:19|20)\d\d", w) for w in tail)):
             break
         parts.pop()

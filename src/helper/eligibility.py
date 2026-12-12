@@ -183,6 +183,10 @@ _EXCLUSION_RES = [
                rf"\b(?:immigration|visa)(?:[- ]related)?\s+(?:support|sponsorship|assistance)\b[^\n(]{{0,30}}?\(\s*"
                rf"(?:i\.e\.|e\.g\.)?[,\s]*[^\n)]{{0,60}}?\b{_VISA}\b"
                rf"(?![^\n]{{0,40}}?\b(?:welcome|are eligible|is eligible|encouraged|available|offered|provided)\b)"),
+    # "This role will not be providing OPT support." (AstraZeneca, 2026-12-10): the support it won't give is CPT/OPT itself
+    re.compile(rf"(?i)\b(?:will not|won't|cannot|can't|do not|does not|is not|not able to|unable to)\s+(?:be\s+)?"
+               rf"(?:provid(?:e|ing)|offer(?:ing)?|giv(?:e|ing))\s+(?:any\s+)?{_VISA}(?:\s*/\s*{_VISA})*\s+"
+               rf"(?:support|sponsorship|assistance)\b"),
 ]
 # "Work visa sponsorship is not available for this role. This includes participation in Curricular Practical Training
 # (CPT), Optional Practical Training (OPT), and F-1 Visa programs." (CVS Health, 2026-12-02): the next sentence names
@@ -198,6 +202,14 @@ _INCLUDES_VISA_RE = re.compile(
     # CPT, or STEM OPT extension sponsorship." (AmFam, 2026-12-08)
     rf"(?i)^(?:this|that)\s+(?:also\s+)?(?:includes?|applies to|extends to)\b[^.\n]{{0,120}}?\b{_VISA}\b"
     r"(?![^.\n]{0,40}?\b(?:welcome|are eligible|is eligible|encouraged)\b)")
+# "Candidates must be legally authorized to work in the U.S. without requiring immigration sponsorship now or in the
+# future. This includes holders of H-1B, H4, L-1, L-2, TN, OPT, CPT, and other nonimmigrant visas." (Allianz,
+# 2026-12-11): after a without-sponsorship rule, a list that puts OPT or CPT beside H-1B names who needs sponsorship
+_WITHOUT_SPONSORSHIP_RE = re.compile(
+    r"(?i)\b(?:without|not\s+(?:require|need)\w*)\b[^.\n]{0,40}?\b(?:visa |immigration |employment )?sponsorship\b")
+_INCLUDES_H1B_LIST_RE = re.compile(
+    rf"(?i)^(?:this|that)\s+(?:also\s+)?(?:includes?|applies to|extends to)\b[^.\n]{{0,60}}?\bH-?1-?B\b[^.\n]{{0,80}}?"
+    rf"\b{_VISA}\b(?![^.\n]{{0,40}}?\b(?:welcome|are eligible|is eligible|encouraged)\b)")
 _VISA_POSITIVE_RE = re.compile(rf"(?i)\b{_VISA}\b[^.\n]{{0,60}}?\b(?:welcome|are eligible|is eligible|encouraged|supported)\b")
 # "Visa sponsorship: H-1B and OPT/CPT support available, with immigration counsel." offers it too (Goaly, 2026-12-09),
 # unless the sentence says there is none ("No OPT/CPT support is available")
@@ -294,7 +306,8 @@ _UNDERGRAD_RE = re.compile(
 _PHD_ONLY_RE = re.compile(
     # "Studying towards a PhD degree in Physics..." (ASML, 2026-11-30: read as graduate students considered)
     r"(?i)\b(?:pursuing|enrolled in|candidates? for|currently in|working towards?|studying (?:towards?|for))\s+(?:a |an |your )?"
-    r"(?:Ph\.?D|doctora)|\bPh\.?D\.?\s*(?:research\s+)?(?:intern|internship|students?|candidates?)\b"
+    r"(?:Ph\.?D|doctora)|\bPh\.?D\.?\s*(?:[\s-]*level\s+)?(?:research\s+)?(?:intern|internship|students?|candidates?)\b"
+    # "We are looking for PhD level students majoring Computer Science, Data Science..." (AstraZeneca, 2026-12-10)
 )
 # Research positions: Vatsal doesn't apply to them (2026-11-17; helper find reads titles). A posting whose own words call
 # the role research is one too, whatever its title (Vatsal, 2026-12-02: Genentech's "2027 Summer Intern - AI for Drug
@@ -316,7 +329,9 @@ _DEGREE_ASK_RE = re.compile(r"(?i)\b(?:pursuing|enrolled|degree|students?)\b")
 # available for intern PhD candidates" blocked Marvell's Business Analyst Intern, BS (2026-12-08)
 _PHD_UNLESS_RE = re.compile(_MASTERS_RE.pattern + r"|\b(?:compensation|salary|salaries|pay|paid|stipends?|bonus)\b",
                             re.IGNORECASE)
-_GRAD_LEVEL_RE = re.compile(r"(?i)\b(?:master['’]?s|M\.?S\.?|graduate (?:students?|degree|program)|Ph\.?D\.?|MBA)\b")
+# "Master level degree candidate or a rising senior working towards a bachelor's degree" (BioMarin, 2026-12-10)
+_GRAD_LEVEL_RE = re.compile(r"(?i)\b(?:master['’]?s|master[\s-]+level|M\.?S\.?|graduate (?:students?|degree|program)"
+                            r"|Ph\.?D\.?|MBA)\b")
 # "pursuing a bachelor's degree (or higher)" takes graduate students too (Honeywell Aerospace, 2026-11-20); the "or
 # higher" belongs to the degree, not to a GPA later in the sentence
 _OR_HIGHER_RE = re.compile(r"(?i)\b(?:bachelor['’]?s|B\.?S\.?|B\.?A\.?|undergraduate)(?: degree)?\s*\(?\s*or "
@@ -327,6 +342,11 @@ _IMMEDIATE_RE = re.compile(
 )
 _FULL_TIME_HOURS_RE = re.compile(r"(?i)\bfull[- ]time\b|\b40\s*(?:hours|hrs)\b")
 _ONSITE_RE = re.compile(r"(?i)\bon[- ]?site\b|\bin[- ]office\b|\bin[- ]person\b|\bhybrid\b|\brelocat")
+# "2027 Fall Intern ... Intensive 6 months, full-time ... Program start dates are in May/June 2027 (Summer)." (Genentech,
+# 2026-12-11): a 6-month internship that starts in the summer runs through the fall, which is fine (Vatsal, 2026-12-02)
+_SIX_MONTHS_RE = re.compile(r"(?i)\b(?:6|six)[- ]months?\b")
+_SUMMER_START_RE = re.compile(r"(?i)\bstart(?:s|ing)?(?:\s+dates?)?\b[^.\n]{0,30}?\b(?:May|June|summer)\b"
+                              r"|\b(?:May|June|summer)\b[^.\n]{0,20}?\bstart")
 _REMOTE_RE = re.compile(r"(?i)\b(?:fully |100% )?remote\b")
 _NOT_REMOTE_RE = re.compile(r"(?i)\b(?:not|no|non)[- ]remote\b|\bremote work is not\b")
 _SEATTLE_RE = re.compile(
@@ -379,6 +399,10 @@ _RETURNING_RE = re.compile(
     # 2026-11-20): a term away from school, then back
     r"|\btake (?:off|a leave from|time off from)\s+(?:an? |one )?(?:academic )?(?:term|semester|quarter)\b"
     r"|\btake (?:an? |one )(?:academic )?(?:term|semester|quarter) off\b"
+    # "Enrolled as a student during the internship/cooperative period" (Menasha, 2026-12-10): still a student through
+    # the internship, so the later date
+    r"|\benrolled\b[^.\n]{0,30}?\bduring the (?:entire |whole )?(?:internship|co-?op|cooperative)"
+    r"(?:\s*/\s*(?:internship|co-?op|cooperative))?\s+(?:period|term|program)\b"
 )
 _SEASON_RE = re.compile(rf"(?i)\b({_SEASONS})\s*(?:of\s+)?('?\d{{2}}|\d{{4}})\b")
 _YEAR_SEASON_RE = re.compile(rf"(?i)\b(\d{{4}})\s*[(\[-]?\s*({_SEASONS})\b")  # "2027 (Summer)" (Formlabs)
@@ -883,7 +907,8 @@ def check_eligibility(
     # 1. Work authorization.
     excluded = _matching(sentences, *_EXCLUSION_RES)
     excluded += [_quote(f"{a} {b}") for a, b in zip(sentences, sentences[1:])
-                 if _SPONSORSHIP_WITHHELD_RE.search(a) and _INCLUDES_VISA_RE.search(b)]
+                 if (_SPONSORSHIP_WITHHELD_RE.search(a) and _INCLUDES_VISA_RE.search(b))
+                 or (_WITHOUT_SPONSORSHIP_RE.search(a) and _INCLUDES_H1B_LIST_RE.search(b))]
     if excluded:
         flag("visa_excluded", "blocker", "The posting names F-1, OPT or CPT candidates as ineligible.", excluded)
     else:
@@ -959,6 +984,10 @@ def check_eligibility(
     free = parse_month_year(cfg.free_from)
     term_free = bool(free and season in ("spring", "winter") and season_year == free.year)
     in_semester = not term_free and season in ("fall", "spring", "winter") and employment in ("co_op", "internship")
+    if in_semester and season == "fall" and _SIX_MONTHS_RE.search(text) and _SUMMER_START_RE.search(text):
+        in_semester = False
+        flag("summer_through_fall", "note", "It runs 6 months from the summer into the fall; fine (you said so on "
+             "2026-12-02).", _matching(sentences, _SUMMER_START_RE)[:1])
     if in_semester:
         term = f"{season.title()} {season_year}" if season and season_year else "This co-op"
         extra = []
@@ -1048,7 +1077,7 @@ def check_eligibility(
         known = sum(1 for t in keywords.tech if t.status != "not_in_master")
         coverage = round(100 * known / len(keywords.tech), 1)
     company_rows = [a for a in applications if same_company(a.company, job.company)]
-    flags.extend(_cap_flags(job.company, caps, company_rows, today))
+    flags.extend(_cap_flags(job.company, caps, company_rows, today, job.role_title))
     if company_rows:
         ranked = sorted(company_rows, key=lambda a: -(a.keyword_match_pct or -1))
         parts = [f"{a.role_title} ({a.status}{', ' + a.date_applied if a.date_applied else ''}"
@@ -1127,7 +1156,8 @@ def _choose_grad_date(cfg: Config, sentences: list[str], employment: Employment,
     return chosen, reason, flags
 
 
-def _cap_flags(company: str, caps: CapsFile, rows: list[CompanyApplication], today: date) -> list[Flag]:
+def _cap_flags(company: str, caps: CapsFile, rows: list[CompanyApplication], today: date,
+               title: str = "") -> list[Flag]:
     flags: list[Flag] = []
     for note in caps.notes:
         if contains_word(company, note.company):
@@ -1135,6 +1165,17 @@ def _cap_flags(company: str, caps: CapsFile, rows: list[CompanyApplication], tod
     cap = cap_for(company, caps)
     if cap is None:
         return flags
+
+    def exempt(role: str) -> Optional[str]:
+        return next((p for p in cap.exempt_titles if contains_word(role or "", p)), None)
+
+    # TikTok's project intern roles are outside its 2-per-program limit, yet both of the Dec 11 runs (a project intern
+    # and a program intern) were warned "application 2 of the 2" and each counted the other as pending
+    if (why := exempt(title)) is not None:
+        flags.append(Flag(id="cap_exempt", level="note", message=f"{cap.company}'s limit of {cap.max_applications} "
+                          f"leaves out {why} roles, so this one doesn't count toward it."))
+        return flags
+    rows = [r for r in rows if exempt(r.role_title) is None]
     start = window_start(today, cap).isoformat()
     in_window = [r for r in rows if r.date_applied and r.date_applied[:10] >= start]
     submitted = [r for r in in_window if r.status not in IN_PROGRESS + ("skipped", "failed")]

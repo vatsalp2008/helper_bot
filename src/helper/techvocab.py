@@ -150,7 +150,8 @@ class TechVocabulary:
             key=lambda e: len(e.spelling),
             reverse=True,
         )
-        self._ignore = [_pattern(p, True) for p in sorted(ignore, key=len, reverse=True)]
+        # Any capitalization: Zebra's "Go To Market" read as the Go language past "go-to-market" (2026-12-10)
+        self._ignore = [_pattern(p, False) for p in sorted(ignore, key=len, reverse=True)]
 
     @property
     def canonical_names(self) -> set[str]:

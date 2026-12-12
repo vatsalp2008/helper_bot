@@ -125,13 +125,13 @@ DISCOVER_JS = r"""
     if (aria && !members && !GENERIC.test(aria.trim())) return aria;
     return '';
   };
-  const wrapper = members => {  // the widest ancestor holding these controls and no other question's
+  const wrapper = (members, depth = 6) => {  // the widest ancestor holding these controls and no other question's
     // a radio group's own container first: Rippling hides each input four levels inside its option (2026-11-18)
     const group = members[0].type === 'radio' || members[0].type === 'checkbox'
       ? members[0].closest('[role=radiogroup], [role=group], fieldset') : null;
     const holds = group && members.every(m => group.contains(m));
     let w = holds ? group.parentElement : members[0].parentElement, best = holds ? group : null;
-    for (let i = 0; i < 6 && w && w !== document.body; i++, w = w.parentElement) {
+    for (let i = 0; i < depth && w && w !== document.body; i++, w = w.parentElement) {
       const inside = [...w.querySelectorAll(CONTROLS)].filter(x => !skipType((x.type || '').toLowerCase()) && !twin(x));
       if (inside.some(x => !members.includes(x) && !members.some(m => x.contains(m) || m.contains(x)))) break;
       best = w;
@@ -187,14 +187,21 @@ DISCOVER_JS = r"""
         members = all.filter(x => !x.name && x.type === c.type && x.closest('[role=group], [role=radiogroup]') === g);
     }
     members.forEach(m => done.add(m));
-    const box = wrapper(members);
+    let box = wrapper(members);
     const role = c.getAttribute('role');
     labelEl = null;
-    const named = (t === 'file' && zoneLabel(c)) || own(c, members.length > 1 || t === 'radio' ? members : null)
+    let named = (t === 'file' && zoneLabel(c)) || own(c, members.length > 1 || t === 'radio' ? members : null)
       || nearbyLabel(box, members);
-    // a dropdown's own search box with no name of its own is part of the field beside it (Rippling's phone country
-    // code, "Search", was asked of Vatsal as a required question; Raptor Maps, 2026-11-18)
-    if (!named && role === 'combobox' && GENERIC.test((c.placeholder || c.getAttribute('aria-label') || '').trim())) return;
+    if (!named && role === 'combobox' && GENERIC.test((c.placeholder || c.getAttribute('aria-label') || '').trim())) {
+      // a required "Select" nine levels under its question: apexanalytix's AI consent dropdown sits below a long
+      // notice on Rippling and was never read, so it stayed empty (2026-12-11)
+      const wide = c.getAttribute('aria-required') === 'true' ? wrapper(members, 9) : null;
+      named = wide && wide !== box ? nearbyLabel(wide, members) : '';
+      // a dropdown's own search box with no name of its own is part of the field beside it (Rippling's phone country
+      // code, "Search", was asked of Vatsal as a required question; Raptor Maps, 2026-11-18)
+      if (!named) return;
+      box = wide;
+    }
     let label = named || c.placeholder || c.name || '';
     label = label.replace(/\s+/g, ' ').trim();
     if (!label) return;
@@ -294,15 +301,23 @@ def job_posting_ld(blocks: list[str]) -> Optional[Scan]:
             kind = item.get("@type") if isinstance(item, dict) else None
             if "JobPosting" not in (kind if isinstance(kind, list) else [kind]):
                 continue
-            parts = [item.get(k) for k in _LD_TEXT_KEYS]
-            text = "\n\n".join(html_to_text(p) for p in parts
-                               if isinstance(p, str) and p.strip() and p.strip().upper() != "UNAVAILABLE")
+            texts: list[str] = []
+            for p in (item.get(k) for k in _LD_TEXT_KEYS):
+                if not (isinstance(p, str) and p.strip() and p.strip().upper() != "UNAVAILABLE"):
+                    continue
+                part = html_to_text(p)
+                # A description that already holds its responsibilities and qualifications read them twice
+                # (UHS, 2026-12-10: every keyword and eligibility line came up twice).
+                if " ".join(part.split()) not in " ".join(" ".join(texts).split()):
+                    texts.append(part)
             org = item.get("hiringOrganization")
             company = org.get("name") if isinstance(org, dict) else org if isinstance(org, str) else ""
             if str(company or "").strip().upper() == "UNAVAILABLE":  # iCIMS hides it (Lettuce, 2026-12-01)
                 company = ""
-            return Scan(title=str(item.get("title") or "").strip(), company=str(company or "").strip(),
-                        description=text.strip(), location=_ld_location(item.get("jobLocation")))
+            # A trademark asterisk ("Software Engineer Intern*", UHS, 2026-12-10) isn't part of the role's name.
+            title = re.sub(r"[\s*™®]+$", "", str(item.get("title") or "")).strip()
+            return Scan(title=title, company=str(company or "").strip(),
+                        description="\n\n".join(texts).strip(), location=_ld_location(item.get("jobLocation")))
     return None
 
 
@@ -637,6 +652,8 @@ def scan_page(page: Any) -> Scan:
     title, company, description = read_posting(page)
     scan = Scan(title=title, company=company, description=description, location=_page_location(page))
     form = _form_frame(page)
+    if form is None and jobvite_consent(page):  # Jobvite's data consent before the form (BioMarin, 2026-12-10)
+        form = _form_frame(page)
     if form is None:
         opened = _click_apply(page, new_tab=True)
         if opened is not None:
@@ -650,6 +667,7 @@ def scan_page(page: Any) -> Scan:
             if _applies_elsewhere(page.url):
                 scan.apply_url = page.url
                 return scan
+            jobvite_consent(page)
             form = _form_frame(page)
     if form is None:
         scan.login_wall = _login_wall(page)
@@ -907,10 +925,52 @@ def decline_cookies(page: Any) -> bool:
         return False
 
 
+_US_RESIDENCE = re.compile(r"(?i)\bunited states\b|\bU\.?S\.?A\.?\b|\bU\.S\.(?!\w)|^\s*US\b")
+
+
+def jobvite_consent(page: Any, wait_ms: int = 10000) -> bool:
+    """Jobvite's "Data Consent" step before the form (BioMarin, 2026-12-10): a "Location of Residence and Language"
+    list (filled in by the page's script), then the chosen policy's notice with an Accept button. helper picks the
+    United States (his profile address) and accepts the data notice, as with every privacy acknowledgment (Vatsal,
+    2026-11-28). No U.S. choice, or no Accept button, leaves the page as it is."""
+    select = page.locator("select#jv-country-select:visible")
+    try:
+        if not select.count():
+            return False
+        end = time.monotonic() + wait_ms / 1000
+        options: list[str] = []
+        while time.monotonic() < end:
+            options = [o.strip() for o in select.first.locator("option").all_inner_texts()]
+            if len([o for o in options if o and not o.lower().startswith("select")]) and not any("{{" in o for o in options):
+                break
+            page.wait_for_timeout(300)
+        us = [o for o in options if _US_RESIDENCE.search(o)]
+        if not us:
+            return False
+        select.first.select_option(label=next((o for o in us if re.search(r"(?i)\benglish\b", o)), us[0]))
+        accept = page.locator("form[name=consentForm] button[type=submit]:visible")
+        end = time.monotonic() + wait_ms / 1000
+        while not accept.count() and time.monotonic() < end:
+            page.wait_for_timeout(300)
+        if not accept.count():
+            return False
+        accept.first.click()
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=wait_ms)
+        except Exception:
+            pass
+        page.wait_for_timeout(1500)
+        return True
+    except Exception:
+        return False
+
+
 def find_form(page: Any, timeout_ms: int = 15000) -> Optional[Any]:
     decline_cookies(page)
+    jobvite_consent(page)
     form = common.find_form(page, ANCHORS, timeout_ms=timeout_ms)
     if form is None and _click_apply(page) is not None:
+        jobvite_consent(page)  # the consent step can come after the posting's Apply button too
         form = common.find_form(page, ANCHORS, timeout_ms=timeout_ms)
     # a banner drawn after the form covers it: Workable's cookie notice came up after the first decline, and its
     # backdrop blocked the clicks that open the dropdowns to read their choices (Thorlabs, 2026-12-08)
@@ -922,18 +982,29 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
               pause: Callable[[], None]) -> list[FieldResult]:
     """Fill every planned answer the page has (found again by its label). Never touches Submit."""
     by_label: dict[str, list[tuple[str, str]]] = {}
+    label_of: dict[str, str] = {}
 
     def tag() -> None:  # reading the form marks each question's box with its key (data-helper-key)
         by_label.clear()
+        label_of.clear()
         for f in root.evaluate(DISCOVER_JS):
-            by_label.setdefault(" ".join(f["label"].lower().split()), []).append((f["key"], f["type"]))
+            label = " ".join(f["label"].lower().split())
+            by_label.setdefault(label, []).append((f["key"], f["type"]))
+            label_of[f["key"]] = label
 
     def find(a: Any) -> Any:
         block = root.locator(f"[data-helper-key={json.dumps(a.field)}]")
-        if not block.count():
+        wanted = " ".join(a.label.lower().split())
+        # a key numbered by position can name another question on this load: Rippling's input-74 was "Do you
+        # currently require Visa Sponsorship?" when planned and "Will you require ... in the future?" in the window,
+        # so that one got both answers and the first stayed empty (apexanalytix, 2026-12-11)
+        # only a name numbered by position: elsewhere a planned label can differ from the page's for the same box
+        positional = bool(re.match(r"generic:(?:input|field)-\d+$", a.field))
+        stale = positional and bool(wanted) and label_of.get(a.field, wanted) != wanted and bool(by_label.get(wanted))
+        if stale or not block.count():
             # a site that names its boxes anew on every load (Rippling, 2026-11-18: name, email and phone were "not
             # found"): the same question is the one with the same label and type, when exactly one has it
-            same = by_label.get(" ".join(a.label.lower().split()), [])
+            same = by_label.get(wanted, [])
             # a search box planned as a dropdown (its choices were read) reads as a text box again on the page
             keys = [k for k, t in same if t == a.type] or ([k for k, _ in same] if len(same) == 1 else [])
             if len(keys) != 1 and a.type == "file":
@@ -943,6 +1014,8 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
                 keys = files if len(files) == 1 else keys
             if len(keys) == 1:
                 block = root.locator(f"[data-helper-key={json.dumps(keys[0])}]")
+            elif stale:  # never another question's box: "field not found" is reported instead
+                block = root.locator('[data-helper-key="helper:no-such-field"]')
         return block
 
     tag()

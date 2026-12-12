@@ -20,7 +20,7 @@ LEXICON = {
     "common": {"misc": ["Electron"]},
     "case_sensitive": ["Go", "Express", "Stripe"],
     "exclude": ["Vision"],
-    "ignore": ["R squared", "R²", "R&D"],
+    "ignore": ["R squared", "R²", "R&D", "go-to-market"],
 }
 MASTER_TERMS = ["C++", "C", "C#", "R", "Go", "Express", "Event-Driven Architecture", "Random Forest",
                 "MediaPipe Tasks Vision", "React 19", "React", "Node.js"]
@@ -42,6 +42,8 @@ def vocab():  # type: ignore[no-untyped-def]
         ("R&D budget", set()),
         ("a Go-based service", {"Go"}),
         ("go further on Google", set()),
+        ("pricing and Go To Market plans", set()),  # Zebra, 2026-12-10
+        ("a go-to-market plan", set()),
         ("an Express server", {"Express"}),
         ("expressed interest", set()),
         ("a Postgres-backed store on K8s", {"PostgreSQL", "Kubernetes"}),

@@ -382,3 +382,9 @@ def test_a_graduating_class_at_the_title_s_end_can_be_left_out() -> None:  # Rya
     names = _role_names("Full Stack AI Engineer - May 2027 Grads", "Plano; Washington; Houston; Atlanta")
     assert "full stack ai engineer" in names
     assert _role_names("Engineer - Platform Team", None) == ["engineer platform team"]
+    # a start year (TikTok, 2026-12-11)
+    assert "machine learning engineer intern" in _role_names(
+        "Machine Learning Engineer - Intern (TikTok Privacy and Security) - 2027 Start", "San Jose, CA")
+    assert "machine learning engineer project intern" in _role_names(
+        "Machine Learning Engineer - Project Intern (Global Monetization Product and Technology) - 2027 Start", None)
+    assert _role_names("Engineer - Start Up Team", None) == ["engineer start up team"]  # no year: part of the name

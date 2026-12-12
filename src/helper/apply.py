@@ -646,10 +646,26 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
             break
         actx = actx or _context(paths, cfg, state.run_id, job)
         actx.approved = _approved(paths)
-        current = plan_answers(adapter.discover(form), actx).answers
-        here = adapter.form_signature(page)
-        _ask_claude_midfill(paths, state, job, current, lambda: adapter.form_signature(page) != here, wait * 60,
-                            poll_seconds)
+        stop = False
+        for _ in range(FORM_PAGES):
+            current = plan_answers(adapter.discover(form), actx).answers
+            here = adapter.form_signature(page)
+            _ask_claude_midfill(paths, state, job, current, lambda here=here: adapter.form_signature(page) != here,
+                                wait * 60, poll_seconds)
+            if adapter.form_signature(page) == here:
+                break
+            # Vatsal went on in the window while helper waited for Claude (BioMarin's Jobvite EEO page, 2026-12-10):
+            # these answers belong to a page that's gone, and filling them came back "field not found" seven times.
+            # Read the page in front now instead.
+            current = []
+            found = (getattr(adapter, "step_form", None) or adapter.find_form)(page, timeout_ms=15000)
+            if found is not None:
+                form = found
+            if found is None or adapter.is_confirmation(page, form):
+                stop = True
+                break
+        if stop:
+            break
         if not cfg.drafts_need_review:  # Vatsal, 2026-11-15: Claude's drafts need no review
             for a in current:
                 if a.status == "needs_review" and a.source.startswith("Claude"):

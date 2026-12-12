@@ -84,6 +84,10 @@ def levels(e: Eligibility) -> dict[str, str]:
     # GE Appliances' AI Lab Co-op, 2026-12-03: an F-1 student's CPT comes through the school
     "Candidates must be legally authorized to work in the United States at the time of hire and must be able to "
     "maintain such authorization without current or future employer or school sponsorship.",
+    # AstraZeneca's Process Development AI & Data Science Engineering Intern, 2026-12-10
+    "US Work Authorization is required at time of application for this role. This role will not be providing OPT "
+    "support.",
+    "We do not offer CPT/OPT sponsorship for this internship.",
 ])
 def test_named_visa_exclusions_block(text: str) -> None:
     e = check(text)
@@ -236,6 +240,9 @@ def test_degree_level() -> None:
     assert "undergrad_only" not in levels(curly)  # postings often use the curly apostrophe
     higher = check("Currently pursuing a bachelor’s degree (or higher) from an accredited college or university.")
     assert "undergrad_only" not in levels(higher)  # Honeywell Aerospace, 2026-11-20
+    biomarin = check("Master level degree candidate or a rising senior working towards a bachelor’s degree; in "
+                     "information science, computer science or a related discipline.")  # BioMarin, 2026-12-10
+    assert "undergrad_only" not in levels(biomarin)
     gpa = check("Currently pursuing a bachelor's degree in Computer Science with a GPA of 3.0 or higher.")
     assert levels(gpa)["undergrad_only"] == "note" and "grad_students_considered" not in levels(gpa)
     # Western Digital's supply chain internship (2026-12-03): "seeking" rather than "pursuing"
@@ -277,6 +284,14 @@ def test_spring_2027_and_co_ops_are_fine_anywhere() -> None:  # Vatsal, 2026-11-
     winter = check("This is a full-time, on-site internship.", title="Software Engineering Intern - 2027 Winter Term")
     assert "semester_timing" not in levels(winter)
     assert "semester_timing" in levels(check("Join our team.", title="Software Engineering Intern - 2028 Winter Term"))
+
+
+def test_a_fall_titled_six_month_internship_that_starts_in_summer_is_fine() -> None:  # Genentech, 2026-12-11
+    genentech = check("- Intensive 6 months, full-time (40 hours per week) paid internship.\n- Program start dates are in "
+                      "May/June 2027 (Summer).", title="2027 Fall Intern - Pharma Technical Development")
+    assert "semester_timing" not in levels(genentech) and levels(genentech)["summer_through_fall"] == "note"
+    fall_only = check("A 6-month internship starting in September 2027.", title="Software Intern (Fall 2027)")
+    assert "semester_timing" in levels(fall_only) and "summer_through_fall" not in levels(fall_only)
 
 
 def test_immediate_start_is_checked_against_the_target() -> None:
@@ -381,6 +396,22 @@ def test_caps_by_days_aliases_drafts_and_notes() -> None:
     samsung = levels(check("x", company="Samsung Electronics America", apps=drafts))
     assert samsung.get("cap_pending") == "note" and "cap_reached" not in samsung
     assert levels(check("x", company="Google"))["cap_note"] == "note"
+
+
+def test_tiktok_s_project_intern_roles_are_outside_its_limit() -> None:
+    # 2026-12-11: a project intern and a program intern came in together; both were warned "application 2 of the 2"
+    # and each counted the other as pending, though TikTok leaves project intern (and PhD) roles out of its limit
+    project = "Machine Learning Engineer - Project Intern (Global Monetization Product and Technology) - 2027 Start"
+    program = "Machine Learning Engineer - Intern (TikTok Privacy and Security) - 2027 Start"
+    earlier = [app(1, "TikTok", when="2026-08-03", role="Backend Software Engineer Graduate - 2027 Start"),
+               app(2, "TikTok", status="drafted", when="2026-12-04", role="Product Operations Project Intern")]
+    p = check("x", title=project, company="TikTok", apps=earlier)
+    assert levels(p).get("cap_exempt") == "note" and not {"cap_near", "cap_reached", "cap_pending"} & set(levels(p))
+    assert "leaves out Project Intern roles" in next(f.message for f in p.flags if f.id == "cap_exempt")
+    q = levels(check("x", title=program, company="TikTok", apps=earlier + [app(3, "TikTok", status="drafted",
+                                                                               when="2026-12-11", role=project)]))
+    assert q["cap_near"] == "warning" and "cap_pending" not in q and "cap_exempt" not in q  # the projects don't count
+    assert "cap_exempt" in levels(check("x", title="2027 Research Scientist Intern (PhD)", company="ByteDance"))
 
 
 def test_several_applications_at_one_company_are_ranked() -> None:
@@ -528,6 +559,10 @@ def test_a_co_op_the_posting_calls_a_summer_internship_is_a_summer_term() -> Non
     # Intuitive, 2026-11-20: adjectives between "an" and "academic program"
     ("University Enrollment: Must be currently enrolled in and returning to an accredited degree-seeking academic "
      "program after the internship.", "Data Engineering Intern"),
+    # Menasha, 2026-12-10: still a student through the internship, whatever its term
+    ("- Enrolled as a student during the internship/cooperative period.\n- Internship/Cooperative duration: "
+     "January-July or June-December", "Data Analytics Intern"),
+    ("- Enrolled as a student during the internship period.", "Pricing Data Governance Intern"),
 ])
 def test_other_ways_of_saying_back_to_school_after_it(text: str, title: str) -> None:
     e = check(text, title=title)
@@ -597,6 +632,12 @@ def test_a_phd_only_posting_pauses() -> None:  # ASML, 2026-11-16
                     "or a related field, with an expected graduation date between Fall 2027 and Summer 2028. Additional "
                     "compensation may be available for intern PhD candidates.", title="Business Analyst Intern, BS - Summer 2027")
     assert "phd_only" not in levels(marvell) and not marvell.blocked
+    # AstraZeneca, 2026-12-10: "level" between PhD and students
+    az = check("We are looking for PhD level students majoring Computer Science, Data Science, Chemical Engineering or "
+               "a related field.", title="Process Development AI & Data Science Engineering Intern")
+    assert az.blocked and levels(az)["phd_only"] == "blocker"
+    assert levels(check("Open to PhD-level candidates in Statistics.", title="Data Intern"))["phd_only"] == "blocker"
+    assert "phd_only" not in levels(check("Master's or PhD level students in Computer Science.", title="ML Intern"))
 
 
 def test_graduating_no_sooner_than_is_a_lower_bound() -> None:  # Micron, 2026-11-16
@@ -978,6 +1019,19 @@ def test_opt_named_in_immigration_support_or_includes_lists_blocks() -> None:  #
     assert "visa_excluded" not in levels(ok)
     assert "visa_excluded" not in levels(check("We will not offer immigration support (e.g., H-1B or TN) for this role."))
     assert "visa_excluded" not in levels(check("This role is not eligible for visa sponsorship. This includes H-1B."))
+
+
+def test_opt_listed_with_h1b_after_a_without_sponsorship_rule_blocks() -> None:  # Allianz, 2026-12-11
+    allianz = check("Candidates must be legally authorized to work in the U.S. without requiring immigration sponsorship "
+                    "now or in the future. This includes holders of H-1B, H4, L-1, L-2, TN, OPT, CPT, and other "
+                    "nonimmigrant visas.", title="Data Science Intern")
+    assert allianz.blocked and levels(allianz)["visa_excluded"] == "blocker"
+    # a list that counts OPT among those who qualify, or names no sponsored visa beside it, stays open
+    welcome = check("You must be authorized to work without sponsorship. This includes students on OPT or CPT.")
+    assert "visa_excluded" not in levels(welcome)
+    authorized = check("Candidates must be authorized to work without requiring sponsorship. This includes holders of "
+                       "H-1B visas.")
+    assert "visa_excluded" not in levels(authorized)
 
 
 def test_grad_dates_and_a_start_named_by_two_days_are_read() -> None:  # Boston Scientific, 2026-12-08

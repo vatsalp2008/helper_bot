@@ -40,6 +40,7 @@ caps:
     enforced: true
     note: 2 early-career roles per program in each window (January to June, July to December), across TikTok and its
       affiliates; PhD and project intern roles are exempt. Counted here as the last 6 months.
+    exempt_titles: [Project Intern, PhD]
 
 # Shown before a run at these companies; no limit.
 notes:

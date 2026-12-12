@@ -531,6 +531,9 @@ class Cap(StrictModel):
     # Either way helper only flags it, then builds and applies (Vatsal, 2026-11-14).
     enforced: bool = False
     note: Optional[str] = None
+    # role titles the company's own limit leaves out, as whole words ("Project Intern" at TikTok, 2026-12-11): they
+    # neither count toward it nor get the limit's warning
+    exempt_titles: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _one_window(self) -> "Cap":
