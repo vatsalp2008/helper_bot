@@ -428,6 +428,87 @@ def queue_note(text: Annotated[str, typer.Argument(help="What this session found
         conn.close()
 
 
+def _page_state_path(paths: Paths) -> Path:
+    return paths.root / "exports" / "page_rows_state.json"
+
+
+def _read_json(path: Path) -> dict:  # type: ignore[type-arg]
+    import json as _json
+
+    return _json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+@queue_app.command("page-changes")
+@guarded
+def queue_page_changes(
+    out: Annotated[Path, typer.Option("--out", help="Where to write the batches.")] = Path("exports/page_changes.json"),
+    list_version: Annotated[Optional[int], typer.Option("--list-version", help="hunt/list's version, when helper "
+                                                        "doesn't know it yet (the first run).")] = None,
+) -> None:
+    """Write the web page's changes since the last upload: each batch is one db_write's ops (hunt_rows records and
+    the hunt/list note), sent in order, each followed by `helper queue page-sent`."""
+    import json as _json
+
+    from .config import load_config
+    from .tracker import queue as q
+    from .tracker.commands import open_db
+
+    paths = _paths()
+    state = _read_json(_page_state_path(paths))
+    if list_version is not None:
+        state["list_version"] = list_version
+        _page_state_path(paths).parent.mkdir(parents=True, exist_ok=True)
+        _page_state_path(paths).write_text(_json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    conn = open_db(paths, load_config(paths))
+    try:
+        changes = q.page_changes(conn, state)
+    finally:
+        conn.close()
+    target = out if out.is_absolute() else paths.root / out
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(_json.dumps(changes, ensure_ascii=False), encoding="utf-8")
+    sizes = ", ".join(str(len(b)) for b in changes["batches"])
+    typer.echo(f"wrote {out}: {changes['changed']} of {changes['rows']} row(s) changed; {len(changes['batches'])} "
+               f"batch(es) of {sizes} op(s). Send each batch's ops as one db_write, then `helper queue page-sent "
+               f"{out} <batch> --versions <the results' versions, in order>`.")
+
+
+@queue_app.command("page-sent")
+@guarded
+def queue_page_sent(
+    changes_file: Annotated[Path, typer.Argument(help="The file `helper queue page-changes` wrote.")],
+    batch: Annotated[int, typer.Argument(help="Which batch was sent (0 is the first).")],
+    versions: Annotated[str, typer.Option("--versions", help="The db_write results' versions, comma-separated, in "
+                                          "op order (\"-\" for a delete without one).")],
+) -> None:
+    """Remember a batch the page accepted, so the next `page-changes` sends only what changed after it."""
+    import json as _json
+
+    from .tracker import queue as q
+
+    paths = _paths()
+    path = changes_file if changes_file.is_absolute() else paths.root / changes_file
+    batches = _read_json(path).get("batches", [])
+    if not 0 <= batch < len(batches):
+        raise HelperError(f"{changes_file} has {len(batches)} batch(es); there's no batch {batch}.")
+    parsed: list[Optional[int]] = []
+    for v in versions.split(","):
+        v = v.strip()
+        if v in ("", "-"):
+            parsed.append(None)
+        elif v.isdigit():
+            parsed.append(int(v))
+        else:
+            raise HelperError(f"--versions: {v!r} isn't a version number.")
+    try:
+        state = q.page_sent(_read_json(_page_state_path(paths)), batches[batch], parsed)
+    except ValueError as e:
+        raise HelperError(f"batch {batch}: {e}") from None
+    _page_state_path(paths).parent.mkdir(parents=True, exist_ok=True)
+    _page_state_path(paths).write_text(_json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    typer.echo(f"batch {batch} recorded: the page has {len(state.get('rows', {}))} posting record(s).")
+
+
 inbox_app = typer.Typer(help="What your application emails say: rejections, assessments, interviews, offers.",
                         no_args_is_help=False, invoke_without_command=True)
 app.add_typer(inbox_app, name="inbox")

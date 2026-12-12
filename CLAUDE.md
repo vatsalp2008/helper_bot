@@ -148,7 +148,7 @@ Five times a day (2am, 7am, noon, 5pm and 10pm; Vatsal, 2026-11-18, replacing ev
   - "Stop the job hunt" means CronDelete plus stopping caffeinate.
 - **The list:** a `postings` table in helper.db, statuses queued, applying, needs_you, ready_for_you and skipped.
   - `helper queue` shows it; `exports/postings_queue.md` is rewritten after every change.
-  - The private web page https://claude.ai/artifact/7K1pQVuvwwhWqWhiDQ9keF reads one record, `hunt/list`. Its source is `templates/job_hunt_page.html`.
+  - The private web page https://claude.ai/artifact/7K1pQVuvwwhWqWhiDQ9keF (slug 331ab938-7189-4596-b67a-aa91ccce33ec) keeps one record per posting in `hunt_rows`, and the note, inbox to-dos and time in `hunt/list` (Vatsal, 2026-12-11: the whole list in one record grew too big to send). Its source is `templates/job_hunt_page.html`.
   - A confirmed submit, or `helper mark <id> applied`, takes a posting off the list. A stuck fill sets needs_you with the reason. A resume-only run sets ready_for_you with its `helper assist` command.
 - **Vatsal's decisions:**
   - Fewer than 10 good postings from the last 24 hours: apply to the good ones and say so with `helper queue note`. Never pad with stale or poor fits.
@@ -176,7 +176,7 @@ Five times a day (2am, 7am, noon, 5pm and 10pm; Vatsal, 2026-11-18, replacing ev
      - Leave CAPTCHAs, codes helper couldn't get from Gmail, and fields only he can answer in the open window. The list shows them as needs_you.
   9. **Close the session:**
      - `helper queue note "<found N, picked N, sent N, N need you, N ready for you, N email updates>"`, including a shortfall if fewer than 10 good postings existed.
-     - `helper queue --page-file exports/queue_page.json`, then ArtifactData `get` hunt/list (for its version) and `set` hunt/list from that file with `if_version`. On the first write there's no version yet.
+     - `helper queue page-changes` writes `exports/page_changes.json`: only the postings that changed since the last upload, in batches, with the `hunt/list` note last. Send each batch's ops unchanged as one `db_write`, in order, then `helper queue page-sent exports/page_changes.json <batch> --versions <the results' versions, in order>`. Usually it's one small batch. What the page holds is remembered in `exports/page_rows_state.json`; a version refusal means a record changed elsewhere: `db_get` it and correct its version there.
   10. **Don't wait for open windows.** Answers to later questions come when their watcher fires, even during a later session.
 
 ## Inbox (Vatsal, 2026-11-27)

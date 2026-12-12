@@ -405,3 +405,59 @@ def test_a_site_down_for_maintenance_keeps_the_posting_for_a_later_fill(repo: Pa
     hunt.on_fill_outcome(paths, cfg, "r4", 14, "site_down", "not filled yet: Workday is down for maintenance")
     row = _row(paths, cfg)
     assert (row["status"], row["reason"]) == ("applying", "not filled yet: Workday is down for maintenance")
+
+
+def test_the_web_page_gets_only_the_rows_that_changed_since_the_last_upload(repo: Path) -> None:
+    # Vatsal, 2026-12-11: the whole list in hunt/list grew too big for one write, so each posting is its own record
+    paths, cfg = _setup(repo)
+    conn = open_db(paths, cfg)
+    try:
+        queue.add(conn, url="https://x.test/b", company="Beta", title="Data Intern")
+        state: dict = {"list_version": 241}
+        first = queue.page_changes(conn, state)
+        ops = [op for b in first["batches"] for op in b]
+        rows = [op for op in ops if op["path"].startswith("hunt_rows/")]
+        assert first["changed"] == len(rows) == 2 and all(op["op"] == "set" and "ifVersion" not in op for op in rows)
+        assert set(rows[0]["data"]) == {"company", "title", "location", "url", "ats", "status", "reason", "run_id",
+                                        "posted_at", "updated_at"}
+        last = first["batches"][-1][-1]  # the note comes last, and clears the old whole-list rows once
+        assert last["path"] == "hunt/list" and last["ifVersion"] == 241 and last["data"]["rows"] == {"__delete__": True}
+        for batch in first["batches"]:
+            queue.page_sent(state, batch, [1 if op["path"] != "hunt/list" else 242 for op in batch])
+        assert len(state["rows"]) == 2 and state["list_version"] == 242 and state["list_rows_cleared"]
+
+        nothing = queue.page_changes(conn, state)
+        assert nothing["changed"] == 0 and nothing["batches"] == [[nothing["batches"][0][0]]]
+        assert "rows" not in nothing["batches"][0][0]["data"]
+
+        queue.set_status(conn, "https://x.test/b", "needs_you", "CAPTCHA")
+        queue.remove(conn, URL)
+        later = queue.page_changes(conn, state)
+        ops = {op["path"]: op for op in later["batches"][0]}
+        beta = next(k for k, op in ops.items() if op.get("data", {}).get("company") == "Beta")
+        assert ops[beta]["op"] == "set" and ops[beta]["ifVersion"] == 1 and ops[beta]["data"]["reason"] == "CAPTCHA"
+        gone = [op for op in ops.values() if op["op"] == "delete"]
+        assert len(gone) == 1 and gone[0]["ifVersion"] == 1
+        queue.page_sent(state, later["batches"][0], [2 if op["op"] == "set" else None for op in later["batches"][0]])
+        assert len(state["rows"]) == 1
+    finally:
+        conn.close()
+
+
+def test_the_page_batches_stay_under_one_writes_limit(repo: Path) -> None:
+    paths, cfg = _setup(repo)
+    conn = open_db(paths, cfg)
+    try:
+        for n in range(95):
+            queue.add(conn, url=f"https://x.test/{n}", company=f"Co{n}", title="Intern")
+        changes = queue.page_changes(conn, {})
+        assert [len(b) for b in changes["batches"]] == [40, 40, 17]  # 96 rows, the hunt/list merge in the last
+        assert "ifVersion" not in changes["batches"][-1][-1]  # no version known: the first write of hunt/list
+        try:
+            queue.page_sent({}, changes["batches"][0], [1])
+        except ValueError as e:
+            assert "1 version(s) for 40 op(s)" in str(e)
+        else:
+            raise AssertionError("a short versions list must be refused")
+    finally:
+        conn.close()

@@ -1,4 +1,5 @@
 <title>Job Hunt Queue</title>
+<meta name="claude:search" content="A private tracker of job postings in a job search, grouped by what each one is waiting on: needs attention, apply manually, ready to submit, skipped. Each row shows the company, role, location and why it is waiting, with the latest session note and inbox to-dos above. Works like a task board or application tracker, in light and dark themes.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -305,19 +306,30 @@ li.row { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; padding:
       return;
     }
     var timer = setTimeout(function () { notice("The list can't be reached yet; it will appear when the connection returns."); }, 10000);
-    // the whole list is one record, written by each job hunt session: {rows, inbox, note, updated_at}
+    // each posting is its own record in hunt_rows (one per posting, so a session sends only the ones that changed);
+    // hunt/list holds the note, the inbox to-dos and the time. A list from before the change kept every row in
+    // hunt/list's rows: shown until hunt_rows has records (Vatsal, 2026-12-11: the whole list got too big to send)
+    var listRows = [], docRows = [];
+    function pick() { rows = docRows.length ? docRows.slice() : listRows.slice(); }
+    function stopped(err) {
+      clearTimeout(timer);
+      notice("The list stopped updating (" + err.code + "). Reload the page to try again.");
+    }
     db.doc("hunt/list").onSnapshot(function (snap) {
       var body = snap.exists ? snap.data() : null;
-      rows = body && Array.isArray(body.rows) ? body.rows.slice() : [];
+      listRows = body && Array.isArray(body.rows) ? body.rows : [];
       todos = body && Array.isArray(body.inbox) ? body.inbox.slice() : [];
       meta = body ? { note: body.note, updated_at: body.updated_at } : null;
       loaded = true;
       if (!snap.metadata.fromCache) { clearTimeout(timer); notice(""); }
+      pick();
       render();
-    }, function (err) {
-      clearTimeout(timer);
-      notice("The list stopped updating (" + err.code + "). Reload the page to try again.");
-    });
+    }, stopped);
+    db.collection("hunt_rows").onSnapshot(function (snap) {
+      docRows = snap.docs.map(function (d) { return d.data(); });
+      pick();
+      render();
+    }, stopped);
   }
 
   render();
