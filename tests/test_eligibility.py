@@ -88,6 +88,14 @@ def levels(e: Eligibility) -> dict[str, str]:
     "US Work Authorization is required at time of application for this role. This role will not be providing OPT "
     "support.",
     "We do not offer CPT/OPT sponsorship for this internship.",
+    # Wellmark's Associate Enterprise Cloud Engineer, 2026-12-12: the list follows a not-considering sentence
+    "At this time, Wellmark is not considering applicants for this position that require any type of immigration "
+    "sponsorship (additional work authorization or permanent work authorization) now or in the future to work in the "
+    "United States. This includes, but IS NOT LIMITED TO: F1-OPT, F1-CPT, H-1B, TN, L-1, J-1, etc.",
+    # Oracle's Intern Conversion - Application Software Engineer, 2026-12-12
+    "Oracle is not in a position now, nor in the future, to offer US immigration sponsorship for this role which "
+    "includes, but is not limited to, support of H-1B, TN, O-1, green card or F-1 e.g. OPT, CPT, I-20, Training "
+    "Plans/Evaluations",
 ])
 def test_named_visa_exclusions_block(text: str) -> None:
     e = check(text)
@@ -731,8 +739,11 @@ def test_a_clearance_label_naming_ts_sci_blocks() -> None:  # GRVTY, 2026-12-08
 def test_a_posting_in_another_country_is_blocked() -> None:  # GE Aerospace, 2026-11-17: "Remote, Germany"
     ge = check("This is a remote position open only to candidates who live in Germany.", location="Remote, Germany")
     assert ge.blocked and levels(ge)["outside_us"] == "blocker"
+    asana = check("Join our Summer 2027 Engineering Internship Program.", location="Vancouver, BC")  # 2026-12-12
+    assert asana.blocked and levels(asana)["outside_us"] == "blocker"
+    assert any("Canada" in f.message for f in asana.flags if f.id == "outside_us")
     for place in ("Remote", "Boston, MA (New England)", "Albuquerque, New Mexico", "Poland, OH", "Remote - US or Canada",
-                  "Toronto, Canada; New York, NY, United States"):
+                  "Toronto, Canada; New York, NY, United States", "Vancouver, WA", "Toronto, ON; Seattle, WA"):
         assert "outside_us" not in levels(check("Build data tools.", location=place)), place
 
 

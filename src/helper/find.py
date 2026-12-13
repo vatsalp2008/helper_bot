@@ -39,6 +39,9 @@ FIELD = re.compile(r"(?i)software|developer|programmer|\bdata\b|analytics|machin
                    # autonomy teams write the software that drives or flies (Neros's "Autonomy Intern", 2026-11-22)
                    r"\bautonom(y|ous)\b|"
                    r"forward deployed|solutions? engineer|"
+                   # a title that is only "Engineering Internship" (Genius Sports' "Summer Engineering Internship 2027",
+                   # a software internship, 2026-12-13); another discipline named in it is still blocked
+                   r"^\W*(?:(?:summer|fall|spring|winter)\s+)?(?:20\d\d\s+)?engineering\s+intern(?:ship)?s?\b|"
                    # Vatsal, 2026-11-17: "i have a wide range of roles, i can do supply chain as well"
                    r"supply chain|operations analyst|business analyst|product analyst|"
                    # product management: 17 of his sent applications are PM roles; First Resonance's "Product

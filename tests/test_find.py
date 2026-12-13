@@ -22,6 +22,10 @@ def test_only_early_career_tech_roles_in_the_us() -> None:
     assert wanted("Machine Learning Engineer I", "")  # no location shown: kept for the eligibility check
     assert not wanted("Senior Software Engineer", "New York, NY")
     assert not wanted("Mechanical Engineering Intern", "Boston, MA")
+    assert wanted("Summer Engineering Internship 2027", "New York, New York, United States")  # Genius Sports
+    assert wanted("Engineering Intern", "NYC")
+    assert not wanted("Civil Engineering Intern", "Boston, MA")
+    assert not wanted("Process Engineering Intern", "Austin, TX")
     assert not wanted("[2027] Data Scientist - PhD Intern", "San Mateo, CA")
     assert not wanted("Software Engineer Intern", "Toronto, ON, Canada")
     assert not wanted("Software Engineer (Platform Team)", "Palo Alto, CA")  # not early career

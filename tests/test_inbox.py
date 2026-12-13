@@ -232,6 +232,11 @@ def test_company_names_match_without_inc_or_punctuation() -> None:
     assert inbox.companies_in("Update from Capital One Recruiting", index) == {"capital one"}
     assert inbox.companies_in("", index, {"email", "capitalone"}) == {"capital one"}
     assert inbox.companies_in("Tradedesk fans", index) == set()
+    # Arch, 2026-12-12: "Arch Workday <archgroup@myworkday.com>" names Arch U.S. MI Services by its short first word
+    arch = {"arch u s mi services": ["row"], "visa technology and operations": ["row"]}
+    assert inbox.companies_in("Arch Workday", arch, {"myworkday", "archgroup"}) == {"arch u s mi services"}
+    assert inbox.companies_in("Arch Workday", arch, {"myworkday", "dexcom"}) == set()
+    assert inbox.companies_in("Visa questions", arch, {"greenhouse", "acme"}) == set()
 
 
 def test_html_only_mail_is_read_as_text() -> None:

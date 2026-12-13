@@ -294,6 +294,13 @@ def companies_in(text: str, index: dict[str, list[sqlite3.Row]], labels: Any = (
             continue
         if key.replace(" ", "") in labels or (key not in _GENERIC and f" {key} " in hay):
             found.add(key)
+            continue
+        # "Arch Workday <archgroup@myworkday.com>" for Arch U.S. MI Services (2026-12-12): a first word too short to
+        # count alone ("arch") counts when the sender's own address starts with it too
+        first = key.split()[0]
+        if (" " in key and len(first) >= 3 and first not in _GENERIC | _PLATFORMS and f" {first} " in hay
+                and any(label.startswith(first) for label in labels)):
+            found.add(key)
     return found
 
 

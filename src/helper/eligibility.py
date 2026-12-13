@@ -183,6 +183,11 @@ _EXCLUSION_RES = [
                rf"\b(?:immigration|visa)(?:[- ]related)?\s+(?:support|sponsorship|assistance)\b[^\n(]{{0,30}}?\(\s*"
                rf"(?:i\.e\.|e\.g\.)?[,\s]*[^\n)]{{0,60}}?\b{_VISA}\b"
                rf"(?![^\n]{{0,40}}?\b(?:welcome|are eligible|is eligible|encouraged|available|offered|provided)\b)"),
+    # "Oracle is not in a position now, nor in the future, to offer US immigration sponsorship for this role which
+    # includes, but is not limited to, support of H-1B, TN, O-1, green card or F-1 e.g. OPT, CPT, I-20" (Oracle,
+    # 2026-12-12)
+    re.compile(rf"(?i)\bnot in a position\b[^.\n]{{0,40}}?\bto (?:offer|provide|support)\b[^.\n]{{0,60}}?\bsponsorship\b"
+               rf"[^.\n]{{0,40}}?\b(?:includ\w*|such as|incl\.|e\.g\.)[^.\n]{{0,80}}?\b{_VISA}\b"),
     # "This role will not be providing OPT support." (AstraZeneca, 2026-12-10): the support it won't give is CPT/OPT itself
     re.compile(rf"(?i)\b(?:will not|won't|cannot|can't|do not|does not|is not|not able to|unable to)\s+(?:be\s+)?"
                rf"(?:provid(?:e|ing)|offer(?:ing)?|giv(?:e|ing))\s+(?:any\s+)?{_VISA}(?:\s*/\s*{_VISA})*\s+"
@@ -196,7 +201,11 @@ _SPONSORSHIP_WITHHELD_RE = re.compile(
     r"|\b(?:will not|won't|cannot|can't|do not|does not|not able to|unable to)\s+(?:offer|provide|support|sponsor)\b"
     r"[^.\n]{0,40}?\b(?:sponsorship|visas?)\b|\bno (?:work |employment )?(?:visa |immigration )?sponsorship\b"
     # "Please note that this position is not eligible for visa sponsorship now or in the future." (AmFam, 2026-12-08)
-    r"|\bnot eligible for (?:work |employment )?(?:visa |immigration )?sponsorship\b")
+    r"|\bnot eligible for (?:work |employment )?(?:visa |immigration )?sponsorship\b"
+    # "Wellmark is not considering applicants for this position that require any type of immigration sponsorship ...
+    # now or in the future" (Wellmark, 2026-12-12), followed by "This includes, but IS NOT LIMITED TO: F1-OPT, F1-CPT"
+    r"|\bnot (?:considering|accepting|hiring)\s+(?:applicants|candidates|individuals)\b[^.\n]{0,60}?\b(?:requir|need)\w*"
+    r"\b[^.\n]{0,60}?\bsponsorship\b")
 _INCLUDES_VISA_RE = re.compile(
     # "This includes H-1B sponsorship, as well as any candidates currently requiring or anticipated to require OPT,
     # CPT, or STEM OPT extension sponsorship." (AmFam, 2026-12-08)
@@ -368,6 +377,8 @@ _FOREIGN_COUNTRY_RE = re.compile(
     r"|(?<!New )Mexico|Brazil|Argentina|Colombia|Chile|Costa Rica|Philippines|Malaysia|Taiwan|South Korea|Korea"
     r"|Vietnam|Indonesia|Thailand|United Arab Emirates|UAE|Saudi Arabia|Egypt|South Africa|Nigeria|Kenya)\b"
 )
+# A Canadian office named only by its province code ("Vancouver, BC": Asana, 2026-12-12)
+_CANADA_PROVINCE_RE = re.compile(r",\s*(?:AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)\b")
 _US_PLACE_RE = re.compile(
     r"(?i)\b(?:united states|u\.s\.a?\.?|usa|us|north america|the americas)\b"
     r"|(?-i:,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC"
@@ -1033,8 +1044,9 @@ def check_eligibility(
     remote = bool(location and _REMOTE_RE.search(location)) or (
         bool(_REMOTE_RE.search(text)) and not _NOT_REMOTE_RE.search(text) and not _ONSITE_RE.search(text))
     abroad = location and _FOREIGN_COUNTRY_RE.search(location)
-    if abroad and not _US_PLACE_RE.search(location):
-        flag("outside_us", "blocker", f"It's based in {abroad.group(0)}, outside the U.S.", [_quote(location)])
+    country = abroad.group(0) if abroad else ("Canada" if location and _CANADA_PROVINCE_RE.search(location) else None)
+    if country and not _US_PLACE_RE.search(location):
+        flag("outside_us", "blocker", f"It's based in {country}, outside the U.S.", [_quote(location)])
     elif location and not remote and not _SEATTLE_RE.search(location):
         place = re.sub(r"\s*\([^)]*\)", "", location).strip() or location
         if in_semester:  # Vatsal, 2026-11-17: he can relocate, so a far-away office never skips a posting
