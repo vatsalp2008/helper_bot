@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from .config import Paths
 from .tracker import queue
@@ -121,16 +121,52 @@ def find_command(paths: Paths, cfg: Any, hours: float, limit: int, check: bool =
     return find.summary(found, sources, hours, rel(paths, path))
 
 
+def _same_posting(a: str, b: str) -> bool:
+    """Two links to one posting: the same link once tracking is gone, or one that adds the job id its path already
+    names (asana.com/jobs/apply/8443370 and ...?gh_jid=8443370: Asana, 2026-12-13)."""
+    from .ats import normalize_url
+
+    na, nb = normalize_url(a) or "", normalize_url(b) or ""
+    if na == nb:
+        return bool(na)
+    pa, _, qa = na.partition("?")
+    pb, _, qb = nb.partition("?")
+    if pa != pb or (qa and qb):
+        return False
+    ids = {part.partition("=")[2] for part in (qa or qb).split("&")}
+    return bool(ids & set(pa.split("/")))
+
+
+_FETCHABLE = {"greenhouse", "lever", "ashby", "workday", "smartrecruiters", "icims"}  # read over HTTP, no browser
+
+
+def _fetched(url: str) -> dict[str, Any]:
+    """A posting's details read from its site, for a link neither the latest find nor any run has (Genius Sports,
+    2026-12-13). Sites read only through a browser window, and postings that can't be read, stay "?"."""
+    import requests
+
+    from .adapters import adapter_for
+    from .errors import HelperError
+
+    try:
+        adapter = adapter_for(url, "resume")
+        if adapter.__name__.rsplit(".", 1)[-1] not in _FETCHABLE:
+            return {}
+        job = adapter.fetch_job(url)
+    except (HelperError, requests.RequestException):
+        return {}
+    return {"company": job.company, "title": job.role_title, "location": job.location, "ats": job.ats,
+            "source": job.ats, "job_id": job.job_id}
+
+
 def _run_for(paths: Paths, url: str) -> Optional[tuple[str, dict[str, Any], Optional[int]]]:
     """The newest run started for this posting link: its id, its job.json and its application id."""
-    from .ats import clean_url
-
     for job_file in sorted(paths.runs.glob("*/job.json"), reverse=True):
         try:
             job = json.loads(job_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if url in {clean_url(u) for u in (job.get("url"), job.get("apply_url")) if u}:
+        if any(_same_posting(url, u) for u in (job.get("url"), job.get("apply_url")) if u):
             state_file = job_file.parent / "state.json"
             try:
                 app_id = json.loads(state_file.read_text(encoding="utf-8")).get("application_id")
@@ -140,8 +176,10 @@ def _run_for(paths: Paths, url: str) -> Optional[tuple[str, dict[str, Any], Opti
     return None
 
 
-def add(paths: Paths, cfg: Any, urls: list[str], *, status: str = "queued", reason: Optional[str] = None) -> list[str]:
-    """Put postings on the list, with their details from the latest `helper find` when it has them."""
+def add(paths: Paths, cfg: Any, urls: list[str], *, status: str = "queued", reason: Optional[str] = None,
+        fetch: Callable[[str], dict[str, Any]] = _fetched) -> list[str]:
+    """Put postings on the list, with their details from the latest `helper find`, else from the posting's run, else
+    from the posting's own site."""
     from .ats import clean_url
 
     meta: dict[str, dict[str, Any]] = {}
@@ -153,12 +191,19 @@ def add(paths: Paths, cfg: Any, urls: list[str], *, status: str = "queued", reas
         for raw in urls:
             url = clean_url(raw)
             c = meta.get(url, {})
+            run = None if c else _run_for(paths, url)
+            listed = queue.find(conn, url)
+            if not c and run is None and (listed is None or "?" in (listed["company"], listed["title"])):
+                c = fetch(url)
             new = queue.add(conn, url=url, company=c.get("company") or "?", title=c.get("title") or "?",
                             location=c.get("location"), ats=c.get("ats"), source=c.get("source"),
                             posted_at=c.get("posted_at"), job_id=c.get("job_id"), status=status, reason=reason)
             if new is None and status != "queued":
                 queue.set_status(conn, url, status, reason)
-            if not c and (run := _run_for(paths, url)) is not None:
+            if new is None and c:  # already listed by its link alone ("?"): it takes the details now
+                queue.fill_details(conn, url, company=c.get("company"), title=c.get("title"),
+                                   location=c.get("location"), ats=c.get("ats"), job_id=c.get("job_id"))
+            if run is not None:
                 # a link listed after its run started stayed "?" (Moderna, Veeva, SAP, 2026-11-23)
                 run_id, job, app_id = run
                 queue.fill_details(conn, url, company=job.get("company"), title=job.get("role_title"),

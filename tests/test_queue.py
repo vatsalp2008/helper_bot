@@ -92,7 +92,7 @@ def test_marking_applied_and_resume_only_runs(repo: Path) -> None:
 def test_a_link_listed_without_details_takes_its_runs_details(repo: Path) -> None:  # Akuna, Disney, 2026-11-18
     paths, cfg = _setup(repo)
     link = "https://akunacapital.com/careers/job/8018853/?gh_jid=8018853"
-    hunt.add(paths, cfg, [link])
+    hunt.add(paths, cfg, [link], fetch=lambda url: {})  # its site couldn't be read
     assert (_row(paths, cfg, link)["company"], _row(paths, cfg, link)["title"]) == ("?", "?")
     (paths.runs / "r5").mkdir(parents=True)
     (paths.runs / "r5" / "job.json").write_text(json.dumps({
@@ -122,6 +122,74 @@ def test_a_link_listed_after_its_run_started_takes_its_runs_details(repo: Path) 
     row = _row(paths, cfg, link)
     assert (row["company"], row["title"], row["run_id"], row["application_id"]) == (
         "Example Co", "Data Analyst", "r7", 42)
+
+
+def test_a_link_without_the_job_id_query_takes_its_runs_details(repo: Path) -> None:  # Asana, 2026-12-13
+    paths, cfg = _setup(repo)
+    (paths.runs / "r8").mkdir(parents=True)
+    (paths.runs / "r8" / "job.json").write_text(json.dumps({
+        "url": "https://asana.com/jobs/apply/8443370?gh_jid=8443370", "company": "Asana",
+        "role_title": "Software Engineer Intern", "location": "Vancouver, BC", "ats": "greenhouse",
+        "job_id": "8443370"}), encoding="utf-8")
+
+    def no_fetch(url: str) -> dict:
+        raise AssertionError("the run has the details")
+
+    link = "https://asana.com/jobs/apply/8443370"
+    hunt.add(paths, cfg, [link], status="skipped", reason="you skipped it", fetch=no_fetch)
+    row = _row(paths, cfg, link)
+    assert (row["company"], row["title"], row["location"], row["run_id"], row["status"]) == (
+        "Asana", "Software Engineer Intern", "Vancouver, BC", "r8", "skipped")
+
+
+def test_same_posting_needs_the_same_id() -> None:
+    same = hunt._same_posting
+    assert same("https://asana.com/jobs/apply/8443370", "https://asana.com/jobs/apply/8443370?gh_jid=8443370")
+    assert same("https://www.example.com/jobs/1/", "http://example.com/jobs/1?utm_source=x")
+    # a careers page that lists many postings by their ids isn't any one of them
+    assert not same("https://example.com/careers", "https://example.com/careers?gh_jid=8443370")
+    assert not same("https://example.com/careers?gh_jid=1", "https://example.com/careers?gh_jid=2")
+    assert not same("https://asana.com/jobs/apply/8443370", "https://asana.com/jobs/apply/8443371?gh_jid=8443371")
+
+
+def test_a_link_with_no_run_reads_its_details_from_the_site(repo: Path) -> None:  # Genius Sports, 2026-12-13
+    paths, cfg = _setup(repo)
+    link = "https://job-boards.greenhouse.io/geniussports/jobs/7777777"
+    asked: list[str] = []
+
+    def fetch(url: str) -> dict:
+        asked.append(url)
+        return {"company": "Genius Sports", "title": "Summer Engineering Internship", "location": "London",
+                "ats": "greenhouse", "source": "greenhouse", "job_id": "7777777"}
+
+    hunt.add(paths, cfg, [link + "?gh_src=abc"], status="skipped", reason="wants 2028 graduates", fetch=fetch)
+    row = _row(paths, cfg, link)
+    assert asked == [link]
+    assert (row["company"], row["title"], row["job_id"], row["status"]) == (
+        "Genius Sports", "Summer Engineering Internship", "7777777", "skipped")
+    # a link already listed with its details isn't read again
+    hunt.add(paths, cfg, [URL], fetch=fetch)
+    assert asked == [link]
+
+
+def test_only_sites_read_without_a_browser_are_fetched(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import helper.adapters as adapters
+    from helper.adapters import generic, greenhouse
+    from helper.errors import NeedsUser
+
+    def browser_only(url: str, purpose: str = "apply"):  # type: ignore[no-untyped-def]
+        return generic
+
+    monkeypatch.setattr(adapters, "adapter_for", browser_only)
+    monkeypatch.setattr(generic, "fetch_job", lambda url: (_ for _ in ()).throw(AssertionError("no browser")))
+    assert hunt._fetched("https://careers.example.com/job/1") == {}
+
+    def closed(url: str):  # type: ignore[no-untyped-def]
+        raise NeedsUser("This posting is closed.")
+
+    monkeypatch.setattr(adapters, "adapter_for", lambda url, purpose="apply": greenhouse)
+    monkeypatch.setattr(greenhouse, "fetch_job", closed)
+    assert hunt._fetched("https://job-boards.greenhouse.io/x/jobs/1") == {}
 
 
 def test_marking_applied_finds_a_posting_listed_by_its_run_only(repo: Path) -> None:
