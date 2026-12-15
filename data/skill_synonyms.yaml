@@ -1284,3 +1284,90 @@ synonyms:
       - "already approved: Data Cleaning, Data Transformation, Data Wrangling"
     approved: true
     note: 'Added 2026-12-11 for The Port Authority of NY & NJ''s Summer Intern, Data Analysis & Performance Reporting (Desired Qualifications "Background in data processing and statistical modeling"). Cleaning and transforming data in his own pipelines.'
+
+  - term: User Experience
+    evidence:
+      - "transitlens: accessibility-first design for transit riders: WCAG 2.1 AA compliance from the start (TalkBack, 4.5:1 contrast, switch access, icon-based onboarding), a 10-pattern haptic vibration language with TTS, and an accessibility-aware router that avoids stairs, steep grades and elevator-required paths"
+      - "wardrobe: SwiftUI declarative views combined with UIKit-based interactive animations and gesture-driven transitions for outfit browsing flows; an on-device closet scanner behind an 85% reduction in manual tagging effort"
+      - "nutritrack: glassmorphism UI, real-time nutritional dashboard, category filtering, responsive design and micro-interactions"
+      - "pnwer: a dashboard where a user picks a sector and a jurisdiction on a map; visual identity redesigned at the client's request"
+      - "already approved: Web UI Design; Accessibility is in the master text"
+    approved: true
+    note: 'Added 2026-12-14 for T-Mobile''s Associate Product Manager, REQ368870 (Knowledge, Skills and Abilities "User Experience (UX) (Required)"). UX design decisions in apps he built himself; no formal UX research, usability testing or design-system work, which stay gaps.'
+
+  - term: Conversational Design
+    evidence:
+      - "echocoach: designed a real-time coaching conversation loop (OpenAI Whisper speech-to-text, ElevenLabs text-to-speech, an LLM), with fallback-first logic and retry handling so a failed transcription or rate-limited call degraded gracefully instead of breaking the conversation mid-sentence"
+      - "echocoach: a persistent weakness graph (Cognee) routing each new session toward topics the user had struggled with; two system prompt variants compared on Relevance, Actionability, Tone and Conciseness with an LLM-as-judge harness"
+      - "already approved: Prompt Design; prompt engineering is in the Skills section"
+    approved: true
+    note: Added 2026-12-14 for Crocs' Applied AI Intern ("Experience (academic, personal, or internship) with one or more of LLMs, prompt engineering, agent frameworks, conversational design, RAG, or workflow automation"). The conversation flow, prompts and failure handling of his own voice AI coach; no conversation design work on a commercial chatbot platform.
+
+  - term: Agent Frameworks
+    evidence:
+      - "swarm: LangGraph.js orchestrator for specialized AI agents (Bees) in isolated browser sandboxes with human review gates"
+      - "forum: Fishkin's Deliberative Polling protocol as a LangGraph node graph of demographically-grounded AI agents"
+      - "ai_agent_discovery: semantic search via LangChain; multi-agent workflow orchestration via n8n"
+      - "already in the Skills section: LangChain, LangGraph, Multi-agent systems"
+    approved: true
+    note: Added 2026-12-14 for Crocs' Applied AI Intern (same line as Conversational Design). LangChain, LangGraph and LangGraph.js in his own projects; the posting's platforms (AgentForce, Microsoft Copilot Studio, Atlassian Rovo Dev) stay gaps.
+
+  - term: LLM APIs
+    evidence:
+      - "afterglow: a Refine with Claude feature: strokes pass through an edge API (Cloudflare Workers + Hono) to a Claude vision model, which returns schema-validated SVG path data"
+      - "echocoach: an LLM-as-judge evaluation harness that used the Claude API as an automated judge; fallback-first logic and retry handling around every external LLM and voice API call"
+      - "already in the Skills section: Claude API, Gemini API"
+    approved: true
+    note: 'Added 2026-12-14 for Toll Brothers'' 2027 Internship Program: Software Engineering Intern (Preferred "Experience with LLM APIs, agent frameworks, or MCP"). The Claude API in his own projects; no OpenAI LLM API work is claimed.'
+
+  - term: Automated Testing
+    evidence:
+      - "chef: added 4 RSpec tests, each verified to fail against stock main and pass with the fix, run automatically in CI across 13 unit-spec jobs (rake spec:unit, 10,939 examples)"
+      - "afterglow: full CI pipeline with Vitest unit tests and Playwright end-to-end tests using fixture-injected camera input"
+      - "spiceai: fixed the LIMIT wrong-results bug with 2 regression tests; all fixes validated against the full test suite (2,299 tests passing)"
+      - "already approved: Test Automation, Unit Testing, Regression Testing, Software Testing"
+    approved: true
+    note: Added 2026-12-14 for Foot Locker's Technology, iOS Mobile Engineering - Intern (Preferred "automated testing, CI/CD, Agile, performance analytics or observability"). Tests he wrote that run in CI; no XCTest or mobile UI test suites are claimed.
+
+  - term: Sensor Fusion
+    evidence:
+      - "perceptnet: multi-modal perception fusing RGB camera + LiDAR for real-time 3D detection, classification and multi-object tracking (YOLO v8 + FPN camera branch and PointPillars LiDAR branch, fused via extrinsic calibration and an MLP fusion head); <8% mAP drop under LiDAR dropout"
+      - "perceptnet: AB3DMOT tracker (3D Kalman filter + Hungarian algorithm) with persistent track IDs over the fused detections"
+      - "already approved: Sensor Processing"
+    approved: true
+    note: Added 2026-12-14 for RTX's Software Engineering Co-op (Fall/Spring 2027) ("Implement and support AI-assisted onboard features such as intelligent sensor fusion, anomaly detection, and autonomous control logic"). PerceptNet's camera and LiDAR fusion; no IMU, GPS, radar or avionics sensor fusion is claimed.
+
+  - term: Intelligent Automation
+    evidence:
+      - "swarm: asynchronous, parallel AI agent platform whose specialized agents (Bees) run tasks in isolated browser sandboxes with human review gates (<$5 per 12-agent task)"
+      - "ai_agent_discovery: multi-agent workflow orchestration via n8n for automated data collection on 100+ AI agents"
+      - "themanager: 7-agent AI pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turning specs into executable code"
+      - "already approved: AI Automation, Workflow Automation"
+    approved: true
+    note: 'Added 2026-12-14 for Synopsys''s AI Engineering Summer 2027 Internship (Preferred "exposure to AI agents/agentic AI, intelligent automation, and AI-enabled workflows"). The posting''s name for the approved AI Automation; automation built from AI agents and LLM pipelines in his own projects, no RPA platform (UiPath and the like), which would stay a gap.'
+
+  - term: Data Flow Diagrams
+    evidence:
+      - "themanager: 4 auto-derived flow diagrams (Architecture, Dataflow, Lifecycle, Reasoning) computed live, zero manual maintenance"
+      - "pnwer: wrote the team's technical documentation, including a decision log of 28 architecture and design tradeoffs and a setup guide"
+    approved: true
+    note: 'Added 2026-12-14 for Global Partners'' IT Retail L2 Support Intern ("Review and update documentation on data flow and systems integration diagrams"). theManager''s auto-derived Dataflow diagram, kept current from the code; no Visio diagrams are claimed.'
+
+  - term: AI Frameworks
+    evidence:
+      - "ai_agent_discovery: semantic search via LangChain with local Ollama embeddings and ChromaDB vector storage"
+      - "swarm: LangGraph.js orchestrator for specialized AI agents (Bees) in isolated browser sandboxes"
+      - "kalini_ml: predictive classification with TensorFlow and Scikit-learn"
+      - "echocoach: LoRA fine-tuned a small open-source LLM; integrated OpenAI Whisper, ElevenLabs and an LLM into a real-time coaching loop"
+      - "already in the Skills section: TensorFlow, PyTorch, LangChain, LangGraph; already approved: Agent Frameworks"
+    approved: true
+    note: Added 2026-12-14 for Foot Locker's Technology, GenAI & Automation - Intern ("Familiarity with AI frameworks"). AI and ML frameworks used in his own projects and internship.
+
+  - term: AI Modeling
+    evidence:
+      - "kalini_ml: predictive classification with TensorFlow and Scikit-learn (85% accuracy, 5+ algorithms)"
+      - "f1_analytics: trained XGBoost/TensorFlow models: 73% podium accuracy, 3.2s MAE on lap times"
+      - "echocoach: LoRA fine-tuned a small open-source LLM and ran it through the same eval harness"
+      - "already approved: Predictive Modeling, Statistical Modeling, Large Language Models"
+    approved: true
+    note: 'Added 2026-12-14 for Carnival''s Casino Marketing Analytics & AI Automation Intern ("Foundational knowledge of or exposure to SQL, Power BI, Python, and AI modeling"). Machine learning models and an LLM fine-tune from his own projects and internship.'

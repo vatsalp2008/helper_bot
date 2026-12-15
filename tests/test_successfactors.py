@@ -116,6 +116,29 @@ def test_the_passcode_email_is_matched_to_this_company_only() -> None:
                 "Your one-time password is 48291375.", now - 3600)
     assert mailcodes.match(old, req) is None
     assert "successfactors" in mailcodes.KINDS
+    # Crocs' says only "OTP", from its own domain (2026-12-14)
+    crocs = _mail("Recruitment Department <noreply@mockco.example>", "Welcome to Mockco Careers - Your OTP",
+                  "Hello Alex Example , Please use the below OTP to log into your account with Mockco Careers. "
+                  "OTP 482913 Thank you, Global Talent Acquisition Team", now + 20)
+    assert mailcodes.match(crocs, req) == "482913"
+    # "otp" inside another word isn't the code's name
+    shop = _mail("Mockco Careers <noreply@mockco.example>", "Your hotpot order", "Order 482913 ships soon.", now + 20)
+    assert mailcodes.match(shop, req) is None
+    # NetJets' names the company only in SuccessFactors' X-SuccessFactors-Sender header (2026-12-14)
+    plain = EmailMessage()
+    plain["From"] = "Talent Acquisition Notification <system@successfactors.com>"
+    plain["Subject"] = "One-Time Password for Candidate Account Verification"
+    plain["Date"] = datetime.fromtimestamp(now + 1, tz=timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
+    plain.set_content("Hello, Your passcode for account verification is 573920 Enter this passcode on the Career "
+                      "Opportunities Create Account page to verify your account.")
+    assert mailcodes.match(plain.as_bytes(), req) is None  # no company named anywhere: not this window's
+    plain["X-SuccessFactors-Sender"] = "mockco"
+    assert mailcodes.match(plain.as_bytes(), req) == "573920"
+    assert mailcodes.match(plain.as_bytes(), mailcodes.Request("successfactors", now, "career4.successfactors.com",
+                                                               "Othercorp")) is None
+    del plain["X-SuccessFactors-Sender"]
+    plain["X-SuccessFactors-Sender"] = "mockcoinc"
+    assert mailcodes.match(plain.as_bytes(), req) == "573920"
 
 
 # --------------------------------------------------------------------------- the flow in a browser
@@ -428,3 +451,86 @@ def test_documents_already_attached_are_not_uploaded_again(page: Any) -> None:
     assert attached == {"resume": True, "cover": True}
     assert docs("Upload a Resume", "Attach a Cover Letter") == {"resume": False, "cover": False}
     assert docs("Example_Resume.pdf (12/08/2026)", "Attach a Cover Letter") == {"resume": True, "cover": False}
+
+
+def test_a_password_rule_asking_for_more_characters_takes_the_long_password() -> None:  # NetJets, 2026-12-14
+    from helper.adapters.workday import Credentials as LongCredentials
+
+    noted: list[bool] = []
+    creds = LongCredentials("alex@mockmail.test", "short-pw-11", long_password="a-longer-password-16",
+                            note_long=lambda: noted.append(True))
+    rules = ("Password must be at least 13 characters long. Password must not be longer than 25 characters. "
+             "Password must contain at least one upper case and one lower case letter.")
+    assert sf._password_for(creds, rules) == ("a-longer-password-16", True)
+    assert sf._password_for(creds, "Password must be at least 8 characters long.") == ("short-pw-11", False)
+    assert sf._password_for(creds, "Password must not be longer than 10 characters.") == ("short-pw-11", False)
+    assert sf._password_for(creds, "Password must be at least 13 characters. Password must not be longer than 15 "
+                                   "characters.") == ("short-pw-11", False)  # the long one doesn't fit either
+    creds.uses_long = True  # an account made with the long one signs in with it
+    assert sf._password_for(creds) == ("a-longer-password-16", True)
+    assert sf._password_for(LOGIN, rules) == (LOGIN.password, False)  # no long password to offer
+
+
+def test_a_create_form_that_requires_a_phone_gets_the_us_code_and_number(page: Any) -> None:  # NetJets, 2026-12-14
+    page.set_content("<form><label>Country/Region Code: *</label><select id='fbclc_ituCode'><option>- Select -</option>"
+                     "<option>United Kingdom (+44)</option><option>United States (+1)</option>"
+                     "<option>Uruguay (+598)</option></select><label>Phone Number: *</label>"
+                     "<input id='fbclc_phoneNumber'></form>")
+    sf._fill_phone(page, "+1 206-555-0100")
+    assert page.eval_on_selector("#fbclc_ituCode", "s => s.options[s.selectedIndex].text") == "United States (+1)"
+    assert page.input_value("#fbclc_phoneNumber") == "2065550100"
+    page.set_content("<select id='fbclc_ituCode'><option>- Select -</option><option>United States (+1)</option>"
+                     "</select><input id='fbclc_phoneNumber'>")
+    sf._fill_phone(page, "+44 20 7946 0000")  # not a US number: left for him
+    assert page.input_value("#fbclc_phoneNumber") == ""
+
+
+def test_an_apply_button_that_opens_a_menu_takes_its_apply_now_option(page: Any, tmp_path: Path) -> None:
+    # Capgemini's "Apply now" opens a menu: "Apply Now", or "Start applying with LinkedIn" (2026-12-14)
+    body = ("<body><h1>Junior Engineer</h1><div class='btn-group'><button class='dropdown-toggle' onclick=\""
+            "document.getElementById('m').style.display='block'\">Apply now</button><ul id='m' style='display:none'>"
+            "<li><a role='menuitem' href='#' id='applyOption-top-manual' onclick=\"location.href="
+            "'https://career8.successfactors.com/career?company=capmock'; return false;\">Apply Now</a></li>"
+            "<li><a role='menuitem' href='#' id='applyOption-top-linkedin' onclick=\"document.title='linkedin'; "
+            "return false;\">Start applying with LinkedIn</a></li></ul></div></body>")
+    page.route("https://careers.capmock.example/**", lambda route: route.fulfill(status=200, content_type="text/html",
+                                                                                body=body))
+    page.goto("https://careers.capmock.example/job/New-York-Junior-Engineer/1466/?ats=successfactors")
+    said: list[str] = []
+    assert sf._posting(page, flow(said, _files(tmp_path))) is True
+    assert page.url.startswith("https://career8.successfactors.com/career?company=capmock")
+    assert not said
+
+
+def test_a_quick_apply_page_gets_its_account_fields_and_is_left_to_vatsal(page: Any, tmp_path: Path) -> None:
+    # Capgemini's Quick Apply: the account, the documents and the questions on one page sent by Apply (2026-12-14)
+    page.goto(SF_HOME)
+    page.set_content("<body><h2>Create an Account</h2><input id='fbclc_userName'><input id='fbclc_emailConf'>"
+                     "<input id='fbclc_pwd' type='password'><input id='fbclc_pwdConf' type='password'>"
+                     "<input id='fbclc_fName'><input id='fbclc_lName'><p>Upload your resume</p><input id='q1'>"
+                     "<button type='submit' id='fbqa_apply' onclick=\"document.title='applied'; return false;\">Apply"
+                     "</button></body>")
+    said: list[str] = []
+    out = sf.FlowResult()
+    sf._create(page, flow(said, _files(tmp_path)), out)
+    assert page.locator("#fbclc_userName").input_value() == "alex@mockmail.test"
+    assert page.locator("#fbclc_fName").input_value() == "Alex"
+    assert page.title() != "applied"  # helper never clicks Quick Apply's Apply
+    assert any("Quick Apply" in s and "click Apply yourself" in s for s in said)
+    assert out.account != "created"  # nothing was made: the next run doesn't sign in to an account that isn't there
+
+
+def test_a_new_account_whose_passcode_never_came_is_not_noted(page: Any, tmp_path: Path) -> None:
+    # Crocs (2026-12-14): noted at Create, its code never came, and the next window's sign-in was refused
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => localStorage.clear()")
+    said: list[str] = []
+    noted: list[str] = []
+    ctx = flow(said, pdf, code=None)  # type: ignore[arg-type]
+    ctx.on_account = noted.append
+    page.goto(POSTING)
+    result = sf.run_flow(page, ctx)
+    assert "create" in _recorded(page)
+    assert any("No passcode email came" in s for s in said)
+    assert result.account != "created" and noted == []

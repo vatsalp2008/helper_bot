@@ -209,7 +209,7 @@ helper reads a site's emailed code or account link from Gmail itself (`src/helpe
   - Oracle: the sender's tenant matches the careers host (egup.fa.sender ↔ egup.fa...oraclecloud.com), or the email names the company.
   - Greenhouse: the company is named in the subject.
   - Workday: the link's host is the window's own host.
-  - SuccessFactors: the sender is successfactors.com or sapsf.com and the sender's name or the email names the company, or the sender is the company's own domain (Grainger's comes from noreply@grainger.com, 2026-12-04).
+  - SuccessFactors: the sender is successfactors.com or sapsf.com and the sender's name, the email or its `X-SuccessFactors-Sender` header names the company (NetJets' names it only there, 2026-12-14), or the sender is the company's own domain (Grainger's comes from noreply@grainger.com, 2026-12-04).
 - **Once, quietly:** each code is used once, only on the page that asked. It's never printed, logged, saved or shown to Claude.
 - **Fallback:** if no email comes within 4 minutes, or a second code page appears, the window waits for Vatsal as before.
 - **Greenhouse after the code:** Greenhouse says "resubmit" after the code, so helper clicks Submit once more (Vatsal, 2026-11-27; the one exception to rule 10, only for Greenhouse's code). It does so even when the held first click sent no request (Vatsal, 2026-11-30: "after u put the code, u can submit urself. u dont need me to submit"). When a code expired in a window, Vatsal may ask for a fresh fill of that run; the held click was never sent, so that refill submits and enters the new code the same way.

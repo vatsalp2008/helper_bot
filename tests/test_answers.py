@@ -994,6 +994,9 @@ def test_a_phone_type_list_without_mobile_gets_personal_primary() -> None:  # BM
                                                     "Personal Secondary"]))
     assert answer.value == "Personal Primary"
     assert one(q("Phone Device Type", "select", ["Home", "Mobile", "Work"])).value == "Mobile"
+    # Freddie Mac, 2026-12-14
+    assert one(q("Phone Device Type", "select", ["Cellular", "Corporate Cellular", "Phone"])).value == "Cellular"
+    assert one(q("Phone Device Type", "select", ["Cellphone", "Fax", "Landline"])).value == "Cellphone"  # Tyson
 
 
 def test_the_county_comes_from_the_profile_address() -> None:  # Great American's Workday, 2026-11-18

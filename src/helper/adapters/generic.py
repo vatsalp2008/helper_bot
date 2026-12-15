@@ -321,6 +321,19 @@ def job_posting_ld(blocks: list[str]) -> Optional[Scan]:
     return None
 
 
+def without_label(title: str) -> str:
+    """A heading that carries its field label: SuccessFactors career sites show "Title:  Software Engineering Intern
+    (NJUS)" (NetJets, 2026-12-14)."""
+    return re.sub(r"(?i)^\s*(?:job\s+)?title\s*:\s*", "", title or "")
+
+
+def labelled_title(text: str) -> str:
+    """The role on a page that lists it under a "Job Title" label line: Avature's "General Information" block reads
+    "Job Title\nAI Engineering Summer 2027 Internship" while its h1 is only the employer (Synopsys, 2026-12-14)."""
+    m = re.search(r"(?im)^[ \t]*job[ \t]+title[ \t]*:?[ \t]*\n[ \t]*(\S[^\n]{2,150}?)[ \t]*$", text or "")
+    return m.group(1) if m else ""
+
+
 def comeet_title(title: str, company: str) -> tuple[str, str]:
     """Comeet's pages are titled "Job opportunity: <role> at <employer>", and its site name is Comeet's own."""
     m = re.match(r"(?i)^\s*job opportunity:\s*(.+?)\s+at\s+([^@]+?)\s*$", title or "")
@@ -428,6 +441,17 @@ def as_spelled(name: str, text: str) -> str:
     return max(sorted(set(found)), key=found.count) if found else name.title()
 
 
+def label_employer(label: str, text: str) -> str:
+    """The employer a career site's host names, without the site's own words: careers-crocsinc.jobs.hr.cloud.sap is
+    Crocs, not "Careers Crocsinc" (2026-12-14). A glued "inc" goes when the posting names the bare brand."""
+    label = re.sub(r"^(?:careers?|jobs)\s+(?=\S{3})|\s+(?:careers?|jobs)$", "", label)
+    bare = re.sub(r"(?<=\w{3})(?:inc|llc|corp)$", "", label)
+    named = lambda n: re.search(rf"(?i)(?<![\w-]){re.escape(n)}(?![\w-])", text or "")  # noqa: E731
+    if bare != label and named(bare) and not named(label):
+        label = bare
+    return as_spelled(label, text)
+
+
 def ukg_employer(homepage: str, text: str) -> str:
     """UKG Pro job boards (recruiting.ultipro.com/<tenant>/...) name the employer only by their footer link to its own
     site (CAS: www.cas.org/careers; Melaleuca: melaleucajobs.com, 2026-11-20): the site's name, as the description
@@ -510,11 +534,11 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
               footer: foot, homepage: (document.querySelector('.copyright a[href]') || {}).href || '',
               jv: t(document.querySelector('.jv-header'))};
     }""")
-    title = data["h1"] or data["ogtitle"] or data["title"]
+    title = without_label(data["h1"] or data["ogtitle"] or data["title"])
     host = (urlparse(page.url).hostname or "").removeprefix("www.").removeprefix("careers.").removeprefix("jobs.")
     label = host.split(".")[0].replace("-", " ") if host else ""
     label = re.sub(r"^lifeat(?=[a-z0-9]{3})", "", label)  # lifeattiktok.com is TikTok's own site (2026-12-04)
-    company = site_employer(data["site"] or "") or (as_spelled(label, data.get("text") or "") if label else "")
+    company = site_employer(data["site"] or "") or (label_employer(label, data.get("text") or "") if label else "")
     if _GENERIC_SITE_NAME.match(company) or "oraclecloud" in host:
         # Oracle's "Candidate Experience site" is no employer (Fortinet, 2026-11-16): use the copyright line
         owner = copyright_owner(data.get("footer") or "")
@@ -528,6 +552,12 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
     if host.endswith("jobvite.com"):  # Jobvite is the hiring site: its h1 is "McKinstry Careers" (2026-12-04)
         title, company = jobvite_title(data, title, company)
     company = shout_to_title(company)  # "MEYER DISTRIBUTING" on Paylocity (2026-11-30)
+    if not title.strip() or " ".join(title.split()).lower() == " ".join(company.split()).lower():
+        title = labelled_title(data["text"]) or title  # Avature's h1 is the employer (Synopsys, 2026-12-14)
+    if re.fullmatch(r"(?i)\s*job\s+(?:description|details)\s*", title):
+        # Taleo's heading is "Job Description"; the role follows it: "Job Description - <role> (260007U1)" (MassDOT)
+        m = re.search(r"(?im)^[ \t]*job[ \t]+description[ \t]+-[ \t]+(\S[^\n]*?)[ \t]+\(\w+\)[ \t]*$", data["text"])
+        title = m.group(1) if m else title
     text = data["text"].strip()
     try:
         ld = job_posting_ld(page.evaluate(_LD_JS))

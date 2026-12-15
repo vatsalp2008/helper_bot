@@ -141,6 +141,18 @@ def _own_domain(company: str, domain: str) -> bool:
     return bool(bare) and bool({f for f in forms if len(f) >= 2} & names)
 
 
+def _sf_tenant(company: str, tenant: str) -> bool:
+    """SuccessFactors names the company's site in its X-SuccessFactors-Sender header: "netjets" on NetJets' passcode
+    email, sent as "Talent Acquisition Notification" with the company named nowhere else (2026-12-14: the window
+    waited for a code that had come). "crocsinc" names Crocs too."""
+    from .inbox import company_keys
+
+    squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())  # noqa: E731
+    bare = squash(tenant)
+    names = {n for n in {squash(company or "")} | {squash(k) for k in company_keys(company or "")} if len(n) >= 3}
+    return len(bare) >= 3 and any(bare == n or bare.startswith(n) for n in names)
+
+
 def match(raw: bytes, req: Request) -> Optional[str]:
     """The code (Oracle, Greenhouse, SuccessFactors) or the link (Workday) in this email, if it's the one this page
     asked for."""
@@ -186,12 +198,15 @@ def match(raw: bytes, req: Request) -> Optional[str]:
         own = _own_domain(req.company, domain)
         if not re.search(r"(?:^|\.)(successfactors|sapsf)\.(com|eu)$", domain) and not own:
             return None
-        if not re.search(r"(?i)one[- ]time password|pass ?code|verification code", f"{subject} {text}"):
+        # Crocs' says only "OTP": "Please use the below OTP to log into your account with Crocs Careers. OTP 123456",
+        # from "Recruitment Department" at crocs.com (2026-12-14: the window waited for a code that had come)
+        words = r"(?i:one[- ]time password|pass ?code|verification code)|\bOTP\b"
+        if not re.search(words, f"{subject} {text}"):
             return None
-        if req.company and not (own or _names(req.company, f"{name} {subject} {text}") or _initials(req.company, name)):
+        if req.company and not (own or _names(req.company, f"{name} {subject} {text}") or _initials(req.company, name)
+                                or _sf_tenant(req.company, str(msg.get("X-SuccessFactors-Sender", "") or ""))):
             return None
-        m = re.search(r"(?i)(?:one[- ]time password|pass ?code|verification code)[\s\S]{0,200}?(?<!\d)(\d{6,8})(?!\d)",
-                      text)
+        m = re.search(rf"(?:{words})[\s\S]{{0,200}}?(?<!\d)(\d{{6,8}})(?!\d)", text)
         return m.group(1) if m else None
     if req.kind == "workday":
         if not re.search(r"(?i)verify|activate|confirm", subject):

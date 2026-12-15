@@ -1026,6 +1026,54 @@ def test_jobvite_and_lifeattiktok_pages_name_the_employer_and_the_role(browser: 
                                  "Jobvite") == ("Data Intern", "Acme")
 
 
+def test_a_heading_with_its_field_label_reads_as_the_role() -> None:  # NetJets on SuccessFactors, 2026-12-14
+    from helper.adapters.generic import without_label
+
+    assert without_label("Title:  Software Engineering Intern (NJUS)") == "Software Engineering Intern (NJUS)"
+    assert without_label("Job Title: Data Analyst") == "Data Analyst"
+    assert without_label("Title IX Coordinator") == "Title IX Coordinator"
+    assert without_label("Software Engineer, Title: Platform") == "Software Engineer, Title: Platform"
+
+
+def test_an_avature_page_whose_heading_is_the_employer_reads_the_job_title_line(browser: Any) -> None:  # 2026-12-14
+    # Synopsys's Avature page was read as role "Synopsys": its h1 is the employer, the role sits under "Job Title"
+    from helper.adapters.generic import labelled_title
+
+    body = ('<html><head><title>Synopsys</title></head><body><h1>Synopsys</h1><main><h3>General Information</h3>'
+            '<div>Job Title </div><div>AI Engineering Summer 2027 Internship</div><div>Job ID </div><div>20050</div>'
+            + "<p>Synopsys builds silicon design tools for Synopsys customers.</p>" * 6 + "</main></body></html>")
+    page = browser.new_page()
+    page.route("https://synopsys.avature.net/**", lambda route: route.fulfill(status=200, content_type="text/html",
+                                                                            body=body))
+    page.goto("https://synopsys.avature.net/careers/JobDetail/20050")
+    title, company, _ = generic.read_posting(page)
+    assert (title, company) == ("AI Engineering Summer 2027 Internship", "Synopsys")
+    page.close()
+    assert labelled_title("General Information\nJob Title:\n  Data Analyst Intern  \nJob ID\n7") == "Data Analyst Intern"
+    assert labelled_title("Your job title will be Analyst") == ""
+    # Taleo's heading is "Job Description"; the role follows it with the requisition number (MassDOT, 2026-12-14)
+    taleo = ('<html><head><title>Job Description</title></head><body><h1>Job Description</h1><main>'
+             '<div>Job Description - IT Application Business Analyst Developer Intern Summer 2027 (260007U1)</div>'
+             + "<p>MassDOT builds AI applications for MassDOT staff.</p>" * 6 + "</main></body></html>")
+    page = browser.new_page()
+    page.route("https://massanf.taleo.net/**", lambda route: route.fulfill(status=200, content_type="text/html",
+                                                                         body=taleo))
+    page.goto("https://massanf.taleo.net/careersection/ex/jobdetail.ftl?job=260007U1")
+    title, _, _ = generic.read_posting(page)
+    assert title == "IT Application Business Analyst Developer Intern Summer 2027"
+    page.close()
+
+
+def test_a_career_site_host_names_the_employer_without_the_sites_own_words() -> None:  # Crocs on SuccessFactors
+    from helper.adapters.generic import label_employer
+
+    text = "At Crocs, Inc. we make comfort. Crocs is hiring an Applied AI Intern."
+    assert label_employer("careers crocsinc", text) == "Crocs"
+    assert label_employer("acme careers", "Acme builds rockets.") == "Acme"
+    assert label_employer("zinc", "Zinc makes batteries.") == "Zinc"  # too short to lose an "inc"
+    assert label_employer("careers", "") == "Careers"  # nothing else to name
+
+
 def test_comeet_titles_name_the_employer_and_capitals_read_as_names() -> None:  # VAST Data, Meyer, 2026-11-30
     from helper.adapters.generic import comeet_title, shout_to_title
 

@@ -1045,9 +1045,32 @@ def test_opt_listed_with_h1b_after_a_without_sponsorship_rule_blocks() -> None: 
     assert "visa_excluded" not in levels(authorized)
 
 
+def test_no_sponsorship_for_student_visas_regardless_of_cpt_or_opt_blocks() -> None:  # Bloom Energy, 2026-12-14
+    bloom = check("Visa Sponsorship. Bloom Energy is unable to provide VISA sponsorship to interns or new grad hires on an "
+                  "F-1, J-1 or other visa for this position, regardless of CPT or OPT status.",
+                  title="Procurement Data Analyst Intern")
+    assert bloom.blocked and levels(bloom)["visa_excluded"] == "blocker"
+    # "regardless" about something else leaves a plain no-sponsorship warning
+    other = check("We are unable to sponsor visas for this role, regardless of location. Students on OPT are welcome.")
+    assert "visa_excluded" not in levels(other)
+
+
 def test_grad_dates_and_a_start_named_by_two_days_are_read() -> None:  # Boston Scientific, 2026-12-08
     bsc = check("* Current rising junior (grad dates between Dec 2027 - May 2029) * Working towards a Bachelors degree "
                 "in Computer Science, Software or Computer Engineering. * Must be able to start internship on May 17th "
                 "or 24th, 2027 and work for 12 weeks", title="Software Engineer Intern")
     assert (bsc.season, bsc.season_year) == ("summer", 2027)
     assert bsc.grad_date == "December 2027"
+
+
+def test_program_dates_late_in_the_posting_and_a_stale_season_year() -> None:  # Foot Locker, 2026-12-14
+    filler = "Interns build real features with the mobile team and learn from mentors. " * 70
+    ios = check(f"About the Internship Program. {filler}\nProgram Logistics\n- Program duration: June 7 - August 13, "
+                "2027\n- Program length: 10 weeks", title="Technology, IOS Mobile Engineering - Intern")
+    assert (ios.season, ios.season_year) == ("summer", 2027)
+    assert ios.grad_date == "December 2027"
+    # a leftover "Summer 2022" in the company blurb isn't this program's term
+    genai = check(f"Foot Locker wears cool kicks to work every day! Internships are available for Summer 2022. {filler}"
+                  "\n- Program duration: June 7 - August 13, 2027", title="Technology, GenAI & Automation - Intern")
+    assert (genai.season, genai.season_year) == ("summer", 2027)
+    assert genai.grad_date == "December 2027"

@@ -143,6 +143,22 @@ def went_down(addresses: list[str]) -> bool:
     return any("/wday/drs/outage" in (a or "") for a in addresses)
 
 
+# Workday's own outage page, also at the posting's address (Entegris, 2026-12-14: "Workday is currently unavailable.
+# We are experiencing a service interruption." after helper's one refresh of a blank page)
+_DOWN = re.compile(r"workday is currently unavailable|experiencing a service interruption", re.IGNORECASE)
+
+
+def shows_outage(page: Any) -> bool:
+    """Workday's outage page is in the window (its address, or its words where the posting should be)."""
+    if went_down([getattr(page, "url", "")]):
+        return True
+    try:
+        shown = page.get_by_text(_DOWN)
+        return bool(shown.count() and shown.first.is_visible())
+    except Exception:
+        return False
+
+
 def posting_gone(page: Any) -> Optional[str]:
     """The site's words when the posting has been taken down, else None. Only asked off the application's pages."""
     try:

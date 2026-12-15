@@ -188,6 +188,11 @@ _EXCLUSION_RES = [
     # 2026-12-12)
     re.compile(rf"(?i)\bnot in a position\b[^.\n]{{0,40}}?\bto (?:offer|provide|support)\b[^.\n]{{0,60}}?\bsponsorship\b"
                rf"[^.\n]{{0,40}}?\b(?:includ\w*|such as|incl\.|e\.g\.)[^.\n]{{0,80}}?\b{_VISA}\b"),
+    # "Bloom Energy is unable to provide VISA sponsorship to interns or new grad hires on an F-1, J-1 or other visa for
+    # this position, regardless of CPT or OPT status." (Bloom Energy, 2026-12-14): student visa holders are out, whatever
+    # their CPT or OPT
+    re.compile(rf"(?i)\b(?:will not|won't|cannot|can't|do not|does not|not able to|unable to)\b[^.\n]{{0,80}}?"
+               rf"\bsponsor\w*\b[^.\n]{{0,140}}?\bregardless of\b[^.\n]{{0,20}}?\b{_VISA}\b"),
     # "This role will not be providing OPT support." (AstraZeneca, 2026-12-10): the support it won't give is CPT/OPT itself
     re.compile(rf"(?i)\b(?:will not|won't|cannot|can't|do not|does not|is not|not able to|unable to)\s+(?:be\s+)?"
                rf"(?:provid(?:e|ing)|offer(?:ing)?|giv(?:e|ing))\s+(?:any\s+)?{_VISA}(?:\s*/\s*{_VISA})*\s+"
@@ -754,7 +759,7 @@ def _season(title: str, text: str, today: Optional[date] = None) -> tuple[Option
             raw = m.group(1)
             return season, int(raw) + 2000 if len(raw) == 2 else int(raw)
         if season == "summer":
-            for r in _MONTH_RANGE_RE.finditer(text[:4000]):
+            for r in _MONTH_RANGE_RE.finditer(text[:_DATES_SPAN]):
                 if _month_number(r.group(1)) in (5, 6) and _month_number(r.group(3)) in (7, 8, 9):
                     return season, int(r.group(4))
         if today is not None:
@@ -763,8 +768,26 @@ def _season(title: str, text: str, today: Optional[date] = None) -> tuple[Option
     return found
 
 
+# how far into a posting its program dates are read: Foot Locker's "Program duration: June 7 - August 13, 2027" sits
+# 4,654 characters in, after the role and qualifications (2026-12-14)
+_DATES_SPAN = 8000
+
+
+def _without_stale_seasons(source: str, today: Optional[date]) -> str:
+    """The text with seasons of past years blanked: a leftover "Internships are available for Summer 2022" in Foot
+    Locker's 2027 posting made the term Summer 2022 (2026-12-14)."""
+    if today is None:
+        return source
+
+    def year_of(raw: str) -> int:
+        raw = raw.lstrip("'")
+        return int(raw) + 2000 if len(raw) == 2 else int(raw)
+    source = _SEASON_RE.sub(lambda m: " " * len(m.group(0)) if year_of(m.group(2)) < today.year else m.group(0), source)
+    return _YEAR_SEASON_RE.sub(lambda m: " " * len(m.group(0)) if int(m.group(1)) < today.year else m.group(0), source)
+
+
 def _season_named(title: str, text: str, today: Optional[date] = None) -> tuple[Optional[str], Optional[int]]:
-    for is_text, source in ((False, title), (True, text[:1500])):
+    for is_text, source in ((False, title), (True, _without_stale_seasons(text[:1500], today))):
         m = _term_mention(source, _SEASON_RE, is_text)
         if m:
             raw = m.group(2).lstrip("'")
@@ -778,7 +801,7 @@ def _season_named(title: str, text: str, today: Optional[date] = None) -> tuple[
     if m:  # "Machine Learning Engineer - Summer Intern 2027" (Kensho)
         return m.group(1).lower().replace("autumn", "fall"), int(m.group(2))
     # "June 7th, 2027 through August 13th, 2027" names no season, but it's a summer (Constellation, 2026-11-18)
-    for m in _MONTH_RANGE_RE.finditer(text[:4000]):
+    for m in _MONTH_RANGE_RE.finditer(text[:_DATES_SPAN]):
         start, end = _month_number(m.group(1)), _month_number(m.group(3))
         if start in (5, 6) and end in (7, 8, 9):
             return "summer", int(m.group(4))

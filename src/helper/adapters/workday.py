@@ -299,6 +299,7 @@ class FlowResult:
     # dropped "Negotiable", 2026-12-01), so the page's next pass plans them as number boxes
     numeric: set[str] = field(default_factory=set)
     closed: Optional[str] = None  # the site's words when the posting has been taken down
+    down: bool = False  # Workday's outage page showed: nothing filled, a later session fills it (Entegris, 2026-12-14)
 
 
 def find_form(page: Any, timeout_ms: int = 20000) -> Optional[Any]:
@@ -407,6 +408,10 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
                 ctx.say("Workday's page stayed blank; helper refreshes it once.")
                 page.reload(wait_until="domcontentloaded")
                 continue
+            if lost > LOST_LIMIT and wp.shows_outage(page):
+                ctx.say("Workday is down: its 'currently unavailable' page shows where the posting should be.")
+                out.down = True
+                return out
             if lost > LOST_LIMIT:
                 ctx.say("helper can't find Workday's application pages here. Fill the application in the window "
                         "yourself; helper still watches for your submit and logs it.")

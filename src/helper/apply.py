@@ -884,7 +884,7 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
             from_email=mailcodes.fetcher(paths, job.company, say),
             on_account=lambda kind: _note_account(paths, job),
             applicant={"first": profile.tier1.first_name or "", "last": profile.tier1.last_name or "",
-                       "country": profile.tier1.address.country or ""},
+                       "country": profile.tier1.address.country or "", "phone": profile.tier1.phone or ""},
             wait_seconds=wait * 60,
             poll_seconds=poll_seconds,
         )
@@ -907,6 +907,8 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
         write_json(folder / "fill_log.json", [vars(r) for r in result.results])
         if getattr(result, "closed", None):  # nothing to fill or send: the window closes now, not after a day
             return _posting_closed(paths, cfg, state, result.closed, result.results)
+        if getattr(result, "down", False) and not any(r.ok for r in result.results):
+            return _site_down(paths, cfg, state, "Workday is down (its 'currently unavailable' page)")
         _record_status(paths, cfg, state, "filled")
         set_step(state, "fill", "done", f"{sum(r.ok for r in result.results)} field(s) filled"
                                         + ("; stopped on the Review page" if result.reached_review else ""))
@@ -1213,10 +1215,16 @@ def _credentials(paths: Paths, ats: str, job: Optional[Job] = None) -> Optional[
         email, password = env_value(paths, "ICIMS_EMAIL"), env_value(paths, "ICIMS_PASSWORD")
         return Credentials(email, password, env_value(paths, "ICIMS_USERNAME")) if email and password else None
     if ats == "successfactors":  # the application login, as on Workday (Vatsal, 2026-12-03)
-        from .adapters.icims import Credentials
+        from .adapters.workday import Credentials as LongCredentials
 
         email, password = env_value(paths, "WORKDAY_EMAIL"), env_value(paths, "WORKDAY_PASSWORD")
-        return Credentials(email, password) if email and password else None
+        if not (email and password):
+            return None
+        # NetJets (2026-12-14) wants 13 to 25 characters: the long password, remembered per account like Workday's
+        key = _sf_account_key(job) if job else None  # "successfactors:<site>", apart from Workday's keys
+        return LongCredentials(email, password, long_password=env_value(paths, "APPLICATION_PASSWORD_LONG"),
+                               uses_long=bool(key and key in _long_password_accounts(paths)),
+                               note_long=(lambda: _note_long_password(paths, key)) if key else None)
     if ats == "oracle":  # Oracle asks only for the application email, then emails Vatsal a code (no password)
         from .adapters.icims import Credentials
 
@@ -1435,8 +1443,12 @@ def _wait_out_captcha(page: Any, wait: float, poll: float) -> bool:
 # application. Please try again." (Lever's check on TRI, 2026-11-17). That's a clear "not sent", not an unclear result.
 # Ashby's spam check says "We couldn't submit your application. Your application submission was flagged as possible
 # spam" (Benchling, 2026-11-23): refused outright too, so another click in the same window won't help.
+# Workable's says "We couldn't process your request. Please access the application from a different browser and try
+# again." (Infleqtion, 2026-12-14): the banner stayed up, a later click showed no new error, and the run was logged
+# submitted_unverified and put in Notion though nothing was sent.
 _SUBMIT_REJECTED_RE = re.compile(
     r"(?i)\berror (verifying|submitting|processing) your application\b"
+    r"|\b(access|open) the application (from|in|with) (a )?different browser\b"
     r"|\byour application (could not|couldn't|was not|wasn't) (be )?(submitted|sent|processed|received)\b"
     r"|\b(unable|failed) to submit your application\b"
     r"|\b(we )?(could not|couldn't|were unable to) submit your application\b"

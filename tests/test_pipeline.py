@@ -48,6 +48,23 @@ def start(repo: Path) -> str:
     return run_id
 
 
+def test_resume_from_a_link_takes_the_given_role_and_location(ready: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # MassDOT's Taleo page was read as role "Job Description" and --role was ignored with a link (2026-12-14)
+    from helper import apply as apply_mod
+    from helper.models import Job
+
+    jd = (FIXTURES / "jd_backend_intern.txt").read_text(encoding="utf-8")
+    page = Job(url="https://massanf.taleo.net/careersection/ex/jobdetail.ftl?job=1", ats="taleo", company="Massanf",
+               role_title="Job Description", description_text=jd, source="browser", fetched_at="2026-12-14T00:00:00")
+    monkeypatch.setattr(apply_mod, "fetch_job", lambda url, purpose="apply": page)
+    result = runner.invoke(app, ["resume", page.url, "--company", "MassDOT", "--role", "IT Developer Intern",
+                                 "--location", "Boston, MA"])
+    assert result.exit_code == EXIT_WAITING_FOR_CLAUDE, result.output
+    (run_id,) = [p.name for p in (ready / "runs").iterdir()]
+    job = json.loads((ready / "runs" / run_id / "job.json").read_text(encoding="utf-8"))
+    assert (job["company"], job["role_title"], job["location"]) == ("MassDOT", "IT Developer Intern", "Boston, MA")
+
+
 def test_resume_writes_the_handoff_and_waits(ready: Path) -> None:
     run_id = start(ready)
     folder = ready / "runs" / run_id

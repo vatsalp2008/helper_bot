@@ -1227,8 +1227,10 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value(t1.phone, "profile phone")
     if key == "phone_type":
         # BMO's Workday lists only Business/Personal Primary/Secondary (2026-11-18): his mobile is his personal primary
-        return Value("Mobile", "your phone is a mobile", aliases=("mobile", "cell", "cell phone", "mobile phone"),
-                     candidates=("Mobile", "Cell", "Personal Primary", "Personal", "Home"))
+        # Freddie Mac's lists Cellular / Corporate Cellular / Phone; Tyson's Cellphone / Fax / Landline (2026-12-14)
+        return Value("Mobile", "your phone is a mobile", aliases=("mobile", "cell", "cell phone", "mobile phone",
+                                                                  "cellular", "cellphone"),
+                     candidates=("Mobile", "Cell", "Cellular", "Cellphone", "Personal Primary", "Personal", "Home"))
     if key == "phone_country_code":
         us = (t1.phone or "").replace(" ", "").startswith("+1")
         return Value("United States of America (+1)" if us else None, "profile phone", aliases=("+1", "united states"))

@@ -1249,6 +1249,23 @@ def test_a_blank_page_is_refreshed_once_before_it_is_handed_over(browser: Any, t
     page.close()
 
 
+def test_workdays_outage_page_after_the_refresh_ends_the_flow_as_down(browser: Any, tmp_path: Path,
+                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    # Entegris (2026-12-14): the page stayed blank, helper refreshed it, and Workday's "currently unavailable" page
+    # came up at the posting's own address; helper said it couldn't find the application pages and waited a day
+    monkeypatch.setattr(wd, "LOST_LIMIT", 2)
+    said: list[str] = []
+    html = tmp_path / "outage.html"  # a file, so helper's refresh shows the same page again
+    html.write_text("<header>workday</header><main><h2>Workday is currently unavailable.</h2><p>We are experiencing "
+                    "a service interruption. Your service will be restored as quickly as possible.</p></main>")
+    page = browser.new_page()
+    page.goto(f"file://{html}")
+    result = wd.run_flow(page, flow_context(tmp_path, say=said.append))
+    assert result.down and not result.closed and not result.reached_review
+    assert said[-1] == "Workday is down: its 'currently unavailable' page shows where the posting should be."
+    page.close()
+
+
 def test_degree_choices_with_a_note_in_brackets() -> None:  # HPE, 2026-11-18: the required Degree stayed empty
     hpe = ["Other (other type of degree or diploma)", "High School or GED (±11 years of education)",
            "Associates (±13 years of education)", "Bachelors (±16 years of education)",

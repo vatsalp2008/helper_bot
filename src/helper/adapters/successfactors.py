@@ -267,6 +267,10 @@ def _posting(page: Any, ctx: FlowContext) -> bool:
         return _hand_over(page, ctx, "click Apply on the posting in the window.") != "timeout"
     link.click(timeout=15000)
     page.wait_for_timeout(1500)
+    manual = _visible(page, "a[id^='applyOption-'][id$='-manual']")
+    if manual:  # Capgemini's "Apply now" opens a menu: "Apply Now", or "Start applying with LinkedIn" (never; 2026-12-14)
+        manual[0].click(timeout=15000)
+        page.wait_for_timeout(1500)
     if len(page.context.pages) > pages:  # opened in a new tab: helper keeps working in its own window
         new = page.context.pages[-1]
         url = new.url
@@ -304,7 +308,7 @@ def _sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
                                      "carries on when the page moves.") != "timeout"
     out.done.add("sign in")
     before = signature(page)
-    if not (_type_secret(page, "#username", creds.email) and _type_secret(page, "#password", creds.password)):
+    if not (_type_secret(page, "#username", creds.email) and _type_secret(page, "#password", _password_for(creds)[0])):
         return _hand_over(page, ctx, "sign in to SuccessFactors in the window.") != "timeout"
     buttons = _visible(page, "button:has-text('Sign In'), input[type=submit][value*='Sign']")
     if not buttons:
@@ -339,6 +343,42 @@ def _his_create(page: Any, ctx: FlowContext, out: FlowResult, message: str) -> b
     return True
 
 
+_MIN_PASSWORD_RE = re.compile(r"(?i)password must be at least (\d+) characters")
+_MAX_PASSWORD_RE = re.compile(r"(?i)password must not be longer than (\d+) characters")
+
+
+def _password_for(creds: Any, rules: str = "") -> tuple[str, bool]:
+    """(password, is the long one). The application password, or the long one (APPLICATION_PASSWORD_LONG) for an
+    account made with it or a form whose rules ask for more characters (NetJets, 2026-12-14: "at least 13")."""
+    long = getattr(creds, "long_password", None) or ""
+    if long and getattr(creds, "uses_long", False):
+        return long, True
+    low, high = _MIN_PASSWORD_RE.search(rules), _MAX_PASSWORD_RE.search(rules)
+    need, cap = int(low.group(1)) if low else 0, int(high.group(1)) if high else 10 ** 6
+    if len(creds.password) < need and long and need <= len(long) <= cap:
+        return long, True
+    return creds.password, False
+
+
+def _fill_phone(page: Any, phone: str) -> None:
+    """NetJets' Create an Account form requires a phone: its Country/Region Code list ("United States (+1)") and the
+    number (2026-12-14: helper left both empty and the account wasn't made). A US number only; otherwise his to fill."""
+    digits = re.sub(r"\D", "", phone or "")
+    if not (len(digits) == 11 and digits.startswith("1")) and len(digits) != 10:
+        return
+    root = page.main_frame
+    try:
+        if _visible(page, "#fbclc_ituCode"):
+            labels = root.locator("#fbclc_ituCode option").all_inner_texts()
+            us = next((t.strip() for t in labels if re.match(r"(?i)\s*United States\b.*\(\+1\)", t)), None)
+            if us:
+                root.locator("#fbclc_ituCode").select_option(label=us)
+        if _visible(page, "#fbclc_phoneNumber") and not root.locator("#fbclc_phoneNumber").input_value():
+            root.locator("#fbclc_phoneNumber").fill(digits[-10:])
+    except Exception:
+        pass
+
+
 def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     """SuccessFactors' Create an Account form with the application login (rule 8's exception, 2026-12-03)."""
     creds = ctx.credentials
@@ -348,8 +388,11 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     profile = ctx.applicant or {}
     for sel in ("#fbclc_userName", "#fbclc_emailConf"):
         _type_secret(page, sel, creds.email)
+    password, is_long = _password_for(creds, _text(page))
     for sel in ("#fbclc_pwd", "#fbclc_pwdConf"):
-        _type_secret(page, sel, creds.password)
+        _type_secret(page, sel, password)
+    if is_long and getattr(creds, "note_long", None):  # this site's account can only be the long one: sign in with it
+        creds.note_long()
     first, last = profile.get("first", ""), profile.get("last", "")
     if first and _visible(page, "#fbclc_fName"):
         root.locator("#fbclc_fName").fill(first)
@@ -361,6 +404,7 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
             root.locator("#fbclc_country").select_option(label=country)
     except Exception:
         pass
+    _fill_phone(page, profile.get("phone", ""))
     # who may see the profile: the widest choice (his keep_for_other_roles rule: yes to other roles)
     prefs = _visible(page, "input[name=fbclc_searPref]")
     if prefs:
@@ -369,6 +413,16 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     before = signature(page)
     button = _visible(page, "#fbclc_createAccountButton")
     if not button:
+        if _visible(page, "#fbqa_apply"):
+            # Quick Apply: the account, the documents and the questions on one page, all sent by its Apply (Capgemini,
+            # 2026-12-14). helper never clicks Apply here, and doesn't fill this layout's documents and questions yet.
+            # No account is noted: the page changing as he types isn't one made (a later run that finds it made is
+            # told "already exists" and signs in)
+            out.done.add("created")
+            return _hand_over(page, ctx, "this is SuccessFactors' one-page Quick Apply: the account fields are filled "
+                                         "in. Attach the resume and cover letter, answer the questions and click Apply "
+                                         "yourself (helper doesn't fill Quick Apply pages yet, and never clicks Apply "
+                                         "here).") != "timeout"
         return _his_create(page, ctx, out, "click Create Account in the window.")
     out.done.add("created")  # one attempt, whatever happens
     if checkbox_captcha(page):
@@ -397,9 +451,19 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         why = f" ({'; '.join(errors[:2])})" if errors else ""
         return _hand_over(page, ctx, f"SuccessFactors didn't create the account{why}. Finish it in the window; helper "
                                      "never retries it.") != "timeout"
+    if _stage(page) == "passcode":
+        # the account counts once its emailed passcode is taken: Crocs' was noted at Create, its code never came, and
+        # the next window's sign-in was refused, "Invalid email address or password" (2026-12-14)
+        out.done.add("code pending")
+        return True
+    _note_created(out, ctx)
+    return True
+
+
+def _note_created(out: FlowResult, ctx: FlowContext) -> None:
+    out.done.discard("code pending")
     out.account = "created"
     ctx.on_account("created")
-    return True
 
 
 def _accept_privacy(page: Any) -> None:
@@ -428,18 +492,24 @@ _CONTINUE_RE = re.compile(r"(?i)^\s*(continue|verify|submit|next)\s*$")
 def _passcode(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     """The one-time passcode SuccessFactors emails for a new account, read from Gmail and typed in (once a run; a
     second code page is Vatsal's)."""
+    def his(message: str) -> bool:  # he enters it; once the page moves, a new account is made
+        if _hand_over(page, ctx, message) == "timeout":
+            return False
+        if "code pending" in out.done:
+            _note_created(out, ctx)
+        return True
+
     if ctx.from_email is None or "emailed code" in out.done:
-        return _hand_over(page, ctx, "SuccessFactors emailed you a one-time passcode. Enter it in the window; helper "
-                                     "carries on when the page moves.") != "timeout"
+        return his("SuccessFactors emailed you a one-time passcode. Enter it in the window; helper carries on when the "
+                   "page moves.")
     out.done.add("emailed code")
     ctx.say("SuccessFactors emailed a one-time passcode; helper is reading it from Gmail (up to 4 minutes).")
     code = ctx.from_email("successfactors", time.time() - 300, urlparse(page.url).hostname or "")
     if not code:
         ctx.say("No passcode email came from this company's SuccessFactors site.")
-        return _hand_over(page, ctx, "enter the passcode SuccessFactors emailed you in the window.") != "timeout"
+        return his("enter the passcode SuccessFactors emailed you in the window.")
     if not mailcodes.enter_code(page.main_frame, code):
-        return _hand_over(page, ctx, "helper couldn't type the passcode into SuccessFactors' box; enter it in the "
-                                     "window.") != "timeout"
+        return his("helper couldn't type the passcode into SuccessFactors' box; enter it in the window.")
     before = signature(page)
     for b in _visible(page, "button, input[type=submit], input[type=button], a[role=button]"):
         try:
@@ -450,9 +520,10 @@ def _passcode(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
             b.click(timeout=10000)
             break
     if _moved(page, before) == "same" and _stage(page) == "passcode":
-        return _hand_over(page, ctx, "SuccessFactors still asks for the passcode after helper typed it in; finish it "
-                                     "in the window.") != "timeout"
+        return his("SuccessFactors still asks for the passcode after helper typed it in; finish it in the window.")
     ctx.say("helper typed in the passcode SuccessFactors emailed (read from Gmail, never shown), and it was taken.")
+    if "code pending" in out.done:
+        _note_created(out, ctx)
     return True
 
 

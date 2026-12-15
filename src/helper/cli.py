@@ -195,8 +195,8 @@ def resume(
         Optional[Path], typer.Option("--jd-file", exists=True, dir_okay=False, help="The job description as text.")
     ] = None,
     company: Annotated[Optional[str], typer.Option("--company", help="Company name (with a link: replaces the page's).")] = None,
-    role: Annotated[Optional[str], typer.Option("--role", help="Role title, short (it names the PDF).")] = None,
-    location: Annotated[Optional[str], typer.Option("--location", help="Job location, if known.")] = None,
+    role: Annotated[Optional[str], typer.Option("--role", help="Role title (with a link: replaces the page's).")] = None,
+    location: Annotated[Optional[str], typer.Option("--location", help="Job location (with a link: replaces the page's).")] = None,
     projects: Annotated[Optional[int], typer.Option("--projects", min=1, max=8, help="Projects on the resume.")] = None,
     include_experience: Annotated[
         Optional[list[str]], typer.Option("--include-experience", help="Add an off-by-default experience entry.")
@@ -219,6 +219,8 @@ def resume(
 
         cfg = load_config(paths)
         job = named_job(paths, cfg, fetch_job(url, purpose="resume"), url, company)  # --company, else the list's
+        given = {k: v for k, v in (("role_title", role), ("location", location)) if v}
+        job = job.model_copy(update=given) if given else job  # Taleo's heading read "Job Description" (2026-12-14)
         started = start_run(paths, cfg, job, command="resume", projects=projects, include_experience=include_experience,
                             grad_date=grad_date)
     else:

@@ -301,6 +301,12 @@ def test_a_submit_the_site_rejects_is_not_sent(monkeypatch) -> None:  # type: ig
     ashby = Page("We couldn't submit your application\nYour application submission was flagged as possible spam.")
     assert ap._submit_rejected(ashby)
     assert ap._submit_rejected(Page("Submission flagged as potential spam")) is not None
+    # Infleqtion's Workable, 2026-12-14: refused outright, and the banner stays up through later clicks
+    workable = Page("We couldn't process your request. Please access the application from a different browser and "
+                    "try again.\nSummer 2027 Software Engineering Intern")
+    assert ap._submit_rejected(workable)
+    assert ap._wait_for_submit(workable, Adapter(), {"value": True}, 5, 0.01) == "rejected"
+    assert ap._submit_rejected(Page("Try it in a different browser for the best experience.")) is None
 
 
 def test_page_messages_are_shortened_at_a_word() -> None:
