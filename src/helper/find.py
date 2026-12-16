@@ -108,8 +108,11 @@ NOT_US_PATH = re.compile(r"(?i)/job/(GB|UK|IN|IND|CN|CHN|DE|FR|IE|PL|SG|JP|IL|NL
 # Gender tags that German, Austrian, Swiss and French postings put in titles: "(m/f/d)", "(m/w/d)", "(H/F)"
 NOT_US_TITLE = re.compile(r"(?i)\((?:[mwfdhx]\s*/\s*){1,3}[mwfdhx]\)|\(all genders\)")
 # Errors that say nothing about the posting: it stays unchecked (not skipped) and the next search finds it again
+# Chromium's own network errors too: "Page.goto: net::ERR_INTERNET_DISCONNECTED" during an outage made MTA's and
+# Whisker's internships "ineligible" and kept them off later searches (2026-12-15)
 TRANSIENT = re.compile(r"(?i)couldn't reach|connection|ssl|timed? ?out|timeout|temporar|try again|too many requests"
-                       r"|\b429\b|\b50[0-4]\b")
+                       r"|\b429\b|\b50[0-4]\b|net::ERR_(?:INTERNET_DISCONNECTED|NETWORK_\w+|NAME_NOT_RESOLVED"
+                       r"|ADDRESS_UNREACHABLE|PROXY_\w+)")
 REUSED_AFTER_DAYS = 180  # a Greenhouse posting first published this long ago and refreshed today was reused (Octaura)
 WORKDAY_TERMS = ("intern", "new grad", "early career", "entry level", "university")  # ~5 searches a company site
 SMARTRECRUITERS_TERMS = ("intern", "graduate", "entry", "associate")

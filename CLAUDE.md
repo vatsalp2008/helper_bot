@@ -207,7 +207,7 @@ helper reads a site's emailed code or account link from Gmail itself (`src/helpe
   - Not iCIMS's codes, yet.
 - **Matching:** only an email that arrived after the page asked, from that site, for this company.
   - Oracle: the sender's tenant matches the careers host (egup.fa.sender ↔ egup.fa...oraclecloud.com), or the email names the company.
-  - Greenhouse: the company is named in the subject.
+  - Greenhouse: the company is named in the subject. Its code email doesn't name the job, so one window per company waits for its code at a time: helper takes the company's turn before its own Submit click (three Roblox windows took each other's codes, 2026-12-15).
   - Workday: the link's host is the window's own host.
   - SuccessFactors: the sender is successfactors.com or sapsf.com and the sender's name, the email or its `X-SuccessFactors-Sender` header names the company (NetJets' names it only there, 2026-12-14), or the sender is the company's own domain (Grainger's comes from noreply@grainger.com, 2026-12-04).
 - **Once, quietly:** each code is used once, only on the page that asked. It's never printed, logged, saved or shown to Claude.

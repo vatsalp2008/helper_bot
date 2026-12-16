@@ -340,6 +340,10 @@ def test_a_network_hiccup_leaves_a_posting_unchecked_not_skipped(  # Nelnet's SS
         assert queue.find(conn, closed.url)["status"] == "skipped"
     finally:
         conn.close()
+    # MTA and Whisker, 2026-12-15: an outage made a company page fail with Chromium's own error, not "couldn't reach"
+    assert find.TRANSIENT.search("Page.goto: net::ERR_INTERNET_DISCONNECTED at https://jobs.jobvite.com/x/job/1")
+    assert find.TRANSIENT.search("Page.goto: net::ERR_NAME_NOT_RESOLVED at https://example.invalid/")
+    assert not find.TRANSIENT.search("Workday says this posting no longer takes applications")
 
 
 def test_apply_manually_is_its_own_group(repo: Path) -> None:  # Vatsal, 2026-11-17: Boston Scientific

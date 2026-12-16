@@ -545,6 +545,11 @@ def test_a_site_named_for_a_division_takes_the_posting_s_own_employer_name() -> 
         == "Ralliant"
     assert oracle.fuller_employer("Vertiv Holdings", "Vertiv Holdings and More Vertiv Holdings") == "Vertiv Holdings"
     assert oracle.fuller_employer("Fortinet", "Fortinet is hiring.") == "Fortinet"
+    # Akamai, 2026-12-15: its Oracle site is "Akamai Career Site"; the tracker and Notion read that as the company
+    assert oracle._without_site_words("Akamai Career Site") == "Akamai"
+    assert oracle._without_site_words("Dell - Careers") == "Dell"
+    assert oracle._without_site_words("Careers") == "Careers"  # only site words: left as it is
+    assert oracle._without_site_words("Honeywell Aerospace") == "Honeywell Aerospace"
 
 
 def test_a_company_domain_and_a_lettered_job_id_are_oracle() -> None:  # Dell, 2026-11-23

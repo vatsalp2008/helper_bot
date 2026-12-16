@@ -914,6 +914,15 @@ def test_the_live_form_s_empty_required_fields_and_a_covering_cookie_banner(brow
     assert generic.submit(form) is False and page.evaluate("() => window.sent") is None
     assert generic.decline_cookies(page) and page.evaluate("() => window.cookies") == "declined"
     assert not generic.decline_cookies(page)  # nothing left to decline
+    # Akamai's Oracle site (2026-12-15): a "Your Cookie Choices" box with ACCEPT and DECLINE covered Next
+    page.set_content('<button id="next">Next</button><div tabindex="-1" class="cookie-consent-modal">'
+                     '<span role="document" id="cookieConsentMessage">Your Cookie Choices. We use cookies to ensure '
+                     'the fast, reliable and secure operation of this website.</span>'
+                     '<button onclick="window.cookies=\'accepted\'; this.parentNode.remove()">ACCEPT</button>'
+                     '<button onclick="window.cookies=\'declined\'; this.parentNode.remove()">DECLINE</button></div>')
+    assert generic.decline_cookies(page) and page.evaluate("() => window.cookies") == "declined"
+    page.set_content(_COVERED_FORM)
+    assert generic.decline_cookies(page)
     page.fill("#fn", "Alex")
     page.fill("#em", "alex@example.com")
     page.fill("#sal", "100000")

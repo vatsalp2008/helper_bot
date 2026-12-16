@@ -790,6 +790,12 @@ def test_a_june_to_august_date_range_is_a_summer_internship() -> None:  # Conste
     constellation = check("The internship runs from June 7th, 2027 through August 13th, 2027.",
                           title="2027 IT Development Intern - San Diego, CA")
     assert constellation.grad_date == "December 2027"  # a Summer 2027 internship: back at school after
+    # Akamai, 2026-12-15: the year comes first and the range reads "starts on ... and goes through ..."
+    akamai = check("Our 2027 12-week intern program starts on May 24th and goes through August 13th. Interns are paid "
+                   "through our managed service provider.", title="Intern - Product Management")
+    assert akamai.grad_date == "December 2027"
+    plan = check("Our 2027 hiring plan starts in May and runs through August for the team.", title="Software Engineer")
+    assert plan.grad_date == "May 2027"  # no internship named in the sentence
 
 
 def test_rising_senior_and_bachelors_enrollment_wording_is_noticed() -> None:  # Attain Partners, 2026-11-18

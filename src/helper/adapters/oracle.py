@@ -136,6 +136,16 @@ def fuller_employer(company: str, text: str) -> str:
     return f"{word} {name}" if n >= 2 and n * 2 >= mentions else company
 
 
+_SITE_WORDS_RE = re.compile(r"(?i)\s*[-|:]?\s*\b(?:careers?|jobs?)(?:\s+(?:site|page|portal))?\s*$")
+
+
+def _without_site_words(name: str) -> str:
+    """An Oracle site named for the employer's careers site isn't the employer's name: "Akamai Career Site" is Akamai
+    (2026-12-15: the tracker, the list and Notion read "Akamai Career Site"). A name that is only those words stays."""
+    bare = _SITE_WORDS_RE.sub("", name or "").strip()
+    return bare or name
+
+
 def fetch_job(url: str, session: Optional[Any] = None) -> Job:
     """The posting: its company from the page, and its title, location and text from Oracle's job API when that
     answers (the page's own text otherwise). The window opens its apply page."""
@@ -149,7 +159,8 @@ def fetch_job(url: str, session: Optional[Any] = None) -> Job:
         job.location = details.location or job.location
         job.description_text, job.description_html = details.text, details.html
     # "JPMC Candidate Experience page": the site's name with the employer in front (2026-11-23)
-    job.company = fuller_employer(generic.site_employer(job.company) or job.company, job.description_text)
+    job.company = fuller_employer(_without_site_words(generic.site_employer(job.company) or job.company),
+                                  job.description_text)
     job.ats, job.job_id, job.apply_url = "oracle", job.job_id or ref.job_id, ref.apply_url
     # the boxes a posting page shows are Oracle's email step (Email Address, the honeypot, the privacy box; Honeywell,
     # 2026-11-20), not the application's questions, which come page by page during the fill
@@ -448,6 +459,9 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
 def _one_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str], n: int) -> bool:
     """Handle the page in front of helper. True when the flow is over (confirmed, or left to Vatsal for good)."""
     _settle(page)
+    # Akamai's Oracle site lays a "Your Cookie Choices" dialog over the page, and the click on Next timed out under it
+    # (2026-12-15): decline the optional cookies, as on company sites
+    generic.decline_cookies(page)
     _landed_after_submit(page)
     if is_confirmation(page):
         out.reached_review = True

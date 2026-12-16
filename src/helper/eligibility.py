@@ -805,6 +805,14 @@ def _season_named(title: str, text: str, today: Optional[date] = None) -> tuple[
         start, end = _month_number(m.group(1)), _month_number(m.group(3))
         if start in (5, 6) and end in (7, 8, 9):
             return "summer", int(m.group(4))
+    # the year before the dates, in one sentence about the internship: "Our 2027 12-week intern program starts on May
+    # 24th and goes through August 13th" (Akamai, 2026-12-15: read as no season, so May 2027 instead of December)
+    for s in re.finditer(r"[^.\n]+", text[:_DATES_SPAN]):
+        year = re.search(r"\b(20\d\d)\b", s.group(0))
+        if year and re.search(r"(?i)\bintern", s.group(0)) and re.search(
+                r"(?i)\b(?:may|june)\b(?:\s+\d{1,2}(?:st|nd|rd|th)?)?[^.\n]{0,40}?\b(?:to|through|thru|until)\s+"
+                r"(?:july|august|september)\b", s.group(0)):
+            return "summer", int(year.group(1))
     # a start named only by its date: "12 week internship program beginning on May 24th 2027 or June 21st 2027"
     # (Illumio), "sessions starting with the following dates: 6/2/2027 or 6/14/2027" (ASML), 2026-11-23; or by its
     # month alone: "a full-time, on-site internship starting in May 2027" (Veolia, 2026-12-04)

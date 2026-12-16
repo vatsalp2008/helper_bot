@@ -23,7 +23,7 @@ from .answers import (NOTE_STYLE, PRIVATE_KEYS, AnswerContext, AnswerPlan, Plann
                       plan_answers)
 from .autosubmit import (REVIEW_ONLY, SECTION_ENTRIES, Gate, after_vatsal_said_submit, blockers, clean_review_runs,
                          record_fill_run, run_problems, site_kind)
-from .browser import browser_session, captcha_visible, make_pause
+from .browser import browser_session, captcha_visible, checkbox_captcha, make_pause
 from . import mailcodes
 from .config import Paths, env_value, load_yaml
 from .errors import HelperError, NeedsUser, WaitingForClaude, problems, window_closed
@@ -542,6 +542,7 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
         save_state(paths, state)
         submitted_by_helper = False
         errors_before: Optional[list[str]] = None
+        turn: Optional[mailcodes.CodeTurn] = None
         if mode == "auto":
             reasons = _auto_blockers(paths, cfg, folder, job, plan, results, page, form, adapter, seen)
             if live_read:  # its questions were read in the window, never planned ahead: Vatsal checks and submits
@@ -554,6 +555,7 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
                      + "\n".join(f"  - {r}" for r in reasons))
             else:
                 _say("Auto-submit: every condition holds (spec 10.5). Clicking Submit once; helper never retries.")
+                turn = _code_turn(adapter, job.company)
                 errors_before = visible_errors(form) if form is not None else []
                 _note_submit_click(paths, state)
                 submitted_by_helper = adapter.submit(form)
@@ -571,9 +573,13 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
             if yours:
                 _say("Only you can answer these; fill them in the window:\n"
                      + "\n".join(f"  {a.label[:120]}" for a in yours))
-        outcome = _wait_for_submit(page, adapter, submit_seen, wait, poll_seconds, form, seen, errors_before,
-                                   from_email=mailcodes.fetcher(paths, job.company, _say),
-                                   resubmit=_resubmitter(paths, state, adapter, form))
+        try:
+            outcome = _wait_for_submit(page, adapter, submit_seen, wait, poll_seconds, form, seen, errors_before,
+                                       from_email=mailcodes.fetcher(paths, job.company, _say),
+                                       resubmit=_resubmitter(paths, state, adapter, form), code_turn=turn)
+        finally:
+            if turn is not None:
+                turn.release()
         shot = None
         if outcome in ("confirmed", "unverified"):
             shot = folder / "confirmation.png"
@@ -791,6 +797,8 @@ def _auto_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, plan: Answ
                                "field it marks, or an upload still processing)")
             else:
                 reasons.append("helper couldn't find exactly one Submit button")
+        if _robot_check(page):  # rule 6: the box is Vatsal's (Actfore's BambooHR, 2026-12-15)
+            reasons.append("a CAPTCHA or verification step appeared")
         return reasons
 
     conn = open_db(paths, cfg)
@@ -800,7 +808,7 @@ def _auto_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, plan: Answ
         conn.close()
     eligibility = read_json(folder / "eligibility.json") if (folder / "eligibility.json").is_file() else {}
     gate = Gate(ats=job.ats, clean_runs=clean, min_clean_runs=cfg.auto_submit_min_clean_runs, answers=plan.answers,
-                results=results, eligibility=eligibility, captcha_seen=seen["captcha"] or captcha_visible(page),
+                results=results, eligibility=eligibility, captcha_seen=seen["captcha"] or _robot_check(page),
                 page_errors=visible_errors(form) if form is not None else ["helper couldn't find the form"],
                 has_submit_button=hasattr(adapter, "submit") and form is not None)
     return blockers(gate)
@@ -1439,6 +1447,33 @@ def _wait_out_captcha(page: Any, wait: float, poll: float) -> bool:
     return True
 
 
+def _robot_check(page: Any) -> bool:
+    """A CAPTCHA challenge, or an "I'm not a robot" box Vatsal ticks (rule 6). Actfore's BambooHR form had the box at
+    its foot: helper clicked Submit, the form said "Almost there! Please confirm you're not a robot to continue", and
+    the run was logged submitted_unverified and put in Notion though nothing was sent (2026-12-15)."""
+    return captcha_visible(page) or checkbox_captcha(page)
+
+
+# what a form says when its "I'm not a robot" box wasn't ticked at Submit (BambooHR: "Almost there! Please confirm
+# you're not a robot to continue.")
+_ROBOT_PROMPT_RE = re.compile(r"(?i)\b(confirm|verify|prove) (that )?you(?:'|’)?re not a robot\b"
+                              r"|\b(confirm|verify|prove) (that )?you are (not a robot|(a )?human)\b"
+                              r"|\bcomplete the (re)?captcha\b|\bcaptcha (is )?required\b")
+
+
+def _robot_refused(page: Any) -> bool:
+    """The form held Submit for its "I'm not a robot" box: the box is showing and the form asks for it. Nothing was
+    sent, so the run waits for Vatsal instead of being logged submitted_unverified. A box alone isn't proof: a ticked
+    one stays on the page after a submit that went through."""
+    if not checkbox_captcha(page):
+        return False
+    try:
+        text = page.locator("body").inner_text(timeout=2000)
+    except Exception:
+        return False
+    return bool(_ROBOT_PROMPT_RE.search(text or ""))
+
+
 # A page that answers Submit by saying the application didn't go through: "There was an error verifying your
 # application. Please try again." (Lever's check on TRI, 2026-11-17). That's a clear "not sent", not an unclear result.
 # Ashby's spam check says "We couldn't submit your application. Your application submission was flagged as possible
@@ -1507,9 +1542,11 @@ def _wait_for_submit(page: Any, adapter: Any, submit_seen: dict[str, bool], wait
                      form: Optional[Any] = None, seen: Optional[dict[str, bool]] = None,
                      errors_before: Optional[list[str]] = None,
                      from_email: Optional[mailcodes.Fetch] = None,
-                     resubmit: Optional[Callable[[], bool]] = None) -> str:
+                     resubmit: Optional[Callable[[], bool]] = None,
+                     code_turn: Optional[mailcodes.CodeTurn] = None) -> str:
     """`errors_before`: the form's errors from before helper's own click on Submit (the click runs first).
-    `from_email`: reads a code the site emailed from Gmail (Greenhouse's security code; Vatsal, 2026-11-27)."""
+    `from_email`: reads a code the site emailed from Gmail (Greenhouse's security code; Vatsal, 2026-11-27).
+    `code_turn`: this company's turn for its code, taken before helper's click; let go once the code is in."""
     deadline = time.monotonic() + wait * 60
     since_submit: Optional[float] = None
     warned_captcha = warned_code = held = False
@@ -1541,18 +1578,20 @@ def _wait_for_submit(page: Any, adapter: Any, submit_seen: dict[str, bool], wait
                 _clear_submit_clicked(page)
         # a submit held for an emailed code wasn't sent (Greenhouse says "resubmit" after the code), so it never turns
         # into submitted_unverified while the code box shows (2026-11-27)
-        held = since_submit is not None and asks_for_emailed_code(page, form)
+        held = since_submit is not None and (asks_for_emailed_code(page, form) or _robot_refused(page))
         if since_submit is not None and (held or captcha_visible(page)):
             # the site holds the submit for a CAPTCHA that Vatsal solves: the minute starts once it's gone (Veeva,
             # 2026-11-23: its thank-you page came after the CAPTCHA, and helper had logged submitted_unverified)
             since_submit = time.monotonic()
         if since_submit is not None and time.monotonic() - since_submit > 60:
             return "unverified"  # rule 10: never retry; an unclear result is submitted_unverified
-        if not warned_captcha and captcha_visible(page):
+        if not warned_captcha and _robot_check(page):
             _say("A CAPTCHA appeared: solve it in the browser window; helper keeps watching.")
             warned_captcha = True
             if seen is not None:  # at Submit: Vatsal solves it; the fill itself still counts as clean (Vatsal,
                 seen["at_submit"] = True  # 2026-11-16). One that blocks the page before filling still counts.
+        if code_turn is not None and code_turn.expired():
+            code_turn.release()  # no code asked for in time: the next window of this company may go
         if not warned_code and asks_for_emailed_code(page, form):
             warned_code = True
             if seen is not None:  # Greenhouse's emailed code at Submit: not a problem with the fill (Vatsal, 2026-11-16)
@@ -1572,6 +1611,8 @@ def _wait_for_submit(page: Any, adapter: Any, submit_seen: dict[str, bool], wait
             else:
                 _say("The site emailed you a verification code: enter it in the browser window and submit. helper "
                      "keeps watching for the confirmation.")
+            if code_turn is not None:
+                code_turn.release()
         try:
             page.wait_for_timeout(poll * 1000)
         except Exception:
@@ -1596,6 +1637,18 @@ def _resubmitter(paths: Paths, state: Any, adapter: Any, form: Optional[Any]) ->
         return bool(adapter.submit(form))
 
     return resubmit
+
+
+def _code_turn(adapter: Any, company: str) -> Optional[mailcodes.CodeTurn]:
+    """Greenhouse's turn for this company, taken before helper's own Submit click (2026-12-15: three Roblox windows'
+    codes crossed). Another window of the company holding it longer than its wait: helper goes ahead and says so."""
+    if getattr(adapter, "__name__", "").rsplit(".", 1)[-1] != "greenhouse":
+        return None
+    turn = mailcodes.CodeTurn("greenhouse", company)
+    if not turn.acquire():
+        _say(f"Another {company} window was still waiting for its Greenhouse security code; helper goes ahead.")
+        return None
+    return turn
 
 
 def _enter_emailed_code(page: Any, form: Optional[Any], adapter: Any, from_email: Optional[mailcodes.Fetch]) -> bool:

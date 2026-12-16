@@ -279,3 +279,28 @@ def test_no_code_email_means_no_second_submit(page: Any, monkeypatch: Any) -> No
                                   from_email=lambda kind, since, host: None,
                                   resubmit=ap._resubmitter(None, state, greenhouse, page.main_frame))  # type: ignore[arg-type]
     assert outcome == "timeout" and page.evaluate("() => window.clicks") == 1 and not state.options
+
+
+def test_one_window_per_company_waits_for_its_greenhouse_code(tmp_path: Path) -> None:
+    """Three Roblox windows clicked Submit in the same second (2026-12-15); Greenhouse's code emails name the company
+    but not the job, so the windows took each other's codes and none of the applications went through. A company's
+    windows take turns between the click and the code; another company's window isn't held up."""
+    from helper.mailcodes import CodeTurn
+
+    clock = [0.0]
+
+    def turn(company: str, **kw: float) -> CodeTurn:
+        return CodeTurn("greenhouse", company, folder=tmp_path, sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+                        now=lambda: clock[0], **kw)
+
+    engine, frontend, stripe = turn("Roblox", timeout=10), turn("Roblox", timeout=10), turn("Stripe")
+    assert engine.acquire() and engine.held
+    assert stripe.acquire()  # another company goes at once
+    assert not frontend.acquire() and not frontend.held  # waited its 10 seconds for Roblox's turn
+    engine.release()
+    assert frontend.acquire() and not frontend.expired()
+    clock[0] += 241
+    assert frontend.expired()  # no code asked for within the hold: the turn is let go
+    frontend.release()
+    frontend.release()  # twice is harmless
+    stripe.release()

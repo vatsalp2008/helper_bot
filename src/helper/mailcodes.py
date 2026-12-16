@@ -10,7 +10,10 @@ that asked for it:
   link's host being the window's own host;
 - a code is never printed, logged, saved, or shown to Claude;
 - each email is used once, across windows too: a used email's Message-ID is kept only as a hash (USED), so a window
-  opened minutes after another doesn't type the first window's spent code (WM, 2026-12-01).
+  opened minutes after another doesn't type the first window's spent code (WM, 2026-12-01);
+- one window per company at a time between helper's Submit click and its Greenhouse code (CodeTurn): Greenhouse's code
+  email names the company but not the job, so three Roblox windows that asked in the same second took each other's
+  codes and none of them went through (2026-12-15).
 CAPTCHAs stay Vatsal's (rule 6). Without GMAIL_* in .env, or when no email comes, the window waits for him as before.
 """
 
@@ -18,6 +21,7 @@ from __future__ import annotations
 
 import email
 import email.policy
+import fcntl
 import hashlib
 import email.utils
 import html
@@ -32,6 +36,7 @@ from .config import Paths, env_value
 
 GRACE = 120  # seconds: an email dated a little before the page asked still counts
 USED = Path.home() / ".helper" / "used_code_emails.txt"  # hashes of the Message-IDs whose code or link was used
+LOCKS = Path.home() / ".helper" / "locks"  # one file per company whose code a window is waiting for (CodeTurn)
 WAIT = 240  # seconds to wait for the email
 POLL = 6
 KINDS = ("oracle", "greenhouse", "workday", "successfactors")
@@ -244,6 +249,87 @@ def _mark_used(path: Optional[Path], key: str) -> None:
         pass
 
 
+class _claiming:
+    """An exclusive lock beside the used-emails file while a window reads it and marks its email (2026-12-15)."""
+
+    def __init__(self, used_file: Optional[Path]) -> None:
+        self.path = used_file.with_name(used_file.name + ".lock") if used_file else None
+        self.handle: Any = None
+
+    def __enter__(self) -> "_claiming":
+        if self.path is not None:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.handle = self.path.open("a")
+                fcntl.flock(self.handle, fcntl.LOCK_EX)
+            except OSError:
+                self.handle = None
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        if self.handle is not None:
+            try:
+                fcntl.flock(self.handle, fcntl.LOCK_UN)
+            finally:
+                self.handle.close()
+                self.handle = None
+
+
+class CodeTurn:
+    """One window per company between helper's own Submit click and the code that click makes the site email.
+    Greenhouse's security code names the company but not the job: three Roblox windows clicked Submit in the same
+    second, took each other's codes, and none of their applications went through (2026-12-15). Another window of the
+    same company waits for its turn (up to `timeout` seconds; then it goes ahead and says so). Released once the code is
+    typed, the wait ends, or `hold` seconds pass with no code asked for."""
+
+    def __init__(self, kind: str, company: str, folder: Optional[Path] = None, timeout: float = 420,
+                 hold: float = 240, poll: float = 2, sleep: Callable[[float], None] = time.sleep,
+                 now: Callable[[], float] = time.monotonic) -> None:
+        slug = re.sub(r"[^a-z0-9]+", "-", f"{kind} {company}".lower()).strip("-") or kind
+        self.path = (folder or LOCKS) / f"{slug}.lock"
+        self.timeout, self.hold, self.poll, self.sleep, self.now = timeout, hold, poll, sleep, now
+        self.handle: Any = None
+        self.since: Optional[float] = None
+
+    def acquire(self) -> bool:
+        """True once this window holds the company's turn; False when it waited `timeout` seconds without it."""
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.handle = self.path.open("a")
+        except OSError:
+            return False
+        deadline = self.now() + self.timeout
+        while True:
+            try:
+                fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.since = self.now()
+                return True
+            except OSError:
+                if self.now() >= deadline:
+                    self.handle.close()
+                    self.handle = None
+                    return False
+                self.sleep(self.poll)
+
+    @property
+    def held(self) -> bool:
+        return self.handle is not None and self.since is not None
+
+    def expired(self) -> bool:
+        return self.held and self.now() - (self.since or 0) > self.hold
+
+    def release(self) -> None:
+        if self.handle is None:
+            return
+        try:
+            fcntl.flock(self.handle, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        finally:
+            self.handle.close()
+            self.handle, self.since = None, None
+
+
 def wait_for(req: Request, source: Recent, *, timeout: float = WAIT, poll: float = POLL,
              sleep: Callable[[float], None] = time.sleep, now: Callable[[], float] = time.time,
              used_file: Optional[Path] = None) -> Optional[str]:
@@ -251,13 +337,15 @@ def wait_for(req: Request, source: Recent, *, timeout: float = WAIT, poll: float
     deadline = now() + timeout
     try:
         while True:
-            used = _used(used_file)
-            hits = [(key, found) for raw in source.recent()
-                    if (key := email_key(raw)) not in used and (found := match(raw, req))]
-            if hits:
-                key, found = hits[-1]  # a resent code replaces the first
-                _mark_used(used_file, key)
-                return found
+            mail = source.recent()
+            with _claiming(used_file):  # read and mark under one lock, so two windows never take the same email
+                used = _used(used_file)
+                hits = [(key, found) for raw in mail
+                        if (key := email_key(raw)) not in used and (found := match(raw, req))]
+                if hits:
+                    key, found = hits[-1]  # a resent code replaces the first
+                    _mark_used(used_file, key)
+                    return found
             if now() >= deadline:
                 return None
             sleep(poll)

@@ -291,6 +291,7 @@ def test_a_submit_the_site_rejects_is_not_sent(monkeypatch) -> None:  # type: ig
             return False
 
     monkeypatch.setattr(ap, "captcha_visible", lambda page: False)
+    monkeypatch.setattr(ap, "checkbox_captcha", lambda page: False)
     monkeypatch.setattr(ap, "asks_for_emailed_code", lambda page, form=None: False)
     clock = iter(range(0, 10_000, 2))
     monkeypatch.setattr(ap.time, "monotonic", lambda: next(clock))
@@ -366,6 +367,52 @@ def test_a_submit_the_form_refuses_is_not_logged_as_sent(monkeypatch: Any) -> No
     assert any("didn't take the submit; nothing was sent" in s and "Please make a selection." in s for s in said)
     assert not any(".." in s for s in said)  # a message ending in "." gets no second one (Serko, 2026-11-24)
 
+
+
+# a BambooHR-style form with an "I'm not a robot" box at its foot (Actfore, 2026-12-15); the box is a stand-in frame
+# whose address only looks like reCAPTCHA's, so nothing is fetched
+_ROBOT_BOX_FORM = """<form>
+  <label for="n">First Name *</label><input id="n" value="Mock">
+  <iframe src="data:text/html,recaptcha/api2/anchor" style="width:304px;height:78px;border:0"></iframe>
+  <div id="note"></div>
+  <button type="button" id="go">Submit Application</button>
+</form>
+<script>
+document.getElementById('go').onclick = () => {
+  document.getElementById('note').innerText = "Almost there! Please confirm you’re not a robot to continue.";
+};
+</script>"""
+
+
+def test_a_submit_held_for_an_i_am_not_a_robot_box_is_not_logged_as_sent(monkeypatch: Any) -> None:
+    """Actfore's BambooHR (2026-12-15): helper auto-submitted a form with an "I'm not a robot" box, the form answered
+    "Almost there! Please confirm you're not a robot to continue.", and after a minute the run was logged
+    submitted_unverified and put in Notion though nothing was sent. The box counts as a CAPTCHA before Submit (so
+    auto-submit doesn't click), and a form asking for it after Submit holds the run for Vatsal."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    import helper.apply as ap
+    from helper.adapters import generic
+
+    said: list[str] = []
+    monkeypatch.setattr(ap, "_say", said.append)
+    with playwright_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chromium isn't installed: {exc}")
+        page = browser.new_page()
+        page.set_content(_ROBOT_BOX_FORM)
+        assert ap._robot_check(page) and not ap._robot_refused(page)  # a box alone: no refusal yet
+        page.click("#go")
+        assert ap._robot_refused(page)
+        outcome = ap._wait_for_submit(page, generic, {"value": True}, 0.12, 0.25, page.main_frame)
+        page.set_content("<form><button>Submit Application</button></form>")
+        assert not ap._robot_check(page)
+        browser.close()
+    assert outcome == "timeout"  # never "unverified": the form held the submit for the box
+    assert any("CAPTCHA" in s for s in said)
+    assert ap._ROBOT_PROMPT_RE.search("Please verify you are human")
+    assert not ap._ROBOT_PROMPT_RE.search("Thanks for applying! We received your application.")
 
 _ASHBY_REFUSAL = """<form>
   <div class="_box_1x2y" id="box" style="display:none"><p>Your form needs corrections</p>
@@ -582,6 +629,7 @@ def test_a_captcha_after_submit_holds_the_unverified_clock(monkeypatch: Any) -> 
             return calls["captcha"] > 41  # the thank-you page right after the CAPTCHA
 
     monkeypatch.setattr(ap, "captcha_visible", captcha)
+    monkeypatch.setattr(ap, "checkbox_captcha", lambda page: False)
     monkeypatch.setattr(ap, "asks_for_emailed_code", lambda page, form=None: False)
     monkeypatch.setattr(ap, "_say", lambda text: None)
     clock = iter(range(0, 100_000, 5))
