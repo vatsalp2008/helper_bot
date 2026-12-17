@@ -194,7 +194,17 @@ def _merge(plan: AnswerPlan, provided: dict[str, Any]) -> list[str]:
                 problems.append(f"{name}: a hiring-manager note opens with 'Hi,', runs about 60 to 90 words "
                                 f"(this one has {words}), and ends 'Thank you,' then 'Vatsal Patel'")
                 continue
-        if a.options and a.type == "multi_select":  # "C#; Python; SQL" (Quest's tech stack, 2026-11-17)
+        if a.type == "boolean":
+            # one checkbox: its own value ("1", "on") is no choice, the answer says whether to tick it (University of
+            # Phoenix's "I acknowledge", 2026-12-17: "Yes" was refused as "not one of the options (1)")
+            if text.strip().lower() in ("yes", "true", "checked", "i agree", "agree") or text in a.options:
+                text = "Yes"
+            elif text.strip().lower() in ("no", "false", "unchecked"):
+                text = "No"
+            else:
+                problems.append(f"{name}: a single checkbox takes 'Yes' (tick it) or 'No' (leave it)")
+                continue
+        elif a.options and a.type == "multi_select":  # "C#; Python; SQL" (Quest's tech stack, 2026-11-17)
             picks, bad = [], []
             for part in (p.strip() for p in text.split(";")):
                 if not part:
@@ -352,6 +362,23 @@ def replan(paths: Paths, cfg: Config, run_id: str) -> list[str]:
             if a.status == "needs_review" and a.source.startswith("Claude"):
                 a.status = "approved"
     write_json(folder / PLAN, new.model_dump(mode="json"))
+    # a question a rule answered before and no longer does goes to Claude, as `--rescan` does: Quora's 200-word
+    # project question had "Career site" from the source rule, and after that rule was fixed the refill left it empty
+    # for Vatsal instead of asking (2026-12-16)
+    was_open = {f for f, a in old.items() if a.kind in ("free_text", "confirm", "unknown")}
+    newly_open = [a for a in new.open_items() if a.field not in was_open]
+    if newly_open:
+        state = load_state(paths, run_id)
+        write_json(folder / NEEDED, _needed(new, job, state.options, paths, run_id))
+        if (folder / PROVIDED).is_file():  # the first handoff's answers are in the plan already
+            (folder / PROVIDED).replace(folder / PROVIDED.replace(".json", ".before-replan.json"))
+        set_step(state, "answers", "waiting_for_claude", f"write {PROVIDED}: {len(newly_open)} question(s) a fixed "
+                                                         "rule no longer answers")
+        save_state(paths, state)
+        raise WaitingForClaude(run_id, rel(paths, folder / NEEDED), rel(paths, folder / PROVIDED),
+                               "Planned again with today's rules; these now need Claude:\n"
+                               + "\n".join(f"  {a.label[:100]}" for a in newly_open)
+                               + (("\nOther changes:\n" + "\n".join(f"  {c}" for c in changes)) if changes else ""))
     return changes
 
 
@@ -445,6 +472,8 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
     else:
         adapter = adapter_for(job.apply_url if job.ats == "icims" and job.apply_url else job.url or job.apply_url or "")
     profile = Profile.model_validate(load_yaml(paths.profile))
+    if isinstance(getattr(adapter, "RESIDENCE", None), dict):  # Jobvite's "location of residence" step (Barracuda)
+        adapter.RESIDENCE.update(state=profile.tier1.address.state, country=profile.tier1.address.country)
     wait = cfg.fill_wait_timeout_minutes if wait_minutes is None else wait_minutes
     mode = state.options.get("submit_mode") or cfg.submit_mode
     if vatsal_submit:  # Vatsal, 2026-12-07: "submit these. if session timed out, open again and submit again"
@@ -1074,7 +1103,12 @@ def _ask_claude_midfill(paths: Paths, state: Any, job: Job, answers: list[Planne
 
     def earlier_answer(a: PlannedAnswer) -> Optional[str]:  # by field, or by its wording (fields renumbered)
         key = _label_key(a.label)
-        return earlier.get(a.field) or (earlier.get(key) if key else None)
+        answer = earlier.get(a.field) or (earlier.get(key) if key else None)
+        # a box Workday emptied takes numbers only, so words Claude gave it before don't go in again: "Negotiable" in
+        # TMNA's "I require a minimum pay of" came back empty twice and the page stopped for Vatsal (2026-12-16)
+        if answer is not None and a.type == "number" and not re.search(r"\d", str(answer)):
+            return None
+        return answer
 
     reuse = [{"field": a.field, "answer": ans} for a in plan.open_items() if (ans := earlier_answer(a))]
     if reuse and not _merge(plan, {"answers": reuse}):
@@ -1461,6 +1495,27 @@ _ROBOT_PROMPT_RE = re.compile(r"(?i)\b(confirm|verify|prove) (that )?you(?:'|’
                               r"|\bcomplete the (re)?captcha\b|\bcaptcha (is )?required\b")
 
 
+_CAPTCHA_ANSWER = ("textarea[name='g-recaptcha-response'], textarea[name='h-captcha-response'], "
+                   "input[name='cf-turnstile-response']")
+
+
+def _captcha_unanswered(page: Any) -> bool:
+    """The page's CAPTCHA answer is still empty: a check that came up at Submit wasn't solved, or ran out, so the form
+    held the submit. Port Authority's Jobvite form showed reCAPTCHA's picture check after helper's click; it timed out
+    unsolved with Send Application still on the page, and the run was logged submitted_unverified and put in Notion
+    though nothing was sent (2026-12-16). A solved check fills the answer, and a page that moved on has none."""
+    values: list[str] = []
+    try:
+        for frame in page.frames:
+            try:
+                values += frame.eval_on_selector_all(_CAPTCHA_ANSWER, "els => els.map(e => e.value || '')")
+            except Exception:
+                continue
+    except Exception:
+        return False
+    return bool(values) and not any(v.strip() for v in values)
+
+
 def _robot_refused(page: Any) -> bool:
     """The form held Submit for its "I'm not a robot" box: the box is showing and the form asks for it. Nothing was
     sent, so the run waits for Vatsal instead of being logged submitted_unverified. A box alone isn't proof: a ticked
@@ -1549,12 +1604,12 @@ def _wait_for_submit(page: Any, adapter: Any, submit_seen: dict[str, bool], wait
     `code_turn`: this company's turn for its code, taken before helper's click; let go once the code is in."""
     deadline = time.monotonic() + wait * 60
     since_submit: Optional[float] = None
-    warned_captcha = warned_code = held = False
+    warned_captcha = warned_code = held = captcha_at_submit = False
     clicked = getattr(adapter, "submit_clicked", None)
     before = errors_before if errors_before is not None else visible_errors(form) if form is not None else []
     while time.monotonic() < deadline:
         if page.is_closed():
-            return "unverified" if submit_seen["value"] else "closed"
+            return "unverified" if submit_seen["value"] and not held else "closed"
         if adapter.is_confirmation(page, form):
             return "confirmed"
         if clicked is not None and not submit_seen["value"] and clicked(page):
@@ -1577,8 +1632,12 @@ def _wait_for_submit(page: Any, adapter: Any, submit_seen: dict[str, bool], wait
             if clicked is not None:
                 _clear_submit_clicked(page)
         # a submit held for an emailed code wasn't sent (Greenhouse says "resubmit" after the code), so it never turns
-        # into submitted_unverified while the code box shows (2026-11-27)
-        held = since_submit is not None and (asks_for_emailed_code(page, form) or _robot_refused(page))
+        # into submitted_unverified while the code box shows (2026-11-27). Nor one held by a CAPTCHA that came up after
+        # the click and was never solved: the check runs out and hides, but its answer stays empty (2026-12-16)
+        if since_submit is not None and captcha_visible(page):
+            captcha_at_submit = True
+        held = since_submit is not None and (asks_for_emailed_code(page, form) or _robot_refused(page)
+                                             or (captcha_at_submit and _captcha_unanswered(page)))
         if since_submit is not None and (held or captcha_visible(page)):
             # the site holds the submit for a CAPTCHA that Vatsal solves: the minute starts once it's gone (Veeva,
             # 2026-11-23: its thank-you page came after the CAPTCHA, and helper had logged submitted_unverified)

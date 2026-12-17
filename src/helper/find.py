@@ -65,7 +65,9 @@ NOT_FIELD = re.compile(r"(?i)mechanical|electrical|civil|chemical|environmental|
                        # research roles: Vatsal doesn't apply to them (2026-11-17, TRI's "Machine Learning Research")
                        r"\bresearch(er|ers)?\b")
 # "(?<!product )manager": an associate product manager or product manager intern is early career (2026-11-23)
-SENIOR = re.compile(r"(?i)\b(senior|sr\.?|staff|principal|lead|(?<!product )manager|director|head of|vp|architect|ii|iii|iv|"
+# "(?<!rising )senior": "SWE Intern, Autonomy - Rising Senior" is an internship, not a senior role; postings for rising
+# seniors are applied to anyway (Vatsal, 2026-11-25; Cobot, 2026-12-16)
+SENIOR = re.compile(r"(?i)\b((?<!rising )senior|sr\.?|staff|principal|lead|(?<!product )manager|director|head of|vp|architect|ii|iii|iv|"
                     r"phd|ph\.d|postdoc|post[- ]doc|high school|mba|bachelors?|undergrad(uate)?|secret|clearance|"
                     r"ts/sci|polygraph)\b")
 _STATES = ("AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|"
@@ -82,6 +84,8 @@ US = re.compile(rf"(?i)\b(united states|usa|u\.s\.|us\b|remote|new york|nyc|san 
                 rf"bellevue|redmond|"
                 rf"boston|austin|chicago|los angeles|mountain view|palo alto|menlo park|sunnyvale|san jose|san mateo|"
                 rf"redwood city|denver|atlanta|washington|miami|philadelphia|pittsburgh|portland|salt lake|"
+                # a city with no state: the lists write Cobot's internships as "Santa Clara" (2026-12-16)
+                rf"santa clara|cupertino|san diego|irvine|dallas|houston|nashville|raleigh|minneapolis|detroit|"
                 rf"\d+ locations|{_STATE_NAMES})\b|\b({_STATES})\b|US-")
 NOT_US = re.compile(r"(?i)\b(canada|toronto|vancouver|montreal|ottawa|united kingdom|\buk\b|london|ireland|dublin|"
                     r"germany|berlin|munich|poland|india|bengaluru|bangalore|hyderabad|pune|singapore|china|shanghai|"
@@ -183,9 +187,16 @@ def load_sources(paths: Paths, tracker_urls: Iterable[str]) -> Sources:
 # --------------------------------------------------------------------------- filters
 
 
+# "Master's/PhD" in a title is open to master's students: Applied Materials' "AI/Machine Learning Engineering Intern-
+# Master's/PhD" read as PhD-only (2026-12-16)
+_MASTERS_OR_PHD = re.compile(r"(?i)\b(?:master[’']?s?|ms|m\.s\.)\s*(?:/|,|&|\bor\b|\band\b)\s*(?:ph\.?\s?d\.?|doctoral)"
+                             r"|\bph\.?\s?d\.?\s*(?:/|,|&|\bor\b|\band\b)\s*(?:master[’']?s?\b|ms\b|m\.s\.)")
+
+
 def title_blocked(title: str) -> bool:
     """A word in the title that rules the posting out: seniority or a degree level, another discipline, a non-U.S.
     gender tag."""
+    title = _MASTERS_OR_PHD.sub(" master's ", title)
     return bool(SENIOR.search(title) or NOT_FIELD.search(title) or NOT_US_TITLE.search(title))
 
 
@@ -326,6 +337,15 @@ def scan_smartrecruiters(company: str, since: datetime, get: Callable[..., Any])
     return list(out.values())
 
 
+# a list can write a title URL-encoded: Equitable's Taleo internship came as "Marketing Insights %26 Analytics"
+# (2026-12-16). Only punctuation escapes are read, so "100% remote" stays as it is
+_ESCAPED = re.compile(r"%(2[0-9A-F]|3[A-F]|40|5[BD])", re.I)
+
+
+def _unescaped(text: str) -> str:
+    return _ESCAPED.sub(lambda m: chr(int(m.group(1), 16)), html.unescape(text))
+
+
 def parse_list(text: str, source: str) -> tuple[list[Found], list[str]]:
     """SimplifyJobs-style README tables: rows aged 0d or 1d, and every link (to learn feeds). A list can lag: New-Grad
     didn't update from Nov 18 to Nov 21 4:30pm, so Friday's postings came in already 1d old and no search saw them
@@ -338,7 +358,7 @@ def parse_list(text: str, source: str) -> tuple[list[Found], list[str]]:
             continue
         first = re.sub(r"<[^>]+>", "", cells[0]).replace("🔥", "").strip()
         if first != "↳":
-            company = html.unescape(first)
+            company = _unescaped(first)
         m = re.search(r'href="([^"]+)"[^>]*>\s*<img[^>]+alt="Apply"', cells[3])
         if not m:
             continue  # closed postings have no Apply link
@@ -347,7 +367,7 @@ def parse_list(text: str, source: str) -> tuple[list[Found], list[str]]:
         age = re.fullmatch(r"([01])d", re.sub(r"<[^>]+>", "", cells[-1]).strip())
         if not age:
             continue
-        title = html.unescape(re.sub(r"<[^>]+>", "", cells[1])).strip()
+        title = _unescaped(re.sub(r"<[^>]+>", "", cells[1])).strip()
         # cities are split by <br>, </br> or <br/>: JP Morgan's "Columbus, OH</br>NYC" read as "OHNYC" (2026-11-23)
         location = re.sub(r"<[^>]+>", "", html.unescape(re.sub(r"</?br\s*/?>", "; ", cells[2]))).strip()
         posted = datetime.now(timezone.utc).date() - timedelta(days=int(age.group(1)))

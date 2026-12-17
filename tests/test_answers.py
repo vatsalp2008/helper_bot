@@ -1420,6 +1420,24 @@ def test_a_numbers_only_salary_box_without_posted_pay_gets_his_number() -> None:
     assert currency.value == "80000"  # an amount in a currency (Thornton Tomasetti's Workday box dropped the words)
     number = one(q("What is your desired base salary?", "number"), profile=profile)
     assert number.value == "80000"  # a box Workday emptied after "Negotiable" (SWIB, 2026-12-01) comes back as a number
+    # TMNA's Workday box "I require a minimum pay of" is the salary question too (2026-12-16: it went to Claude, got
+    # "Negotiable", and Workday emptied it twice): the word first, his number once Workday shows it takes numbers only
+    assert key_for(q("I require a minimum pay of"))[0] == "salary"
+    assert one(q("I require a minimum pay of"), profile=profile).value == "Negotiable"
+    assert one(q("I require a minimum pay of", "number"), profile=profile).value == "80000"
+
+
+def test_open_source_in_a_question_isnt_how_he_heard() -> None:  # Quora, 2026-12-16: the essay box got "Career site"
+    essay = q("This role is about the infrastructure ML models run on, distributed systems, GPU serving, and developer "
+              "tooling. Pick one project (coursework, internship, personal, or open source) and tell us in 200 words "
+              "or less: what you built, what you owned or decided, a tradeoff you wrestled with, and what you learned.",
+              "textarea")
+    assert key_for(essay)[0] != "how_did_you_hear"
+    for label in ["Describe an open-source project you contributed to.", "Which data source did you use?",
+                  "Have you used source control such as Git?", "Share a link to your source code."]:
+        assert key_for(q(label, "textarea"))[0] != "how_did_you_hear", label
+    for label in ["Source", "Lead Source", "Referral source", "Application Source"]:  # still the source question
+        assert key_for(q(label, "select", ["LinkedIn", "Career site", "Other"]))[0] == "how_did_you_hear", label
 
 
 def test_a_winter_internship_starts_when_he_is_free() -> None:  # Netic, 2026-11-30: waited for Vatsal
@@ -1439,6 +1457,21 @@ def test_a_benefit_amount_isnt_the_pay() -> None:  # Voya, 2026-11-30: the tuiti
             "worked.\n\n$75,000-$90,000 USD")
     assert posted_pay(real) is not None and posted_pay(real).period == "year"  # the line says nothing hourly
     assert posted_pay("Pay: $32-$36 per hour").period == "hour"
+
+
+def test_a_perks_list_before_the_pay_isnt_the_pay() -> None:  # Disco, 2026-12-16: the commuter benefit became 2000
+    from helper.answers import Pay, posted_pay
+
+    disco = ("Perks & Benefits\n\nFlexible PTO + 12 paid holidays\n$250/month lifestyle stipend for the things that "
+             "support your wellbeing\n$100/month Disco credit to shop from brands in our network\n$750/month childcare "
+             "stipend for family care\n$132/month commuter benefit\n$500 home office setup reimbursement\n$20 daily "
+             "Grubhub credit when working from our SF or NYC offices\n\nCompensation\n\n$110,000 - $140,000 plus a "
+             "competitive equity package and benefits.")
+    assert posted_pay(disco) == Pay(110000, 140000, "year")
+    # amounts too small to be a salary for their period are perks, whatever they're called
+    assert posted_pay("$1,500/year learning budget. The salary range is $90,000 - $110,000.") == Pay(90000, 110000, "year")
+    assert posted_pay("$300/month phone and internet.") is None and posted_pay("$2,400/year gym membership.") is None
+    assert posted_pay("Interns earn $4,000/month.") == Pay(4000, 4000, "month")
 
 
 def test_a_question_that_mentions_a_phone_isnt_the_phone_number() -> None:  # Voya, 2026-11-30
@@ -1534,6 +1567,19 @@ def test_sponsorship_that_names_the_i983_or_says_pick_yes_on_opt_is_yes() -> Non
     assert one(trimble).value == "Yes"  # came to Claude
     assert one(q("Will you now or in the future require sponsorship for employment visa status (e.g., H-1B)?",
                  "select", ["Yes", "No"])).value == "No"
+    # a note that tells F-1 OPT/CPT holders to answer Yes (Republic Services, 2026-12-16: it came to Claude)
+    republic = q("Will you now or in the future require employment-based immigration sponsorship to work for our company "
+                 "(for example, H-1B, TN, L-1, E-3, O-1, Adjustment of Status portability, etc.)? Note: Individuals "
+                 "working pursuant to F-1 OPT/STEM OPT/CPT and planning to ask for employment sponsorship in the future "
+                 "should answer “Yes.”", "select", ["Yes", "No", "Unsure or I need clarification"])
+    assert one(republic).value == "Yes"
+
+
+def test_a_petition_for_visa_status_is_a_sponsorship_question() -> None:  # SDI Presence, 2026-12-16
+    sdi = one(q("Will you now, or in the future require SDI Presence to file a petition or application for "
+                "employment-based visa status on your behalf to begin or continue employment with our company?", "radio",
+                ["Yes", "No"]))
+    assert (sdi.key, sdi.value) == ("sponsorship", "No")
 
 
 def test_an_employees_name_and_location_is_not_his_city() -> None:  # WM, 2026-12-01
@@ -1849,3 +1895,35 @@ def test_geico_and_cisco_questions() -> None:  # 2026-12-08
     assert key_for(q("High School Name"))[0] != "high_school_diploma"
     # Boston Scientific's Eightfold form
     assert key_for(q("Region/State", "select", ["Oregon", "Washington", "Wyoming"]))[0] == "address_state"
+
+
+def test_a_single_checkbox_takes_yes_whatever_its_own_value() -> None:
+    # University of Phoenix's Avature "I acknowledge" (2026-12-17): the box's value "1" was read as its only option,
+    # so "Yes" was refused, and "1" would have been left unticked
+    from helper.apply import _merge
+
+    question = q("I acknowledge", "boolean", ["1"], name="ack")
+    for said, kept in [("Yes", "Yes"), ("1", "Yes"), ("true", "Yes"), ("No", "No")]:
+        plan = AnswerPlan(answers=[one(question).model_copy(update={"kind": "unknown", "value": None})])
+        assert _merge(plan, {"answers": [{"field": "ack", "answer": said}]}) == [], said
+        assert plan.get("ack").value == kept
+    plan = AnswerPlan(answers=[one(question).model_copy(update={"kind": "unknown", "value": None})])
+    assert "single checkbox" in _merge(plan, {"answers": [{"field": "ack", "answer": "maybe later"}]})[0]
+
+
+def test_university_of_phoenix_s_last_page_boxes_are_ticked() -> None:
+    # Avature's last page (2026-12-17): the at-will box got his school ("... University of Phoenix retains the same
+    # right") and was left unticked; the bare "I consent" and "I acknowledge" boxes were skipped
+    at_will = q("I understand that if an employment relationship is established I have the right to terminate my "
+                "employment at any time and for any reason; University of Phoenix retains the same right.", "boolean",
+                ["1"])
+    a = one(at_will)
+    assert (a.kind, a.value) == ("auto", "Yes"), (a.kind, a.value, a.source)
+    for bare in ("I consent", "I acknowledge", "I agree"):
+        a = one(q(bare, "boolean", ["1"]))
+        assert (a.kind, a.value) == ("auto", "Yes"), (bare, a.kind, a.value)
+    optional = one(q("I consent", "boolean", ["1"], required=False))  # maybe a marketing opt-in: not ticked by a rule
+    assert optional.value != "Yes"
+    # a checkbox never takes his school, whatever it names
+    a = one(q("I confirm I am a student at a college or university", "boolean", ["1"]))
+    assert a.value != PROFILE.tier1.current_school

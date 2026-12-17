@@ -273,6 +273,32 @@ def test_replan_uses_todays_rules_and_keeps_claudes_answers(repo: Path, monkeypa
     assert [(a.value, a.status) for a in saved.answers] == [("Bachelor's", "ready"), ("No conflicts.", "approved")]
     assert changes == ["Highest level completed: \"Master's\" -> \"Bachelor's\""]
 
+    # a question a rule answered before and no longer does goes to Claude (Quora, 2026-12-16: the source rule had put
+    # "Career site" in a 200-word project question, and the refill after the fix left it empty instead of asking)
+    from helper.errors import WaitingForClaude
+    from helper.runs import load_state
+
+    state = RunState(run_id=run_id, created_at="now", command="apply", url="https://job-boards.greenhouse.io/acme/jobs/1")
+    set_step(state, "answers", "done")
+    save_state(paths, state)
+    write_json(folder / "answers_provided.json", {"answers": [{"field": "q2", "answer": "No conflicts."}]})
+    essay = "Pick one project (coursework, internship, personal, or open source) and tell us about it."
+    old = AnswerPlan(answers=[answer("q1", "Highest level completed", "Bachelor's", "profile education"),
+                              answer("q2", essay, "Career site", "profile how_did_you_hear")])
+    write_json(folder / "answers_plan.json", old.model_dump(mode="json"))
+    new = AnswerPlan(answers=[answer("q1", "Highest level completed", "Bachelor's", "profile education"),
+                              answer("q2", essay, None, "", kind="free_text")])
+    monkeypatch.setattr(ap, "_needed", lambda plan, *args: {"questions": [a.label for a in plan.open_items()]})
+    with pytest.raises(WaitingForClaude, match="these now need Claude"):
+        ap.replan(paths, cfg, run_id)
+    assert read_json(folder / "questions_needed.json") == {"questions": [essay]}
+    assert (folder / "answers_provided.before-replan.json").is_file()
+    assert not (folder / "answers_provided.json").exists()  # `helper continue` waits for Claude's new answers
+    assert load_state(paths, run_id).steps["answers"].status == "waiting_for_claude"
+    # a question that was already open (one only Vatsal answers) doesn't stop a refill
+    write_json(folder / "answers_plan.json", new.model_dump(mode="json"))
+    assert ap.replan(paths, cfg, run_id) == []
+
 
 def test_rescan_reads_a_company_form_again_and_hands_new_questions_to_claude(
         repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

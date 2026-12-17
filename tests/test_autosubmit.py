@@ -637,6 +637,49 @@ def test_a_captcha_after_submit_holds_the_unverified_clock(monkeypatch: Any) -> 
     assert ap._wait_for_submit(Page(), Adapter(), {"value": True}, 60, 0.01) == "confirmed"
 
 
+@pytest.mark.parametrize("answer, outcome", [("", "timeout"), ("03AFcWeA-solved-token", "unverified")])
+def test_a_captcha_that_ran_out_unsolved_held_the_submit(monkeypatch: Any, answer: str, outcome: str) -> None:
+    # Port Authority's Jobvite form, 2026-12-16: reCAPTCHA's picture check came up after helper's click, ran out
+    # unsolved and hid, Send Application stayed on the page, and the run was logged submitted_unverified and put in
+    # Notion though nothing was sent. Its answer box stays empty, so the submit was held; a solved check fills it
+    from helper import apply as ap
+
+    calls = {"captcha": 0}
+
+    def captcha(page: object) -> bool:
+        calls["captcha"] += 1
+        return calls["captcha"] <= 12  # the check shows for a while, then runs out
+
+    class Frame:
+        def eval_on_selector_all(self, selector: str, script: str) -> list[str]:
+            assert "g-recaptcha-response" in selector
+            return [answer]
+
+    class Page:
+        frames = [Frame()]
+
+        def is_closed(self) -> bool:
+            return False
+
+        def wait_for_timeout(self, ms: float) -> None:
+            pass
+
+        def locator(self, selector: str) -> Any:
+            return SimpleNamespace(inner_text=lambda timeout=0: "")
+
+    class Adapter:
+        def is_confirmation(self, page: object, form: object = None) -> bool:
+            return False
+
+    monkeypatch.setattr(ap, "captcha_visible", captcha)
+    monkeypatch.setattr(ap, "checkbox_captcha", lambda page: False)
+    monkeypatch.setattr(ap, "asks_for_emailed_code", lambda page, form=None: False)
+    monkeypatch.setattr(ap, "_say", lambda text: None)
+    clock = iter(range(0, 100_000, 5))
+    monkeypatch.setattr(ap.time, "monotonic", lambda: next(clock))
+    assert ap._wait_for_submit(Page(), Adapter(), {"value": True}, 10, 0.01) == outcome
+
+
 def test_the_request_counted_as_a_submit_is_logged(tmp_path: Path) -> None:  # Illumio, 2026-11-23
     from helper import apply as ap
     from helper.adapters import ashby

@@ -74,6 +74,11 @@ class Config(StrictModel):
     max_browser_windows: int = Field(0, ge=0)  # 0 = no limit (Vatsal, 2026-11-16: the job hunt opens as many as it needs)
     stuck_window_hours: float = Field(24, gt=0)  # `helper fill --keep-open`: how long a window that stopped stays open
     pause_ms: tuple[int, int] = (150, 600)
+    # Handshake and NUworks (Vatsal, 2026-12-15): helper's own long-lived browser for them, which he signs into once
+    # (Northeastern SSO and Duo); helper's commands attach to it over this port, reachable from this Mac only
+    university_profile_dir: str = "~/.helper/browser-profile-nu"
+    university_debug_port: int = Field(9333, ge=1024, le=65535)
+    university_sites: dict[str, str] = Field(default_factory=dict)  # home page overrides: {"nuworks": "https://..."}
 
     @field_validator("default_grad_date", "alt_grad_date", "immediate_start_target", "free_from")
     @classmethod

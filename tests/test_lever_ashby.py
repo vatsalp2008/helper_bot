@@ -293,6 +293,37 @@ def test_ashby_education_history_gets_one_entry_per_school(browser: Any) -> None
     page.close()
 
 
+def test_a_short_education_field_gets_the_current_school(browser: Any) -> None:
+    # Quora (2026-12-16): "School Name" was Education History as one school search, with no entries and no Add
+    # Education button; helper skipped it without a word and the form refused the submit ("Missing entry for required
+    # field: School Name")
+    page = browser.new_page()
+    page.set_content("""<form><div class="ashby-application-form-field-entry"
+        data-field-path="_systemfield_education_history">
+      <label class="ashby-application-form-question-title" for="_systemfield_education_history">School Name</label>
+      <div><label for="_systemfield_education_history-school">School</label>
+        <input class="ashby-application-form-input-autocomplete" placeholder="Search schools..." role="combobox"
+               aria-autocomplete="list" value=""></div></div></form>
+      <script>
+        const box = document.querySelector('input[role=combobox]');
+        const all = ["Springfield College", "Springfield University", "University of Shelbyville"];
+        box.addEventListener('input', () => {
+          document.querySelectorAll('[role=listbox]').forEach(l => l.remove());
+          const hits = all.filter(d => d.toLowerCase().includes(box.value.toLowerCase()));
+          if (!box.value || !hits.length) return;
+          const list = document.createElement('div'); list.setAttribute('role', 'listbox');
+          hits.forEach(h => { const o = document.createElement('div'); o.setAttribute('role', 'option');
+            o.textContent = h; o.onclick = () => { box.value = h; list.remove(); }; list.appendChild(o); });
+          document.body.appendChild(list);
+        });
+      </script>""")
+    assert [q.label for q in dom.discover(page.main_frame)] == []  # filled here, not asked as a question
+    results = ashby.fill_education(page.main_frame, schools, lambda: None)
+    assert [(r.field, r.ok) for r in results] == [("education-0", True)], results  # the current school only
+    assert page.input_value("input[role=combobox]") == "Springfield University"
+    page.close()
+
+
 def test_a_school_the_list_lacks_is_reported_not_guessed(browser: Any) -> None:
     from helper.adapters.workday_page import SchoolEntry
     from helper.dates import MonthYear

@@ -981,6 +981,20 @@ def test_summers_with_no_season_named_and_project_interns_still_in_school() -> N
         "May 2027"
 
 
+def test_a_posting_that_calls_the_role_an_intern_is_an_internship() -> None:  # Trimble, 2026-12-16
+    """"Software Product Manager (Summer 2027)" says "Intern" only in its text, and got May 2027 instead of a summer
+    internship's December 2027."""
+    from helper.eligibility import _employment
+
+    trimble = ("Launch Your Career: Summer 2027 Software Product Management Intern\nTrimble is looking for a curious, "
+               "proactive problem-solver to join our Business Transformation Team for Summer 2027!")
+    assert _employment("Software Product Manager (Summer 2027)", trimble) == "internship"
+    # an intern the candidate was, and words that only start with "intern", aren't this job
+    assert _employment("Data Engineer", "Former interns are encouraged to apply.") == "unknown"
+    assert _employment("Data Engineer", "Prior intern experience is a plus.") == "unknown"
+    assert _employment("Data Engineer", "You'll build internal tools for international teams.") == "unknown"
+
+
 def test_internship_experience_asked_for_isnt_an_internship() -> None:  # Meyer Distributing, 2026-11-30
     from helper.eligibility import _employment
 

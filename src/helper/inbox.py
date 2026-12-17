@@ -102,7 +102,8 @@ _GENERIC = {"also", "match", "current", "box", "block", "scale", "square", "targ
             "universal", "integrated", "liberty", "prime", "summit", "alpha", "delta", "omega", "trust", "union",
             "mutual", "insurance", "financial", "group", "technologies", "technology", "software", "services",
             "consulting", "engineering", "research", "media", "network", "networks", "motors", "foods", "brands",
-            "notion", "simple", "clear", "bright", "quantum", "vision", "future", "modern", "public", "people"}
+            "notion", "simple", "clear", "bright", "quantum", "vision", "future", "modern", "public", "people",
+            "forward", "point"}  # "move forward", "at some point" in rejections named Forward and Point72 (2026-12-16)
 _PLATFORMS = {"workday", "myworkday", "linkedin", "greenhouse", "lever", "ashby", "icims", "indeed", "glassdoor",
               "handshake", "simplify", "hackerrank", "codesignal", "oracle", "google"}
 _SUFFIXES = {"inc", "incorporated", "llc", "ltd", "limited", "corp", "corporation", "co", "company", "plc", "lp", "llp",
@@ -266,14 +267,22 @@ def company_key(name: str) -> str:
 
 
 def company_keys(name: str) -> list[str]:
-    """The names an email may use for a company: its whole name, and its first word when that word is distinctive
-    ("Fanatics" for "Fanatics Collectibles", 2026-11-27)."""
+    """The names an email may use for a company: its whole name, the name it does business as ("Midwest Physicians
+    Administrative Services, LLC dba Duly Health and Care" writes as Duly Health and Care, 2026-12-16), and the first
+    word of either when that word is distinctive ("Fanatics" for "Fanatics Collectibles", 2026-11-27)."""
     key = company_key(name)
-    words = key.split()
-    keys = [key] if len(key.replace(" ", "")) >= 3 else []
-    if len(words) > 1 and len(words[0]) >= 5 and words[0] not in _GENERIC | _PLATFORMS:
-        keys.append(words[0])
-    return keys
+    names = [key]
+    trade = re.split(r"\b(?:dba|d b a|doing business as)\b", key)
+    if len(trade) > 1 and trade[-1].strip():
+        names.append(trade[-1].strip())
+    keys = []
+    for one in names:
+        words = one.split()
+        if len(one.replace(" ", "")) >= 3:
+            keys.append(one)
+        if len(words) > 1 and len(words[0]) >= 5 and words[0] not in _GENERIC | _PLATFORMS:
+            keys.append(words[0])
+    return list(dict.fromkeys(keys))
 
 
 def company_index(apps: list[sqlite3.Row]) -> dict[str, list[sqlite3.Row]]:
@@ -309,6 +318,21 @@ def sender_labels(mail: "Mail", ats: bool) -> set[str]:
     if ats:
         labels |= set(re.split(r"[._\-+]", mail.sender_addr.partition("@")[0]))
     return labels - {"", "com", "www", "mail", "email", "no", "reply", "noreply"}
+
+
+def from_ats(mail: "Mail") -> bool:
+    return any(mail.domain == d or mail.domain.endswith("." + d) for d in _ATS_DOMAINS)
+
+
+def platform_employers(mail: "Mail", index: dict[str, list[sqlite3.Row]]) -> set[str]:
+    """A job site that is also the employer: "Handshake Recruiting Team" writing through Ashby is Handshake hiring
+    (#2285, 2026-12-16). Mail from the site's own domain (joinhandshake.com, myworkday.com) stays the site's."""
+    name = _norm(mail.sender_name)
+    if not _RECRUITING.search(mail.sender_name):
+        return set()
+    parts = mail.domain.split(".")
+    return {key for key in _PLATFORMS & index.keys()
+            if f" {key} " in name and not any(key in part for part in parts)}
 
 
 def _set_by(conn: sqlite3.Connection, app_id: int, status: str) -> str:
@@ -352,18 +376,21 @@ def job_ids_in(text: str, index: dict[str, list[sqlite3.Row]]) -> list[sqlite3.R
 def relevant(mail: Mail, index: dict[str, list[sqlite3.Row]]) -> tuple[str, set[str]]:
     """('keep' | 'code' | 'alert' | 'no', companies named in the sender or subject). Mail from a company Vatsal applied
     to counts only from its recruiting side, so an Amazon order or a Google security notice stays out."""
-    ats = any(mail.domain == d or mail.domain.endswith("." + d) for d in _ATS_DOMAINS)
+    ats = from_ats(mail)
+    labels = sender_labels(mail, ats)
     if mail.sender_addr in _ALERT_SENDERS or _ALERT_SUBJECT.search(mail.subject):
         return ("alert", set()) if ats or _JOB_WORDS.search(mail.subject) or "job" in mail.subject.lower() \
-            or companies_in(mail.sender_name, index, sender_labels(mail, ats)) else ("no", set())
+            or companies_in(mail.sender_name, index, labels) else ("no", set())
     job = bool(_JOB_WORDS.search(mail.subject))
-    from_companies = companies_in(mail.sender_name, index, sender_labels(mail, ats))
+    from_companies = companies_in(mail.sender_name, index, labels) | platform_employers(mail, index)
     recruiting = bool(_RECRUITING.search(f"{mail.sender_name} {mail.sender_addr.partition('@')[0]}"))
     if not (ats or job or (from_companies and recruiting)):
         return "no", set()
     if _CODE_WORDS.search(mail.subject):
         return "code", set()
-    return "keep", from_companies | companies_in(mail.subject, index)
+    # the sender's labels count with the subject too: "Thank you for applying at RLI." from rlicorp@myworkday.com
+    # names RLI Insurance Company by its short first word (2026-12-16)
+    return "keep", from_companies | companies_in(mail.subject, index, labels)
 
 
 def collect(conn: sqlite3.Connection, source: MailSource, since: date, own: Optional[str]) -> tuple[list[Mail], Counter]:
@@ -392,7 +419,7 @@ def collect(conn: sqlite3.Connection, source: MailSource, since: date, own: Opti
             counts["sign-in or verification emails (yours)"] += 1
             continue
         if not keys:
-            keys = companies_in(mail.body[:1500], index)
+            keys = companies_in(mail.body[:1500], index, sender_labels(mail, from_ats(mail)))
         named = job_ids_in(f"{mail.subject}\n{mail.body}", jobs)
         rows = named + [r for key in sorted(keys, key=len, reverse=True) for r in index[key]]
         unique = list({r["id"]: r for r in rows}.values())[:MAX_CANDIDATES]

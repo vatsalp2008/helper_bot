@@ -1005,6 +1005,37 @@ def test_ashbys_success_banner_is_a_confirmation(browser: Any) -> None:  # Paral
     page.close()
 
 
+def test_each_companys_words_in_ashbys_success_banner_are_a_confirmation(browser: Any) -> None:  # Quora, 2026-12-16
+    """Quora's banner, "Success. Thanks so much for applying to join us at Quora!", was logged as submitted_unverified
+    after Vatsal's submit went through."""
+    from helper.adapters import ashby
+
+    page = browser.new_page()
+    page.set_content("<body><div role='alert'><p>Success</p><p>Thanks so much for applying to join us at Quora! Our "
+                     "hiring managers will review your application and get in touch if there is a fit.</p></div></body>")
+    assert ashby.is_confirmation(page) is True  # the wording itself, on any site
+    served: dict[str, str] = {}
+    page.route("**/*", lambda route: route.fulfill(body=served.get(route.request.url, ""), content_type="text/html"))
+
+    def shown_at(url: str, body: str) -> bool:
+        served[url] = f"<html><body>{body}</body></html>"
+        page.goto(url)
+        return ashby.is_confirmation(page)
+
+    banner = "<div role='alert'><p>Success</p><p>Thanks! Our recruiting team will be in touch.</p></div>"
+    # any company's own words under the banner's "Success" title, on Ashby's own page
+    assert shown_at("https://jobs.ashbyhq.com/acme/1/application", banner) is True
+    # not the same words on a company's own page
+    assert shown_at("https://careers.acme.com/jobs/1", banner) is False
+    # Ashby's CAPTCHA error over the form, and a "Success" heading in a posting, aren't confirmations
+    assert shown_at("https://jobs.ashbyhq.com/acme/2/application", "<form><button>Submit Application</button></form>"
+                    "<div role='alert'><p>ERROR</p><p>There was a problem verifying this submission with CAPTCHA.</p>"
+                    "</div>") is False
+    assert shown_at("https://jobs.ashbyhq.com/acme/3", "<h2>Success</h2><p>Apply now to help our customers grow.</p>") \
+        is False
+    page.close()
+
+
 def test_jobvite_and_lifeattiktok_pages_name_the_employer_and_the_role(browser: Any) -> None:  # 2026-12-04
     # McKinstry's Jobvite page was read as company "Jobvite", role "McKinstry Careers"; TikTok's own site as "Lifeattiktok"
     body = "<p>" + "Acme Widgets builds better buildings. " * 8 + "</p>"
@@ -1459,3 +1490,63 @@ def test_jobvite_data_consent_picks_the_us_and_accepts(browser: Any) -> None:
     assert page.evaluate("() => document.body.getAttribute('data-accepted')") is None
     page.set_content("<body><form><label>First name<input></label></form></body>")
     assert not generic.jobvite_consent(page, wait_ms=500)  # no consent step at all
+
+
+def test_jobvite_residence_by_region_picks_the_one_for_his_state(browser: Any, monkeypatch: Any) -> None:
+    """Barracuda's Jobvite (2026-12-16) lists regions, not countries: "Europe", "California" and "All locations except
+    California & Europe". With no U.S. choice helper picked nothing, and the form never came."""
+    regions = ["Select your location of residence and language", "Europe", "California",
+               "All locations except California & Europe"]
+    assert generic.residence_choice(regions, "WA", "United States") == "All locations except California & Europe"
+    assert generic.residence_choice(regions, "Washington", None) == "All locations except California & Europe"
+    assert generic.residence_choice(regions, "CA", "United States") == "California"
+    assert generic.residence_choice(regions, None, "United States") is None  # no state to check the exception against
+    assert generic.residence_choice(regions, "WA", "Canada") is None
+    assert generic.residence_choice(["All locations except United States", "United States - English"], "WA") == \
+        "United States - English"
+    assert generic.residence_choice(["All locations except United States"], "WA") is None
+    assert generic.residence_choice(["United States (except California)", "California"], "WA") == \
+        "United States (except California)"
+    assert generic.residence_choice(["United States (except California)", "California"], "CA") == "California"
+    monkeypatch.setitem(generic.RESIDENCE, "state", "WA")
+    monkeypatch.setitem(generic.RESIDENCE, "country", "United States")
+    page = browser.new_page()
+    page.set_content(_JOBVITE_CONSENT.replace("__OPTIONS__", json.dumps(
+        [["1", "Europe"], ["2", "California"], ["3", "All locations except California & Europe"]])))
+    assert generic.jobvite_consent(page, wait_ms=3000)
+    assert page.evaluate("() => document.body.getAttribute('data-accepted')") == "3"
+    page.close()
+
+
+# Avature's resume step as University of Phoenix draws it (2026-12-17): the file box is hidden, "From Device" opens the
+# file chooser, and choosing the file uploads it and sends the step (the next page replaces this one)
+_AVATURE_METHODS = """<body><h1>Data Engineer Summer 2027 Internship</h1><p>Login if you are already registered.</p>
+<a id='methodButton--file' class='uploadResumeTriggerFile methodButton' role='button' data-registermethod='file'
+   onclick="document.getElementById('resumeFile').click()">From Device</a>
+<form id='manualRegisterMethodsForm'><label class='requiredField' for='resumeFile'>From Device *</label>
+<input id='resumeFile' type='file' name='resumeFile' aria-required='true' style='display: none;'>
+<span id='fileNameContainer'>No file selected</span></form>
+<script>document.getElementById('resumeFile').onchange = e => { const name = e.target.files[0].name;
+  setTimeout(() => { document.body.innerHTML = "<h2>Personal Info</h2><p id='up'>Uploaded " + name + "</p>"
+    + "<label for='fn'>First Name</label><input id='fn' name='firstName'>"; }, 300); };</script></body>"""
+
+
+def test_a_hidden_resume_box_is_filled_through_its_from_device_button(browser: Any, tmp_path: Path) -> None:
+    """University of Phoenix's Avature (2026-12-17): helper set the hidden box and the page never moved; the file has
+    to go through the button's file chooser, which uploads it and goes on to Personal Info."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content(_AVATURE_METHODS)
+    upload = next(q for q in generic.discover(page) if q.type == "file")
+    assert upload.label.startswith("From Device") and upload.required
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    results = generic.fill_form(page, [PlannedAnswer(field=upload.field_name, label=upload.label, type="file",
+                                                     required=True, kind="auto", value=str(pdf), confidence=1.0,
+                                                     source="resume")],
+                                pdf, country=None, city=None, pause=lambda: None)
+    assert [r.ok for r in results] == [True], [r.detail for r in results]
+    assert page.locator("#up").inner_text() == "Uploaded AlexExample_Resume.pdf"  # the step went on by itself
+    assert [q.label for q in generic.discover(page)] == ["First Name"]  # the next page is the one read now
+    page.close()

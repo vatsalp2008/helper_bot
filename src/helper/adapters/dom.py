@@ -547,6 +547,42 @@ def fill_dom_form(root: Any, answers: list[Any], resume_pdf: Path, *, city: Opti
     return results
 
 
+# Avature's "From Device" (University of Phoenix, 2026-12-17): the file box is hidden, and the file chosen through the
+# button's own file chooser is what uploads the resume and sends the step; setting the hidden box alone did nothing
+_CHOOSER_TRIGGERS = "[data-registermethod=file], .uploadResumeTriggerFile"
+
+
+def _choose_through_trigger(root: Any, box: Any, upload: Path) -> bool:
+    """Upload through a button that opens the file chooser, for a hidden file box whose page sends the step itself.
+    True when the file went through the chooser (the page has moved on, or finished loading in 30 seconds)."""
+    try:
+        if not box.count() or box.is_visible():
+            return False
+        trigger = root.locator(_CHOOSER_TRIGGERS).locator("visible=true").first
+        if not trigger.count():
+            return False
+        page = box.page
+        before = page.url
+        with page.expect_file_chooser(timeout=10000) as chooser:
+            trigger.click(timeout=5000)
+        chooser.value.set_files(str(upload))
+    except Exception:
+        return False
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:  # the step goes on by itself: a new page, or the box gone from this one
+        try:
+            if page.url != before or not box.count():
+                break
+        except Exception:
+            break
+        page.wait_for_timeout(500)
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=15000)
+    except Exception:
+        pass
+    return True
+
+
 def _inside(block: Any, css: str) -> Any:
     """The control in a question's block, or the block itself when the reader tagged the control directly (fields with
     no wrapper of their own)."""
@@ -592,7 +628,10 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
               date_text: Callable[[str], str]) -> tuple[bool, Optional[str], str]:
     if a.type == "file":
         upload = Path(a.value) if a.key in ("transcript", "cover_letter") and a.value else pdf
-        _inside(block, "input[type=file]").set_input_files(str(upload))
+        box = _inside(block, "input[type=file]")
+        if _choose_through_trigger(root, box, upload):
+            return True, upload.name, ""
+        box.set_input_files(str(upload))
         wait_for_upload(root, upload.name)
         if not upload_finished(root):
             return False, upload.name, "the upload didn't finish"

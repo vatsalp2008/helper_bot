@@ -106,21 +106,32 @@ def fill_education(root: Any, schools: Any, pause: Callable[[], None]) -> list[c
     except HelperError as exc:
         return [common.FieldResult("education-0", "Education", False, None, f"couldn't list your schools: {exc}")]
     entries = widget.locator(_EDUCATION_ENTRY)
+    # the short layout: "School Name" is one school search right in the field, with no entries and no Add Education
+    # button, so the field itself is the one entry. Quora's required one (2026-12-16) was skipped without a word, and
+    # the form refused Vatsal's submit: "Missing entry for required field: School Name"
+    single = not entries.count() and not widget.locator(_EDUCATION_ADD).count() and \
+        widget.locator("input[role=combobox]").count() > 0
     today = date.today()
     results: list[common.FieldResult] = []
     for i, s in enumerate(schools):
         field, label = f"education-{i}", f"Education {i + 1}: {s.degree}, {s.school}"
-        if entries.count() <= i:
-            add = widget.locator(_EDUCATION_ADD)
-            if not add.count():
-                break  # the form takes one school: the first (current) one is in
-            add.first.click()
-            try:
-                entries.nth(i).wait_for(timeout=5000)
-            except Exception:
-                results.append(common.FieldResult(field, label, False, None, "the next education entry didn't appear"))
-                break
-        entry = entries.nth(i)
+        if single:
+            if i:
+                break  # one school: the first (current) one is in
+            entry = widget
+        else:
+            if entries.count() <= i:
+                add = widget.locator(_EDUCATION_ADD)
+                if not add.count():
+                    break  # the form takes one school: the first (current) one is in
+                add.first.click()
+                try:
+                    entries.nth(i).wait_for(timeout=5000)
+                except Exception:
+                    results.append(common.FieldResult(field, label, False, None,
+                                                      "the next education entry didn't appear"))
+                    break
+            entry = entries.nth(i)
         current = s.end is not None and (s.end.year, s.end.month) >= (today.year, today.month)
         problems: list[str] = []
         try:
@@ -198,8 +209,25 @@ def _choose_school(root: Any, entry: Any, school: str) -> tuple[bool, str]:
     return False, f"'{school}' isn't in Ashby's school list{seen}"
 
 
+# Ashby's green banner is titled "Success", and each company writes its own words under it: Parallel's, CodeRabbit's and
+# Quora's ("Thanks so much for applying to join us at Quora!", 2026-12-16) were each logged as submitted_unverified first.
+# Read only on Ashby's own pages, never on a company page around an embedded form.
+_SUCCESS_BANNER_RE = re.compile(r"(?im)^[ \t]*success[ \t]*\n(?:[ \t]*\n)*[^\n]*\b(?:thank|received|submitted|submitting)")
+
+
 def is_confirmation(page: Any, form: Optional[Any] = None) -> bool:
-    return common.is_confirmation(page, form, hosts=HOSTS)
+    if common.is_confirmation(page, form, hosts=HOSTS):
+        return True
+    frames = [page.main_frame] + ([form] if form is not None and form is not page.main_frame else [])
+    frames += [f for f in page.frames if f not in frames]
+    for frame in frames:
+        try:
+            if any(h in urlparse(frame.url).netloc for h in HOSTS) and \
+                    _SUCCESS_BANNER_RE.search(frame.locator("body").inner_text(timeout=2000)):
+                return True
+        except Exception:
+            continue
+    return False
 
 
 SUBMIT_BUTTONS = ("button.ashby-application-form-submit-button", "button:has-text('Submit Application')")

@@ -213,6 +213,14 @@ def _apply_link(page: Any) -> Optional[Any]:
                     return loc.nth(i)
         except Exception:
             continue
+    # the career site's own Apply button, whatever it says: Arthrex's reads "I'm Interested" (2026-12-16)
+    try:
+        loc = page.main_frame.locator("a.dialogApplyBtn, a[id^='apply-button-'], button[id^='apply-button-']")
+        for i in range(loc.count()):
+            if loc.nth(i).is_visible():
+                return loc.nth(i)
+    except Exception:
+        pass
     return None
 
 
@@ -415,14 +423,14 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     if not button:
         if _visible(page, "#fbqa_apply"):
             # Quick Apply: the account, the documents and the questions on one page, all sent by its Apply (Capgemini,
-            # 2026-12-14). helper never clicks Apply here, and doesn't fill this layout's documents and questions yet.
+            # 2026-12-14). helper fills the documents and questions below the account fields like an application page
+            # and stops at Apply, which stays his (Vatsal, 2026-12-17, McDonald's: "why can u not fill this usrself?").
             # No account is noted: the page changing as he types isn't one made (a later run that finds it made is
             # told "already exists" and signs in)
             out.done.add("created")
-            return _hand_over(page, ctx, "this is SuccessFactors' one-page Quick Apply: the account fields are filled "
-                                         "in. Attach the resume and cover letter, answer the questions and click Apply "
-                                         "yourself (helper doesn't fill Quick Apply pages yet, and never clicks Apply "
-                                         "here).") != "timeout"
+            ctx.say("SuccessFactors' one-page Quick Apply: the account fields are filled in; helper fills the documents "
+                    "and questions below them too.")
+            return not _form(page, ctx, out)
         return _his_create(page, ctx, out, "click Create Account in the window.")
     out.done.add("created")  # one attempt, whatever happens
     if checkbox_captcha(page):
@@ -545,6 +553,9 @@ _FIELDS_JS = r"""() => {
     if (!t) t = txt(e.getAttribute('aria-label') || e.title || '');
     return t;
   };
+  // a radio's own words: its aria-labelledby, else Quick Apply's <label for> (McDonald's Gender, 2026-12-17)
+  const radioText = r => { const l = r.id && document.querySelector(`label[for="${CSS.escape(r.id)}"]`);
+    return byIds(r.getAttribute('aria-labelledby')) || txt(l ? l.innerText : '') || txt(r.innerText) || txt(r.getAttribute('aria-label')); };
   const heads = [...document.querySelectorAll('[id$="topBar"]')].map(h => [h, txt(h.innerText)]);
   const sectionOf = e => { let s = ''; for (const [h, name] of heads) { if (h.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) s = name; } return s; };
   document.querySelectorAll('[data-sf-key]').forEach(e => e.removeAttribute('data-sf-key'));
@@ -554,8 +565,8 @@ _FIELDS_JS = r"""() => {
     done.add(el);
     let label = labelOf(el);
     const box = fieldBox(el);
-    const required = /^\*/.test(label) || !!(box && box.querySelector('.requiredField')) || el.getAttribute('aria-required') === 'true';
-    label = label.replace(/^\*\s*/, '').trim();
+    const required = /^\*|\*$/.test(label) || !!(box && box.querySelector('.requiredField')) || el.getAttribute('aria-required') === 'true';
+    label = label.replace(/^\*\s*/, '').replace(/\s*\*$/, '').trim();  // Quick Apply puts the star last: "City:*"
     const section = sectionOf(el);
     const name = el.getAttribute('name') || '';
     let key = (name && !/^\d/.test(name) ? name : 'lbl:' + label.toLowerCase().slice(0, 80)) + '@' + section;
@@ -568,11 +579,15 @@ _FIELDS_JS = r"""() => {
   // one query, so the fields come in page order: a job's or a school's fields are read as one entry
   // SuccessFactors' dates are UI5 web components (<ui5-date-picker-...>, the box inside their shadow DOM; Hyundai,
   // 2026-12-04: the signature date and every job's From and End Date were missed)
-  document.querySelectorAll('[ui5-date-picker], input[placeholder="MM/DD/YYYY"], input[id$="_txtFld"], input[name^="VFLD"], textarea, input[id$="_input"], [role=radiogroup]').forEach(e => {
+  // Quick Apply's own boxes are plain inputs named tor__f... (McDonald's Mobile Phone, City, salary; 2026-12-17)
+  const plain = 'input[name^="tor__f"]:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=button]):not([type=submit])';
+  document.querySelectorAll(`[ui5-date-picker], input[placeholder="MM/DD/YYYY"], input[id$="_txtFld"], input[name^="VFLD"], ${plain}, textarea, input[id$="_input"], [role=radiogroup]`).forEach(e => {
     if (e.getAttribute('role') === 'radiogroup') {
-      const options = [...e.querySelectorAll('[role=radio]')].map(r => byIds(r.getAttribute('aria-labelledby')) || txt(r.innerText));
-      const checked = [...e.querySelectorAll('[role=radio]')].find(r => r.getAttribute('aria-checked') === 'true');
-      add(e, 'radio', {options, value: checked ? (byIds(checked.getAttribute('aria-labelledby')) || '') : ''});
+      const radios = [...e.querySelectorAll('[role=radio]')];
+      if (radios.some(r => /^fbclc_/.test(r.getAttribute('name') || ''))) return;  // the account's own (Make My Profile Visible to)
+      const options = radios.map(radioText);
+      const checked = radios.find(r => r.getAttribute('aria-checked') === 'true' || r.checked === true);
+      add(e, 'radio', {options, value: checked ? radioText(checked) : ''});
     } else if (e.hasAttribute('ui5-date-picker')) add(e, 'date', {value: e.getAttribute('value') || ''});
     else if (e.getAttribute('placeholder') === 'MM/DD/YYYY' && !e.getRootNode().host) add(e, 'date');
     else if (e.tagName === 'TEXTAREA') add(e, 'textarea');
@@ -712,9 +727,12 @@ def _choose_radio(page: Any, key: str, option: str) -> bool:
       const txt = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
       for (const r of g.querySelectorAll('[role=radio]')) {
         const by = (r.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => (document.getElementById(i) || {}).innerText || '').join(' ');
-        if (txt(by || r.innerText) === want) { const click = document.getElementById(r.id.replace(/_anchor$/, '_radio')) || r;
+        const own = r.id && document.querySelector(`label[for="${CSS.escape(r.id)}"]`);  // Quick Apply's plain radios
+        if (txt(by || (own ? own.innerText : '') || r.innerText) === want) {
+          const click = document.getElementById(r.id.replace(/_anchor$/, '_radio')) || r;
           click.setAttribute('data-sf-pick', '1'); return r.id; } }
       return null; }"""
+    checked = "(id) => { const r = document.getElementById(id); return !!r && (r.getAttribute('aria-checked') === 'true' || r.checked === true); }"
     root = page.main_frame
     try:
         root.evaluate("() => document.querySelectorAll('[data-sf-pick]').forEach(e => e.removeAttribute('data-sf-pick'))")
@@ -723,7 +741,7 @@ def _choose_radio(page: Any, key: str, option: str) -> bool:
             return False
         root.locator("[data-sf-pick='1']").first.click(timeout=5000)
         page.wait_for_timeout(500)
-        return root.locator(f"[id={json.dumps(rid)}]").get_attribute("aria-checked") == "true"
+        return bool(root.evaluate(checked, rid))
     except Exception:
         return False
 
@@ -1033,7 +1051,12 @@ def _level(degree: str, options: list[str]) -> Optional[str]:
 def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
     results: list[Any] = []
     done: set[int] = set()
-    section = next((s for s in _sections(page) if _SCHOOL_SECTION_RE.search(s)), "Formal Education")
+    heads = _sections(page)
+    section = next((s for s in heads if _SCHOOL_SECTION_RE.search(s)), None)
+    if section is None and heads:
+        section = "Formal Education"
+    if section is None:  # no sections at all, so no school rows: McDonald's Quick Apply (2026-12-17) reported both
+        return results   # schools as "couldn't finish"
     for entry in ctx.schools:
         rows = _rows(_read(page).get("fields", []), section)
 

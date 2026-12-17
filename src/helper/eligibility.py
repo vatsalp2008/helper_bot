@@ -711,9 +711,11 @@ def _employment(title: str, text: str) -> Employment:
         return "co_op"
     # an internship the candidate had isn't this job: "Internship or project experience" in Meyer's preferred list
     # made its full-time junior role an internship, and its start date January (2026-11-30)
-    for m in re.finditer(r"(?i)\binternships?\b", head):
+    # "intern" too: Trimble's "Software Product Manager (Summer 2027)" says "Software Product Management Intern" only in
+    # its text, and got May 2027 instead of a summer internship's December 2027 (2026-12-16)
+    for m in re.finditer(r"(?i)\bintern(?:ship)?s?\b", head):
         before, after = head[max(0, m.start() - 25):m.start()].lower(), head[m.end():m.end() + 30].lower()
-        if re.search(r"(previous|prior|past|relevant|any)\s+$", before) or re.match(
+        if re.search(r"(previous|prior|past|relevant|any|former)\s+$", before) or re.match(
                 r"\s*(or|and|/)?\s*(\w+\s+)?(experience|exposure)\b|\s+experience\b", after):
             continue
         # one of the ways to show the skills, beside coursework or projects (Nike, 2026-12-03)

@@ -295,6 +295,57 @@ def assist(
     typer.echo(run_assist(_paths(), run_id, open_browser=not no_open))
 
 
+class University(str, Enum):
+    handshake = "handshake"
+    nuworks = "nuworks"
+
+
+@app.command()
+@guarded
+def login(
+    site: Annotated[University, typer.Argument(help="handshake or nuworks.")],
+    check: Annotated[bool, typer.Option("--check", help="Only say whether you're signed in.")] = False,
+    close: Annotated[bool, typer.Option("--close", help="Close the university browser (its sign-in ends).")] = False,
+    minutes: Annotated[float, typer.Option("--minutes", help="How long to wait while you sign in.")] = 10,
+) -> None:
+    """Sign in to Handshake or NUworks in helper's university window. The Northeastern SSO and Duo are yours: helper
+    never types your university login. The window stays open, signed in, for helper's later commands."""
+    from .config import load_config
+    from .university import login as university_login, stop_browser
+
+    if close:
+        typer.echo("Closed the university browser." if stop_browser() else "The university browser wasn't running.")
+        return
+    paths = _paths()
+    ok = university_login(paths, load_config(paths), site.value, check=check, minutes=minutes, say=typer.echo)
+    if check and not ok:
+        raise typer.Exit(4)
+
+
+@app.command()
+@guarded
+def capture(
+    site: Annotated[Optional[University], typer.Argument(help="handshake or nuworks (with --trial).")] = None,
+    trial: Annotated[bool, typer.Option("--trial", help="Save the pages you use in the university window.")] = False,
+    mail: Annotated[bool, typer.Option("--mail", help="Read Handshake's alert emails and where their links lead.")] = False,
+    minutes: Annotated[float, typer.Option("--minutes", help="How long a trial capture runs.")] = 60,
+    days: Annotated[int, typer.Option("--days", help="How far back --mail looks.")] = 30,
+) -> None:
+    """Step 0 of the Handshake/NUworks plan, read-only. `--trial` saves each page and the site's data requests while
+    you use the site (sign-in pages are never saved); `--mail` saves Handshake's alert emails and follows their links."""
+    from .config import load_config
+    from .university import capture_mail, capture_trial
+
+    paths = _paths()
+    if mail:
+        capture_mail(paths, days=days, say=typer.echo)
+        return
+    if not trial or site is None:
+        raise HelperError("Use `helper capture handshake --trial`, `helper capture nuworks --trial` or "
+                          "`helper capture --mail`. Saving postings to the list comes after the trial.")
+    capture_trial(paths, load_config(paths), site.value, minutes=minutes, say=typer.echo)
+
+
 @app.command()
 @guarded
 def find(
@@ -514,6 +565,47 @@ def queue_page_sent(
 inbox_app = typer.Typer(help="What your application emails say: rejections, assessments, interviews, offers.",
                         no_args_is_help=False, invoke_without_command=True)
 app.add_typer(inbox_app, name="inbox")
+
+
+outreach_app = typer.Typer(help="Recruiter emails as Gmail drafts you send yourself (helper never sends email).",
+                           no_args_is_help=True)
+
+
+def _numbers(only: Optional[str]) -> Optional[set[int]]:
+    if not only:
+        return None
+    try:
+        return {int(n) for n in only.replace(" ", "").split(",") if n}
+    except ValueError:
+        raise HelperError("--only takes draft numbers separated by commas, like --only 1,3,7") from None
+
+
+@outreach_app.command("drafts")
+@guarded
+def outreach_drafts(
+    file: Annotated[Path, typer.Argument(help="The drafts file, e.g. exports/recruiter_emails_2026-12-06.md.")],
+    only: Annotated[Optional[str], typer.Option("--only", help="Only these draft numbers, e.g. 1,3,7.")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Show what would be drafted; write nothing.")] = False,
+) -> None:
+    """Put each ready email in your Gmail Drafts, with its resume attached. You read and send each one; helper never
+    sends. Entries without a plain address (LinkedIn, none) are listed for you."""
+    from .outreach import create_drafts
+
+    create_drafts(_paths(), file.resolve(), only=_numbers(only), dry_run=dry_run, say=typer.echo)
+
+
+@outreach_app.command("status")
+@guarded
+def outreach_status(
+    file: Annotated[Path, typer.Argument(help="The drafts file the drafts came from.")],
+) -> None:
+    """Which drafts are still in Gmail's Drafts and which you've sent (read-only)."""
+    from .outreach import status
+
+    status(_paths(), file.resolve(), say=typer.echo)
+
+
+app.add_typer(outreach_app, name="outreach")
 
 
 @inbox_app.callback()

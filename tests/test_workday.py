@@ -837,6 +837,18 @@ def test_claude_answers_while_the_form_waits(repo: Path) -> None:
     _ask_claude_midfill(paths, state, job, again, lambda: False, wait_seconds=1, poll=0.1)
     assert again[0].value == "Because I like data tools." and not (folder / "questions_needed.json").exists()
 
+    # ...but a box Workday emptied takes numbers only, so the words Claude gave it go back to Claude, not into the box
+    # again (TMNA's "I require a minimum pay of": "Negotiable" came back empty twice, 2026-12-16)
+    earlier = json.loads((folder / "claude_answers.json").read_text(encoding="utf-8"))
+    earlier["workday:q7"] = "Negotiable"
+    (folder / "claude_answers.json").write_text(json.dumps(earlier), encoding="utf-8")
+    pay = [PlannedAnswer(field="workday:q7", label="Minimum hours you can work", type="number", required=True,
+                         kind="unknown")]
+    _ask_claude_midfill(paths, state, job, pay, lambda: False, wait_seconds=0.5, poll=0.1)
+    assert pay[0].value is None
+    assert [x["field"] for x in json.loads((folder / "questions_needed.json").read_text())["questions"]] == ["workday:q7"]
+    (folder / "questions_needed.json").unlink()
+
     # Oracle draws the page anew after Submit and numbers its fields again (Ralliant, 2026-11-19): a long question is
     # found by its words; a short, common one isn't
     dod = "Are you, or have you been in the last 2 years, a “Covered DoD official”?"

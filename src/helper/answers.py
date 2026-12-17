@@ -168,7 +168,15 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                       r"|\b(acknowledge|accept|agree to)\b.{0,60}\barbitration\b"
                       # a label that is only the notice's name, its one choice "I acknowledge receipt of the Applicant
                       # Privacy Notice." (Smartsheet, 2026-12-07)
-                      r"|^\W*(job )?(applicant|candidate|recruitment) privacy (notice|policy|statement)\W*$", 0.9),
+                      r"|^\W*(job )?(applicant|candidate|recruitment) privacy (notice|policy|statement)\W*$"
+                      # University of Phoenix's Avature (2026-12-17): an at-will acknowledgment ("I understand that if
+                      # an employment relationship is established I have the right to terminate my employment at any
+                      # time ... University of Phoenix retains the same right") got his school; and the bare "I
+                      # consent" and "I acknowledge" boxes under the contact consent and the Arbitration Policy were
+                      # left to him (key_for ticks a bare one only when it's required)
+                      r"|\bI understand\b.{0,100}\bemployment\b.{0,160}\b(terminate|at[- ]will)\b"
+                      r"|\bat[- ]will\b.{0,80}\b(employment|employee|basis)\b"
+                      r"|^\W*I (acknowledge|consent|agree|accept)\W*$", 0.9),
     # Vatsal, 2026-12-01: "for questions like this the answer stays no". The follow-up box under such a question ("If
     # yes, please list the institution name and level of the individual. Enter N/A if not applicable.") got the
     # school, Northeastern University, from the school rule (State Street)
@@ -328,6 +336,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("sponsorship", r"\bsponsor", 0.95),
     # "Will you now or in the future require Vertiv to help you obtain an employment visa?" (Vertiv on Oracle, 2026-11-19)
     ("sponsorship", r"\brequire\b.{0,40}\bhelp you (obtain|get|secure)\b.{0,30}\b(employment|work) visa\b", 0.95),
+    # "Will you now, or in the future require SDI Presence to file a petition or application for employment-based visa
+    # status on your behalf...?" (SDI Presence, 2026-12-16: it came to Claude)
+    ("sponsorship", r"\b(file|submit)\b.{0,20}\bpetition\b.{0,60}\bvisa\b", 0.95),
     # "Are you an F1 student who has or will be applying for CPT, OPT, or STEM OPT?" (Boston Scientific, 2026-11-17):
     # the profile's f1_student answer. After the sponsorship rule, so a sponsorship question naming F-1 stays there.
     ("f1_student", r"\bF-?1\b.{0,12}\b(student|visa|status)\b|\bon an? F-?1\b"
@@ -540,10 +551,14 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("notice_period", r"^\W*notice period\W*$|\bhow much notice\b|\bwhat is your notice period\b", 0.9),
     ("salary", r"\bsalary\b|\bcompensation\b|\bpay (expectation|range)s?\b|\bwages?\b|"
                r"\b(desired|expected|hourly|annual)\b.{0,20}\b(pay|rate|wage)\b"
-               r"|\brequired (pay )?(rate|pay)\b", 0.9),  # "What is your required pay rate?" (Thorlabs, 2026-12-08)
+               r"|\brequired (pay )?(rate|pay)\b"  # "What is your required pay rate?" (Thorlabs, 2026-12-08)
+               r"|\bminimum (acceptable )?(pay|rate)\b", 0.9),  # "I require a minimum pay of" (TMNA, 2026-12-16)
     ("how_did_you_hear", r"\bhow did you (hear|learn|find|connect|come across|come to know)\b|\bwhere did you (hear|find|"
                          r"learn)\b", 0.95),  # "How did you come to know about this opportunity?" (Vertiv, 2026-11-19)
-    ("how_did_you_hear", r"\bsource\b", 0.85),
+    # "Source", "Lead source", "Referral source"; not "open source", "data source", "source code" or "source control":
+    # Quora's 200-word project question "(coursework, internship, personal, or open source)" got "Career site"
+    # (2026-12-16)
+    ("how_did_you_hear", r"(?<!open )(?<!open-)(?<!data )\bsource\b(?![ -](code|control)\b)", 0.85),
     ("referral", r"\b(referred|referral)\b", 0.9),
     ("age_18", r"\b18\b|\beighteen\b|\blegal age\b", 0.9),
     # Vatsal, 2026-11-30 ("the answers were easy"): his record is clean, so convictions, bonding, pretrial diversion,
@@ -760,6 +775,13 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             continue  # Careers@Trimble.com" (Trimble's AI consent) and "your work email address" (Atlanta Fed), 2026-12-01
         if key == "attestation" and not (q.type == "boolean" or q.options):
             continue  # "By typing my name below, I certify that..." is the signature box
+        if key == "terms_consent" and not q.required and re.fullmatch(r"(?i)\W*I (acknowledge|consent|agree|accept)\W*",
+                                                                      text):
+            continue  # a bare "I consent" nobody requires could be a marketing opt-in: only a required one is ticked
+        if q.type == "boolean" and key == "school":
+            # a single checkbox is ticked or left, never a school's name: University of Phoenix's at-will box
+            # ("... University of Phoenix retains the same right") got "Northeastern University" (2026-12-17)
+            continue
         if key == "current_salary" and re.search(r"(?i)\bexpect\w*|\bdesired\b", text) and re.search(
                 r"(?i)\b(do not|don't|not to|never)\s+(disclose|share|include|provide|list)\b", text):
             # "What are your salary/wage compensation expectations? *Please do NOT disclose salary history/current
@@ -923,8 +945,10 @@ def posted_pay(text: str, level: Optional[str] = None) -> Optional[Pay]:
         around = text[max(0, m.start() - 80):m.end() + 40].lower()
         # a benefit's amount isn't pay: Voya's "Tuition reimbursement up to $5,250/year" came before its salary range
         # and became the answer (2026-11-30)
+        # (Disco's perks list, "$132/month commuter benefit", came before its "$110,000 - $140,000" and became 2000,
+        # 2026-12-16)
         if re.search(r"tuition|reimburse|bonus|stipend|relocation|401\s*\(?k|allowance|credit|sign[- ]on|referral"
-                     r"|per diem|wellness", _attached(text, m.start(), m.end())):
+                     r"|per diem|wellness|commut|budget", _attached(text, m.start(), m.end())):
             continue
         # the amount's own line says the period first: Voya's "$75,000-$90,000 USD" followed a sentence about
         # prorating "hours", which read as an hourly rate and dropped it (2026-11-30)
@@ -938,7 +962,9 @@ def posted_pay(text: str, level: Optional[str] = None) -> Optional[Pay]:
         if period == "year" and high < 200:
             # "the annual base salary range for this role is $25.00 - $34.00" is an hourly rate (Insulet, 2026-12-02)
             period = "hour"
-        if period == "hour" and low >= 500 or period == "year" and low < 1000:
+        # too small to be anyone's pay for that period: a perk ("$132/month commuter benefit")
+        if period == "hour" and low >= 500 or period == "year" and low < 10000 or period == "month" and low < 1000 \
+                or period == "week" and low < 250:
             continue
         if level is None:
             return Pay(low, high, period)
@@ -1382,6 +1408,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                              r"|\bsponsor\w*\s*\((?=[^)]*\bH-?1-?B\b)[^)]{0,60}?\b(CPT|OPT|F-?1)\b"
                              r"|\b(CPT|OPT)\b[^.?]{0,40}\b(count|includ|consider)"
                              r"|\b(select|answer|choose|check)\W+yes\W+if\b[^?]{0,60}?\b(CPT|OPT|F-?1)\b"
+                             # "Note: Individuals working pursuant to F-1 OPT/STEM OPT/CPT and planning to ask for
+                             # employment sponsorship in the future should answer "Yes."" (Republic Services, 2026-12-16)
+                             r"|\b(CPT|OPT|F-?1)\b[^?]{0,120}?\bshould\s+(answer|select|choose|check)\W+yes\b"
                              # "...and/or will you require issuance of an F-1 Curricular Practical Training letter or
                              # completion/signature of a Form I-983 STEM OPT Training Plan?" (Disney, 2026-12-02)
                              r"|\b(and/or|or)\s+(will you\s+)?(require|need)\b[^?]{0,80}?\b(CPT|OPT|F-?1|I-?983|"
@@ -2034,6 +2063,12 @@ def _decide(q: FormQuestion, value: Value, label_conf: float, cfg: Config,
         return {"kind": "unknown" if q.required else "skip", "source": value.source,
                 "note": f"the field takes a number only; your profile says '{value.text}'"}
     if q.type == "boolean":  # one checkbox: the value says whether to tick it, its label is not a choice
+        if not re.fullmatch(r"(?i)\s*(yes|no|true|false|i agree|agree|checked)\s*", text) and \
+                " ".join(text.strip(" *").split()).lower() != " ".join(q.label.strip(" *").split()).lower():
+            # a name or a place says nothing about ticking (the at-will box that got his school, 2026-12-17), and the
+            # fill leaves such a box unticked: Claude decides instead
+            return {"kind": "unknown" if q.required else "skip", "source": value.source,
+                    "note": "a single checkbox, and the matched profile value doesn't say whether to tick it"}
         return _finish(q, value, label_conf, text, 1.0, cfg)
     if q.options and value.searched:  # a place in a search box: its own entry, or found by searching at fill time
         opt, s = match_option(value.searched, q.options)  # never a looser match (two towns can share a ZIP code)

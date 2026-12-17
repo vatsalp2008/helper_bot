@@ -956,13 +956,75 @@ def decline_cookies(page: Any) -> bool:
 
 
 _US_RESIDENCE = re.compile(r"(?i)\bunited states\b|\bU\.?S\.?A\.?\b|\bU\.S\.(?!\w)|^\s*US\b")
+# his state and country from the profile, set by the fill: Jobvite's residence list can name regions instead of
+# countries ("Europe", "California", "All locations except California & Europe": Barracuda, 2026-12-16)
+RESIDENCE: dict[str, Optional[str]] = {"state": None, "country": None}
+_US_STATES = {"AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California", "CO": "Colorado",
+              "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho",
+              "IL": "Illinois", "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
+              "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
+              "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
+              "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York", "NC": "North Carolina",
+              "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania",
+              "RI": "Rhode Island", "SC": "South Carolina", "SD": "South Dakota", "TN": "Tennessee", "TX": "Texas",
+              "UT": "Utah", "VT": "Vermont", "VA": "Virginia", "WA": "Washington", "WV": "West Virginia",
+              "WI": "Wisconsin", "WY": "Wyoming", "DC": "District of Columbia"}
+
+
+_EXCEPT = re.compile(r"(?i)\b(?:except|excluding|other than|outside(?: of)?)\b")
+
+
+def _residence() -> tuple[Optional[str], Optional[str]]:
+    """(state, country) from the profile: set by the fill, else read here, since the posting is also read before any
+    fill (`helper apply`, `--rescan`). Nothing readable leaves both None, and only a U.S. choice gets picked."""
+    if not (RESIDENCE.get("state") or RESIDENCE.get("country")):
+        try:
+            from ..config import Paths, find_root, load_yaml
+            from ..models import Profile
+
+            address = Profile.model_validate(load_yaml(Paths(find_root()).profile)).tier1.address
+            RESIDENCE.update(state=address.state, country=address.country)
+        except Exception:
+            pass
+    return RESIDENCE.get("state"), RESIDENCE.get("country")
+
+
+def residence_choice(options: list[str], state: Optional[str], country: Optional[str] = None) -> Optional[str]:
+    """His choice in a "location of residence" list: the United States (English first); else the one naming his state;
+    else an "all locations except ..." choice that doesn't leave out his state or the U.S. None when unsure (no state
+    to check an exception against, or a country other than the U.S.)."""
+    if country and not _US_RESIDENCE.search(country):
+        return None
+    real = [o for o in options if o and not o.lower().startswith("select")]
+    name = _US_STATES.get(state.strip().upper(), state.strip()) if state and state.strip() else None
+    mine = re.compile(rf"(?i)\b{re.escape(name)}\b") if name else None
+
+    def split(option: str) -> tuple[str, str]:  # ("All locations ", " California & Europe")
+        m = _EXCEPT.search(option)
+        return (option[:m.start()], option[m.end():]) if m else (option, "")
+
+    def leaves_him_out(excepted: str) -> bool:
+        return bool(excepted) and (mine is None or bool(mine.search(excepted)) or bool(_US_RESIDENCE.search(excepted)))
+
+    us = [o for o in real if _US_RESIDENCE.search(split(o)[0]) and not leaves_him_out(split(o)[1])]
+    if us:
+        return next((o for o in us if re.search(r"(?i)\benglish\b", o)), us[0])
+    if mine is None:
+        return None
+    named = [o for o in real if mine.search(split(o)[0]) and not split(o)[1]]
+    if named:
+        return named[0]
+    rest = [o for o in real if re.search(r"(?i)\b(?:all|other|rest of)\b", split(o)[0]) and split(o)[1]
+            and not leaves_him_out(split(o)[1])]
+    return rest[0] if rest else None
 
 
 def jobvite_consent(page: Any, wait_ms: int = 10000) -> bool:
     """Jobvite's "Data Consent" step before the form (BioMarin, 2026-12-10): a "Location of Residence and Language"
     list (filled in by the page's script), then the chosen policy's notice with an Accept button. helper picks the
-    United States (his profile address) and accepts the data notice, as with every privacy acknowledgment (Vatsal,
-    2026-11-28). No U.S. choice, or no Accept button, leaves the page as it is."""
+    United States (his profile address), or the region his state is in when the list names regions (Barracuda,
+    2026-12-16), and accepts the data notice, as with every privacy acknowledgment (Vatsal, 2026-11-28). No such
+    choice, or no Accept button, leaves the page as it is."""
     select = page.locator("select#jv-country-select:visible")
     try:
         if not select.count():
@@ -974,10 +1036,10 @@ def jobvite_consent(page: Any, wait_ms: int = 10000) -> bool:
             if len([o for o in options if o and not o.lower().startswith("select")]) and not any("{{" in o for o in options):
                 break
             page.wait_for_timeout(300)
-        us = [o for o in options if _US_RESIDENCE.search(o)]
-        if not us:
+        choice = residence_choice(options, *_residence())
+        if not choice:
             return False
-        select.first.select_option(label=next((o for o in us if re.search(r"(?i)\benglish\b", o)), us[0]))
+        select.first.select_option(label=choice)
         accept = page.locator("form[name=consentForm] button[type=submit]:visible")
         end = time.monotonic() + wait_ms / 1000
         while not accept.count() and time.monotonic() < end:

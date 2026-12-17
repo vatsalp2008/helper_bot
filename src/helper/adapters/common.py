@@ -10,7 +10,8 @@ from urllib.parse import urlparse
 
 # Text that means the application went through (Greenhouse, Lever, Ashby).
 CONFIRMATION_RE = re.compile(
-    r"(?i)thank you for (?:applying|your application)|thanks for applying"  # not "your interest": job posts end with it
+    # not "your interest": job posts end with it. "Thanks so much for applying to join us at Quora!" (2026-12-16)
+    r"(?i)thank(?:s| you)(?: (?:so|very) much)? for (?:applying|your application)"
     # Ashby's green "Success" banner: "Thank you for submitting your application!" (Parallel, 2026-11-25)
     r"|thank(?:s| you) for submitting (?:your |an )?application"
     # Jobvite's "Application Sent! We will review your application..." (McKinstry, 2026-12-04)

@@ -237,6 +237,43 @@ def test_company_names_match_without_inc_or_punctuation() -> None:
     assert inbox.companies_in("Arch Workday", arch, {"myworkday", "archgroup"}) == {"arch u s mi services"}
     assert inbox.companies_in("Arch Workday", arch, {"myworkday", "dexcom"}) == set()
     assert inbox.companies_in("Visa questions", arch, {"greenhouse", "acme"}) == set()
+    # 2026-12-16: "move forward" and "at some point" in a rejection aren't Forward or Point72
+    words = {key: ["row"] for name in ("Forward", "Point 72") for key in inbox.company_keys(name)}
+    assert inbox.companies_in("decided to move forward with another candidate at this point", words) == set()
+    # 2026-12-16: a company writes under the name it does business as
+    assert inbox.company_keys("Midwest Physicians Administrative Services, LLC dba Duly Health and Care") == [
+        "midwest physicians administrative services dba duly health and care", "midwest", "duly health and care"]
+    assert inbox.company_keys("Acme Inc. d/b/a Roadrunner Supply") == ["acme d b a roadrunner supply",
+                                                                       "roadrunner supply", "roadrunner"]
+
+
+def test_a_trade_name_a_short_name_and_a_job_site_hiring_for_itself_find_their_applications(repo: Path) -> None:
+    # 2026-12-16: Duly's rejection, RLI's and Handshake's confirmations came with no candidates
+    paths, cfg, ids = _setup(repo)
+    conn = open_db(paths, cfg)
+    duly = apps.insert(conn, company="Midwest Physicians Administrative Services, LLC dba Duly Health and Care",
+                       role_title="Data Scientist I", status="applied")
+    rli = apps.insert(conn, company="RLI Insurance Company", role_title="Data Scientist Intern", status="applied")
+    hs = apps.insert(conn, company="Handshake", role_title="Software Engineer Intern", status="applied")
+    conn.commit()
+    conn.close()
+    mails = [
+        _mail("dulyhealthandcare@myworkday.com", "Update on Your Application with Duly Health and Care",
+              "The team has decided to move forward with another candidate for the Data Scientist I position.",
+              mid="<duly>"),
+        _mail("rlicorp@myworkday.com", "Thank you for applying at RLI.",
+              "Thank you for applying for the Data Scientist Intern opening at RLI.", mid="<rli>"),
+        _mail("Handshake Recruiting Team <no-reply@ashbyhq.com>",
+              "Thank you for applying to Handshake | Software Engineer Intern",
+              "We have received your application for the Software Engineer Intern role.", mid="<handshake>"),
+        # Handshake the job site writing from its own domain is not Handshake hiring
+        _mail("Handshake Jobs <jobs@joinhandshake.com>", "Your application to Acme was submitted",
+              "You applied to Software Engineer Intern at Acme.", mid="<handshake-site>"),
+    ]
+    run_id = _start(paths, cfg, FakeSource(mails))
+    inp = read_json(run_dir(paths, run_id) / inbox.INPUT)
+    by_id = {e["message_id"]: [c["application_id"] for c in e["candidates"]] for e in inp["emails"]}
+    assert by_id == {"<duly>": [duly], "<rli>": [rli], "<handshake>": [hs], "<handshake-site>": [ids["acme"]]}
 
 
 def test_html_only_mail_is_read_as_text() -> None:

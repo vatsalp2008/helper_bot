@@ -1429,3 +1429,144 @@ synonyms:
       - "already approved: Descriptive Statistics (z-scores, trends and outliers)"
     approved: true
     note: Added 2026-12-15 for WPS Health Solutions' Data Analyst Intern, Summer 2027 ("Develop machine learning models, outlier detection reports and dashboards for leadership needs"). Z-score anomaly detection on streaming trade events in PulseTrader; no fraud or claims outlier work is claimed.
+
+  - term: Recurrent Neural Networks
+    evidence:
+      - "investment_prediction: time-series forecasting with LSTM/GRU on 1.2M data points spanning 10+ years (68% directional accuracy with robust backtesting)"
+      - "skills: LSTM/GRU (Machine Learning & AI techniques); already approved: Neural Networks; already claimable: Deep Learning"
+    approved: true
+    note: 'Added 2026-12-16 for T-Mobile''s Summer 2027 AI Engineering Intern, REQ385419 ("Hands-on experience with predictive modeling and Deep Learning architectures, including Recurrent Neural Networks"). The posting''s name for the LSTM and GRU models he trained in Investment Prediction; no RNN research is claimed.'
+
+  - term: AI Evaluation
+    evidence:
+      - "echocoach: from-scratch LLM-as-judge evaluation harness comparing two system prompt variants on a 25-30 case labeled test set across 5 difficulty tiers, with a 4-axis rubric and t-tests (+1.3 Actionability, p < 0.01; borderline tone cost, p = 0.06)"
+      - "echocoach: ran the LoRA fine-tuned model through the same harness, and benchmarked fp16, INT8 and INT4 serving with the INT4 quality cost read against the judge's own noise floor"
+      - "chess_ai: tournament mode for performance evaluation of the LLM-powered agent (ChessGPT) and the classical engine"
+      - "skills: LLM-as-judge evaluation harnesses, statistical significance testing; already approved: Model Evaluation"
+    approved: true
+    note: 'Added 2026-12-16 for T-Mobile''s Summer 2027 AI Product Innovation Internship, REQ385135 (Preferred "experience with AI agents, RAG, voice AI or AI evaluation"). Evaluating his own LLM and agent outputs with labeled test sets, rubrics and significance tests; no evaluation of commercial voice assistants is claimed.'
+
+  - term: Concurrent Computing
+    evidence:
+      - "streamline: thread-safe concurrent operations using ConcurrentHashMap and CopyOnWriteArrayList for high-concurrency scenarios, with asynchronous JPA persistence decoupling message storage from real-time operations"
+      - "streamline: load testing and latency analysis tooling measuring p99 latency and system throughput"
+      - "scenarioforge: Ray parallel execution in the evaluation engine for the 50+ scenario library"
+      - "swarm: asynchronous, parallel AI agent platform (specialized Bees in isolated browser sandboxes)"
+      - "already claimable from the master text: Concurrency (StreamLine's high-concurrency scenarios)"
+    approved: true
+    note: 'Added 2026-12-16 for ASML''s Internship - Application Software QA Engineer, J-00354565 ("quality testing methodologies in concurrent computing software architecture environment"; "Good understanding of operating system, relational database, concurrent computing"). The posting''s name for the concurrency already in the master text (StreamLine''s thread-safe concurrent operations); no multithreading or operating-system internals are claimed.'
+
+  - term: Quality Engineering
+    evidence:
+      - "chef: 4 RSpec tests, each verified to fail against stock main and pass with the fix (including a regression guard for the & 0777 bit mask), CI green across 13 unit-spec jobs with 10,939 examples, lint and cookstyle clean"
+      - "spiceai: found the existing test only asserted the query plan's type, not its output; fixed with 2 regression tests and validated against the full suite (2,299 tests passing, make lint-rust clean)"
+      - "afterglow: full CI pipeline with lint, typecheck, Vitest unit tests, Playwright end-to-end tests, bundle-size budgets and Lighthouse CI, under a phase-gated build process"
+      - "already approved: Software Quality Assurance, Software Testing, Test Automation, Regression Testing"
+    approved: true
+    note: 'Added 2026-12-16 for ASML''s Internship - Application Software QA Engineer, J-00354565 ("Knowledge of software development lifecycle practices and quality engineering methodologies"). The posting''s name for the approved Software Quality Assurance; no QA job title or formal test plans are claimed.'
+
+  - term: AI-Enabled Test Automation
+    evidence:
+      - "echocoach: a from-scratch LLM-as-judge evaluation harness that used the Claude API as an automated judge to score every response of two prompt variants on a 25-30 case labeled test set across 5 difficulty tiers, with t-tests for significance"
+      - "themanager: a 7-agent AI pipeline (planner, architect, coder, tester, reviewer, debugger, docs) that turns specs into executable code"
+      - "already approved: Test Automation, Automated Testing, AI-Enabled Development"
+    approved: true
+    note: 'Added 2026-12-16 for ASML''s Internship - Application Software QA Engineer, J-00354565 ("designing and creating AI enabled test automation and efficiency optimization"). Automated testing where an LLM does the judging (EchoCoach''s harness) and an AI pipeline with a tester agent (theManager); no commercial AI testing tool is claimed.'
+
+  - term: Low-Code Tools
+    evidence:
+      - "ai_agent_discovery: multi-agent workflow orchestration via n8n (a node-based, low-code workflow automation tool) for automated data collection on 100+ AI agents"
+      - "f1_analytics: built a genuine Power BI report (Microsoft's low-code analytics tool) as an additional reporting layer alongside the React/D3.js dashboard"
+      - "traffic_accident: built a Tableau Public dashboard translating model findings into a visual narrative for non-technical stakeholders"
+      - "already in the Skills section: Power BI, Tableau"
+    approved: true
+    note: 'Added 2026-12-16 for TerraPower''s AI Developer Intern, job 4557005009 (Preferred "Exposure to Microsoft Power Platform, Copilot Studio, or other low-code tools"). n8n workflows and Power BI and Tableau dashboards in his own projects; Copilot Studio, Power Apps and Power Automate stay gaps.'
+
+  - term: Document Processing
+    evidence:
+      - "themanager: ingests PRDs/SRS via Gemma 4 and auto-generates kanban boards with structured user stories (an LLM turning requirement documents into structured records)"
+      - "ai_agent_discovery: data collection pipeline gathering information on 100+ AI agents from GitHub, Hugging Face Spaces and LangChain docs, embedded with local Ollama embeddings into ChromaDB for semantic search"
+      - "already approved: Document Extraction"
+    approved: true
+    note: 'Added 2026-12-16 for TerraPower''s AI Developer Intern, job 4557005009 ("Develop code-based solutions on internal AI tools, such as retrieval tools, document processing scripts, or integrations"). The posting''s name for the approved Document Extraction: LLM ingestion of requirement documents and a document-gathering RAG pipeline in his own projects; no OCR or enterprise document management work is claimed.'
+
+  - term: System Architecture
+    evidence:
+      - "ecommerce_platform: architected an event-driven platform of 9 independent microservices, each with its own database, with a choreography-based Saga pattern and a transactional outbox over Kafka"
+      - "pulsetrader: end-to-end streaming architecture (Kafka with Avro schema evolution, 3 Flink jobs with exactly-once semantics, TimescaleDB plus a BigQuery analytical layer)"
+      - "swarm: 5 Architecture Decision Records for a monorepo of 7 packages and 2 apps"
+      - "themanager: 4 auto-derived flow diagrams (Architecture, Dataflow, Lifecycle, Reasoning) for a 7-agent AI pipeline in a 7-package monorepo"
+      - "already approved: System Design, Software Architecture"
+    approved: true
+    note: Added 2026-12-16 for State Street's Software Engineering Intern - Full-time Internship (Jan - June 2027), R-801236 (core competency "System Architecture"). The posting's name for the approved System Design and Software Architecture; no architect title is claimed.
+
+  - term: Data Architecture
+    evidence:
+      - "ecommerce_platform: database-per-service design across 9 microservices (an RDS instance per service), with one service migrated from PostgreSQL to Cosmos DB to compare relational and non-relational data modeling"
+      - "experimentiq: dbt transformation layer in staging, intermediate and marts tiers (12 dbt models) over DuckDB (local) and Snowflake (production-scale)"
+      - "pulsetrader: TimescaleDB hypertables and continuous aggregates for sub-100ms real-time serving, with the analytical storage layer migrated to BigQuery for historical and batch queries"
+      - "already claimable: Data Modeling; already approved: Database Design, Data Engineering"
+    approved: true
+    note: Added 2026-12-16 for State Street's Software Engineering Intern - Full-time Internship (Jan - June 2027), R-801236 (core competency "Data Architecture"). Data models and storage layers he designed in his own projects; no enterprise data architecture role is claimed.
+
+  - term: Database Management
+    evidence:
+      - "ecommerce_platform: a dedicated database per microservice (an RDS instance each, provisioned with Terraform), one migrated from PostgreSQL to Cosmos DB"
+      - "experimentiq: a composite index on the PostgreSQL-backed assignment log cut query time from ~800ms to ~40ms (20x), confirmed with EXPLAIN ANALYZE"
+      - "pulsetrader: TimescaleDB hypertables and continuous aggregates, plus a BigQuery analytical layer"
+      - "seattle_transit: Flask REST API backed by PostgreSQL"
+      - "already approved: Database Design, Database Development, Relational Databases, Query Optimization"
+    approved: true
+    note: Added 2026-12-16 for State Street's Software Engineering Intern - Full-time Internship (Jan - June 2027), R-801236 (core competency "Database Management", and "Build and manage databases using a combination of database technologies"). Databases he built and tuned in his own projects; no database administrator role is claimed.
+
+  - term: Data Exploration
+    evidence:
+      - "traffic_accident: stratified 10% sample (772,840 rows) of 7.7M US accident records; preprocessing with leakage detection, imputation and weather bucketing; class imbalance (80.5%/19.5%) found and addressed"
+      - "f1_analytics: 500K+ historical data points across 10+ seasons; an interactive React.js/D3.js dashboard with race predictions, confidence intervals and driver comparisons; FastF1 race replay with full telemetry"
+      - "experimentiq: React/TypeScript dashboard with a SQL explorer (experiment builder, results, diagnostics, causal inference)"
+      - "already approved: Exploratory Data Analysis, Data Analysis, Data Profiling"
+    approved: true
+    note: Added 2026-12-16 for University of Phoenix's AD099 - Data Engineer Summer 2027 Intern ("Work with product teams to assist with ad-hoc data requests, data exploration and building business knowledge models"). The posting's name for the approved Exploratory Data Analysis; no business knowledge models or ad-hoc request work for product teams is claimed.
+
+  - term: Application Development
+    evidence:
+      - "nutritrack: food tracking web app (React 19, Vite) with food logging, a real-time nutritional dashboard and localStorage persistence"
+      - "ecommerce_platform: 9 independent microservices (Java Spring Boot, 1 in Go) with a React and TypeScript frontend"
+      - "streamline: distributed messaging system in Java 21 and Spring Boot with real-time WebSocket communication"
+      - "wardrobe: native iOS app (SwiftUI, UIKit, Core ML) digitizing a user's clothing collection"
+      - "transitlens: Android 10+ transit assistant (Kotlin, Jetpack Compose) with an offline-capable core"
+      - "already approved: Web Application Development, Software Engineering"
+    approved: true
+    note: Added 2026-12-16 for State Street's Software Engineering Intern - Full-time Internship (Jan - June 2027), R-801238 (core competency "Application Development"). The posting's name for the web, mobile and backend applications he built; no application developer title is claimed.
+
+  - term: Coding Standards
+    evidence:
+      - "chef: lint, func_spec, gem_tests, target_mode_specs, the Buildkite verify pipeline and cookstyle --chefstyle all clean on PR #16260, which reused the idiom already in the codebase (Chef::FileAccessControl::Unix#mode_from_resource, Mixlib::ShellOut#umask=) and was merged after a contested code review"
+      - "spiceai: every fix validated against the full test suite (2,299 tests passing), make lint-rust clean, zero warnings"
+      - "afterglow: full CI pipeline with lint, typecheck, Vitest unit tests, Playwright end-to-end tests and bundle-size budget checks"
+      - "already approved: Code Quality; already claimable: Code Review"
+    approved: true
+    note: Added 2026-12-16 for Schneider Electric's Software Engineer Intern, Summer 2027 ("Basic understanding of software development, coding standards, and testing"). Code he wrote to each project's lint, style and type checks (Cookstyle, lint-rust, typecheck); no company coding-standards program or static-analysis platform is claimed.
+
+  - term: AI-Assisted Engineering
+    evidence:
+      - "themanager: an AI-powered software factory whose 7-agent pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turns specs into executable code"
+      - "themanager: MCP integration (11 tools, 3 resources, 2 prompts) giving Cursor, Claude Code and Windsurf editor-native access"
+      - "already approved: AI-Assisted Development, AI-Enabled Development, Coding Agents, Agentic Coding"
+    approved: true
+    note: Added 2026-12-16 for Barracuda Networks' Data Engineer Intern ("Curiosity about AI-assisted engineering, with the judgment to verify what AI produces"). The posting's name for the approved AI-Assisted Development; no AI tool for Barracuda's own team is claimed.
+
+  - term: Time-Series Analysis
+    evidence:
+      - "investment_prediction: time-series forecasting platform using LSTM/GRU on 1.2M data points spanning 10+ years, 68% directional accuracy with robust backtesting across market conditions"
+      - "pulsetrader: Flink tumbling-window aggregation of trade events (VWAP, buy/sell ratio, z-scores) and anomaly detection, with TimescaleDB hypertables and continuous aggregates"
+      - "already claimable: Time-series forecasting (found in the master list's text)"
+    approved: true
+    note: Added 2026-12-16 for Applied Materials' Summer 2027 AI/Machine Learning Engineering Intern ("Experience with time-series analysis, anomaly detection, or predictive modeling"). The posting's name for his time-series forecasting and windowed stream aggregation; no equipment or sensor time-series work is claimed.
+
+  - term: Microsoft Excel
+    evidence:
+      - "skills: Excel (Data Science & Visualization), a confirmed hands-on skill (Vatsal, 2026-12-03)"
+      - "already approved: Spreadsheets"
+    approved: true
+    note: Added 2026-12-16 for Equitable's 2027 Summer Intern - Marketing Insights & Analytics ("Basic experience querying and analyzing data using SQL and Microsoft Excel"). The posting's full product name for Excel, which the master Skills section lists without a project tie; no named Excel project, formulas or pivot-table work is claimed.

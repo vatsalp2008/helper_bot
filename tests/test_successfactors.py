@@ -502,21 +502,109 @@ def test_an_apply_button_that_opens_a_menu_takes_its_apply_now_option(page: Any,
     assert not said
 
 
-def test_a_quick_apply_page_gets_its_account_fields_and_is_left_to_vatsal(page: Any, tmp_path: Path) -> None:
-    # Capgemini's Quick Apply: the account, the documents and the questions on one page sent by Apply (2026-12-14)
+def test_the_career_sites_own_apply_button_is_clicked_whatever_it_says(page: Any, tmp_path: Path) -> None:
+    # Arthrex's Apply button reads "I'm Interested" and helper didn't recognise the posting page (2026-12-16)
+    body = ("<body><h1>3D Application Developer Intern</h1><a class='btn btn-primary apply dialogApplyBtn' "
+            "id='apply-button-1' href='https://career4.successfactors.com/career?company=arthmock'>I'm Interested"
+            "</a></body>")
+    page.route("https://careers.arthmock.example/**", lambda route: route.fulfill(status=200, content_type="text/html",
+                                                                                 body=body))
+    page.goto("https://careers.arthmock.example/NorthAmerica/job/Naples-Intern-FL-34108/1373/?ats=successfactors")
+    assert sf._stage(page) == "posting"
+    said: list[str] = []
+    assert sf._posting(page, flow(said, _files(tmp_path))) is True
+    assert page.url.startswith("https://career4.successfactors.com/career?company=arthmock")
+
+
+# Quick Apply as McDonald's draws it (2026-12-17): the account fields, then plain tor__f... boxes labelled by <label for>
+# with the star last, SuccessFactors' dropdowns, a radio group of plain radios, the documents, and one Apply for all
+_QUICK_APPLY = """<body><h2>Create an Account</h2><input id='fbclc_userName'><input id='fbclc_emailConf'>
+<input id='fbclc_pwd' type='password'><input id='fbclc_pwdConf' type='password'><input id='fbclc_fName'>
+<input id='fbclc_lName'>
+<label id='vis'>Make My Profile Visible to:*</label><div role='radiogroup' aria-labelledby='vis'>
+ <input type='radio' role='radio' name='fbclc_searPref' aria-label='Any company recruiter worldwide'>
+ <input type='radio' role='radio' name='fbclc_searPref' aria-label='Only recruiters managing jobs I apply to'></div>
+<p>Accepted file types: DOCX, PDF, Image and Text</p>
+<div><span>Resume/CV:</span><div><span>Upload a Resume</span><div class='attachActions'>
+ <span id='97:_attachIcon' role='button' onclick="attach('97:')">+</span></div><span id='97:_name'></span></div></div>
+<div><span>Cover Letter:</span><div><span>Attach a Cover Letter</span><div class='attachActions'>
+ <span id='99:_attachIcon' role='button' onclick="attach('99:')">+</span></div><span id='99:_name'></span></div></div>
+<table>
+<tr><th><label for='tor__fcellPhone'>Mobile Phone:<span class='required'>*</span></label></th>
+ <td><input type='text' name='tor__fcellPhone' id='tor__fcellPhone' aria-required='true'></td></tr>
+<tr><th><label for='tor__fcity'>City:<span class='required'>*</span></label></th>
+ <td><input type='text' name='tor__fcity' id='tor__fcity' aria-required='true'>
+ <input type='hidden' name='tor__fcountry' id='tor__fcountry'></td></tr>
+<tr><th>Authorization</th><td><input type='text' id='17:_input' role='combobox' aria-required='true'
+ aria-label='Are you legally authorized to work in the United States?' placeholder='No Selection'>
+ <button type='button' id='17:_selectButton' onclick="openList('17:')">v</button>
+ <ul id='17:_list' role='listbox' hidden><li onclick="pick('17:', this)">Yes</li><li onclick="pick('17:', this)">No</li>
+ </ul></td></tr>
+<tr><th>Sponsorship</th><td><input type='text' id='21:_input' role='combobox' aria-required='true'
+ aria-label='Will you now or in the future require Mockco to commence ("sponsor") an immigration case in order to employ you (for example, H-1B)?' placeholder='No Selection'>
+ <button type='button' id='21:_selectButton' onclick="openList('21:')">v</button>
+ <ul id='21:_list' role='listbox' hidden><li onclick="pick('21:', this)">Yes</li><li onclick="pick('21:', this)">No</li>
+ </ul></td></tr>
+<tr><th><label for='tor__fUSsalary'>What is your salary expectation?<span class='required'>*</span></label></th>
+ <td><input type='text' name='tor__fUSsalary' id='tor__fUSsalary' aria-required='true'></td></tr>
+<tr><th><label for='tor__fgender'>Gender</label></th><td><div id='48:_groupLabel'>Gender</div>
+ <ul role='radiogroup' aria-labelledby='48:_groupLabel'>
+ <li><input type='radio' role='radio' id='48:_item_0' name='tor__fgender' checked><label for='48:_item_0'>No Selection</label></li>
+ <li><input type='radio' role='radio' id='48:_item_1' name='tor__fgender'><label for='48:_item_1'>Female</label></li>
+ <li><input type='radio' role='radio' id='48:_item_2' name='tor__fgender'><label for='48:_item_2'>Male</label></li>
+ </ul></td></tr>
+</table>
+<button type='submit' id='fbqa_apply' onclick="document.title='applied'; return false;">Apply</button>
+<script>
+function openList(base) { document.getElementById(base + '_list').hidden = false; }
+function pick(base, li) { document.getElementById(base + '_input').value = li.innerText; document.getElementById(base + '_list').hidden = true; }
+function attach(base) { const f = document.createElement('input'); f.type = 'file';
+  f.onchange = () => { document.getElementById(base + '_name').textContent = f.files[0].name; f.remove(); };
+  document.body.append(f); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('[role=listbox]').forEach(l => l.hidden = true); });
+</script></body>"""
+
+
+def test_a_quick_apply_page_is_filled_below_its_account_fields_and_left_at_apply(page: Any, tmp_path: Path) -> None:
+    # Capgemini's Quick Apply (2026-12-14) was left to Vatsal; McDonald's (2026-12-17, "why can u not fill this
+    # usrself?"): helper fills the documents and questions too, and Apply stays his
     page.goto(SF_HOME)
-    page.set_content("<body><h2>Create an Account</h2><input id='fbclc_userName'><input id='fbclc_emailConf'>"
-                     "<input id='fbclc_pwd' type='password'><input id='fbclc_pwdConf' type='password'>"
-                     "<input id='fbclc_fName'><input id='fbclc_lName'><p>Upload your resume</p><input id='q1'>"
-                     "<button type='submit' id='fbqa_apply' onclick=\"document.title='applied'; return false;\">Apply"
-                     "</button></body>")
+    page.set_content(_QUICK_APPLY)
     said: list[str] = []
     out = sf.FlowResult()
-    sf._create(page, flow(said, _files(tmp_path)), out)
+    profile_gender = "Male"
+    ctx = flow(said, _files(tmp_path), eeo=True)
+    real_plan = ctx.plan
+
+    def plan(qs: list[Any]) -> list[Any]:
+        answers = real_plan(qs)
+        for a in answers:
+            if a.label == "Gender":  # the sample profile leaves gender empty
+                a.kind, a.value = "auto", profile_gender
+        return answers
+
+    ctx.plan = plan
+    assert sf._create(page, ctx, out) is False  # the flow is over: Vatsal reviews and applies
     assert page.locator("#fbclc_userName").input_value() == "alex@mockmail.test"
     assert page.locator("#fbclc_fName").input_value() == "Alex"
+    assert page.locator("[id='97:_name']").inner_text() == "AlexExample_Resume.pdf"
+    assert page.locator("[id='99:_name']").inner_text() == "AlexExample_CoverLetter.pdf"
+    digits = lambda s: "".join(ch for ch in s if ch.isdigit())[-10:]  # noqa: E731
+    assert digits(page.locator("#tor__fcellPhone").input_value()) == digits(PROFILE.tier1.phone)
+    assert page.locator("#tor__fcity").input_value() == PROFILE.tier1.address.city
+    assert page.locator("[id='17:_input']").input_value() == "Yes"
+    assert page.locator("[id='21:_input']").input_value() == "No"
+    assert page.locator("#tor__fUSsalary").input_value() == "Negotiable"
+    assert page.locator("[id='48:_item_2']").is_checked()
+    # the account's own visibility choice is the account step's (the first, widest), never asked as a question
+    assert not any(a.label.startswith("Make My Profile") for a in out.answers)
+    labels = [a.label for a in out.answers]
+    assert "Mobile Phone:" in labels and "City:" in labels  # the star Quick Apply puts last is dropped
     assert page.title() != "applied"  # helper never clicks Quick Apply's Apply
-    assert any("Quick Apply" in s and "click Apply yourself" in s for s in said)
+    assert any("Quick Apply" in s for s in said)
+    stop = next(s for s in said if "click 'Apply' yourself" in s)
+    assert "couldn't finish" not in stop  # no school section here, so no school is reported unfinished
+    assert not any(r.detail == "no row for it" for r in out.results)
     assert out.account != "created"  # nothing was made: the next run doesn't sign in to an account that isn't there
 
 

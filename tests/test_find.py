@@ -27,6 +27,12 @@ def test_only_early_career_tech_roles_in_the_us() -> None:
     assert not wanted("Civil Engineering Intern", "Boston, MA")
     assert not wanted("Process Engineering Intern", "Austin, TX")
     assert not wanted("[2027] Data Scientist - PhD Intern", "San Mateo, CA")
+    # Master's/PhD titles are open to master's students (Applied Materials, 2026-12-16); PhD-only ones stay out
+    assert wanted("Summer 2027 AI/Machine Learning Engineering Intern- Master's/PhD (Santa Clara, CA)", "Santa Clara,CA")
+    assert wanted("Machine Learning Intern (MS or PhD)", "Seattle, WA")
+    assert wanted("Data Science Intern - PhD/Masters", "Remote - US")
+    assert not wanted("Machine Learning Intern (PhD)", "Seattle, WA")
+    assert not wanted("Senior Machine Learning Engineer (MS/PhD)", "Seattle, WA")
     assert not wanted("Software Engineer Intern", "Toronto, ON, Canada")
     assert not wanted("Software Engineer (Platform Team)", "Palo Alto, CA")  # not early career
     assert wanted("Software Engineer Intern", "Toronto, Canada; New York, NY, United States")
@@ -160,6 +166,12 @@ def test_lists_give_todays_rows_and_teach_feeds() -> None:
     assert "https://job-boards.greenhouse.io/acme/jobs/55" in links  # an older row still teaches Acme's board
 
 
+def test_a_url_encoded_title_in_a_list_reads_as_text() -> None:  # Equitable's Taleo internship, 2026-12-16
+    row = ROW.replace("Software Engineer Intern 🎓", "Marketing Insights %26 Analytics Intern - 100% in office")
+    found, _ = parse_list(row, "list: SimplifyJobs/Summer2027-Internships")
+    assert found[0].title == "Marketing Insights & Analytics Intern - 100% in office"
+
+
 def test_lists_also_give_yesterdays_rows() -> None:
     # 2026-11-22: New-Grad-Positions didn't update from Nov 18 to Nov 21 4:30pm, so Friday's postings (Garmin, Oracle,
     # TransCore...) came in already 1d old and no search saw them. Rows an earlier search saw are dropped as known.
@@ -254,6 +266,9 @@ def test_noise_from_the_first_live_run_is_filtered() -> None:  # 2026-11-16
     assert not wanted("Entry Level Software Engineer - SECRET", "US-VA-Dahlgren")
     assert not wanted("Associate Forward Deployed Solution Engineer Intern (Bachelors Summer 2027)", "Santa Clara, CA")
     assert wanted("Forward Deployed Solution Engineer Intern (Masters Summer 2027)", "Santa Clara, CA")
+    # an internship for rising seniors isn't a senior role (Cobot, 2026-12-16); a senior one still is
+    assert wanted("SWE Intern, Autonomy - Rising Senior", "Santa Clara")
+    assert not wanted("Senior Software Engineer Intern Mentor", "Santa Clara, CA")
     assert not wanted("Graduate Test Software Engineer", "2 Locations",
                       "https://leonardocompany.wd3.myworkdayjobs.com/LeonardoCareerSite/job/GB---Edinburgh/Graduate_R1")
     assert wanted("Software Engineer Intern", "2 Locations", "https://acme.wd1.myworkdayjobs.com/x/job/Boston-MA/SWE_R1")
