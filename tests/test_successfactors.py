@@ -516,9 +516,34 @@ def test_the_career_sites_own_apply_button_is_clicked_whatever_it_says(page: Any
     assert page.url.startswith("https://career4.successfactors.com/career?company=arthmock")
 
 
+def test_a_site_survey_over_the_posting_is_dismissed_before_apply(page: Any, tmp_path: Path) -> None:
+    # Skyworks (2026-12-17): a Bowen Craggs survey pops up at random after the page loads; its #JSOverlay took the
+    # Apply click and the refill stopped with a timeout. helper says "No" to the survey and clicks Apply again.
+    body = ("<body><h1>AI Engineering Summer/Fall Co-Op</h1><a class='btn apply dialogApplyBtn' id='apply' "
+            "href='https://career4.successfactors.com/career?company=skymock'>Apply now</a><script>"
+            "setTimeout(() => { const o = document.createElement('div'); o.id = 'JSOverlay';"
+            " o.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;z-index:999';"
+            " const q = document.createElement('div'); q.id = 'JSQuestion';"
+            " q.style.cssText = 'position:fixed;top:40%;left:40%;z-index:1000;background:#fff';"
+            " q.innerHTML = '<p>Would you take a short survey?</p><a class=\"survey-no\" href=\"#\">No thanks</a>"
+            "<a class=\"survey-yes\" href=\"#\">Yes</a>';"
+            " q.querySelector('.survey-no').onclick = e => { e.preventDefault(); o.remove(); q.remove(); };"
+            " document.body.append(o, q); }, 300);</script></body>")
+    page.route("https://careers.skymock.example/**", lambda route: route.fulfill(status=200, content_type="text/html",
+                                                                                body=body))
+    page.goto("https://careers.skymock.example/job/Woburn-AI-Engineering-Co-Op-MA-01801/1459/?ats=successfactors")
+    page.wait_for_selector("#JSOverlay", state="attached")
+    said: list[str] = []
+    assert sf._posting(page, flow(said, _files(tmp_path))) is True
+    assert page.url.startswith("https://career4.successfactors.com/career?company=skymock")
+
+
 # Quick Apply as McDonald's draws it (2026-12-17): the account fields, then plain tor__f... boxes labelled by <label for>
-# with the star last, SuccessFactors' dropdowns, a radio group of plain radios, the documents, and one Apply for all
-_QUICK_APPLY = """<body><h2>Create an Account</h2><input id='fbclc_userName'><input id='fbclc_emailConf'>
+# with the star last, SuccessFactors' dropdowns, a radio group of plain radios, the documents, and one Apply for all.
+# The radios are SAP's fd-radio inputs, hidden behind their labels (PACCAR and Skyworks, 2026-12-17: clicking the input
+# itself timed out, so Gender stayed unanswered)
+_QUICK_APPLY = """<style>.fd-radio{position:absolute;opacity:0;width:0;height:0;margin:0;border:0}</style>
+<body><h2>Create an Account</h2><input id='fbclc_userName'><input id='fbclc_emailConf'>
 <input id='fbclc_pwd' type='password'><input id='fbclc_pwdConf' type='password'><input id='fbclc_fName'>
 <input id='fbclc_lName'>
 <label id='vis'>Make My Profile Visible to:*</label><div role='radiogroup' aria-labelledby='vis'>
@@ -549,9 +574,9 @@ _QUICK_APPLY = """<body><h2>Create an Account</h2><input id='fbclc_userName'><in
  <td><input type='text' name='tor__fUSsalary' id='tor__fUSsalary' aria-required='true'></td></tr>
 <tr><th><label for='tor__fgender'>Gender</label></th><td><div id='48:_groupLabel'>Gender</div>
  <ul role='radiogroup' aria-labelledby='48:_groupLabel'>
- <li><input type='radio' role='radio' id='48:_item_0' name='tor__fgender' checked><label for='48:_item_0'>No Selection</label></li>
- <li><input type='radio' role='radio' id='48:_item_1' name='tor__fgender'><label for='48:_item_1'>Female</label></li>
- <li><input type='radio' role='radio' id='48:_item_2' name='tor__fgender'><label for='48:_item_2'>Male</label></li>
+ <li><input type='radio' role='radio' class='fd-radio' id='48:_item_0' name='tor__fgender' checked><label for='48:_item_0'>No Selection</label></li>
+ <li><input type='radio' role='radio' class='fd-radio' id='48:_item_1' name='tor__fgender'><label for='48:_item_1'>Female</label></li>
+ <li><input type='radio' role='radio' class='fd-radio' id='48:_item_2' name='tor__fgender'><label for='48:_item_2'>Male</label></li>
  </ul></td></tr>
 </table>
 <button type='submit' id='fbqa_apply' onclick="document.title='applied'; return false;">Apply</button>

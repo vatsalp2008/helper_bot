@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -30,8 +31,9 @@ _KNOWN = re.compile(
     r"|https?://jobs\.ashbyhq\.com/[\w.%-]+/[0-9a-f-]{36}[^\s\"'<>]*"
     r"|https?://[\w-]+\.wd\d+\.myworkdayjobs\.com/[^\s\"'<>]*/job/[^\s\"'<>]+"
     r"|https?://wd\d+\.myworkdaysite\.com/[^\s\"'<>]*recruiting/[^\s\"'<>]+/job/[^\s\"'<>]+", re.I)
-_APPLY_RE = re.compile(r"(?i)^\s*(apply|apply now|apply for this (job|position|role)|apply here|start (your )?application"
-                       r"|i'?m interested)\s*$")
+# Breezy's button says "Apply To Position" (NationsBenefits, 2026-12-17)
+_APPLY_RE = re.compile(r"(?i)^\s*(apply|apply now|apply (for|to) (this )?(job|position|role)|apply here"
+                       r"|start (your )?application|i'?m interested)\s*$")
 _WALL_RE = re.compile(r"(?i)\b(sign in|log in|login|create (an |your )?account|register)\b")
 
 # One entry per question: {key, label, type, required, options}. Each question's wrapper gets data-helper-key, so
@@ -54,9 +56,15 @@ DISCOVER_JS = r"""
   // question named "CA_2109" (Thorlabs, 2026-12-08)
   const twin = x => x.tagName === 'INPUT' && x.getAttribute('aria-hidden') === 'true' && x.tabIndex === -1
     && !['radio', 'checkbox', 'file'].includes((x.type || '').toLowerCase());
+  // a honeypot: a box nobody can see or tab to, which only bots fill in. Breezy's sits in
+  // <div aria-hidden="true" style="position:absolute;left:-9999px;opacity:0"> as <input name="hp_7f2b" tabindex="-1">
+  // and was read as a question (NationsBenefits, 2026-12-17). A select stays: Select2 hides the real one that way.
+  const trap = x => ['INPUT', 'TEXTAREA'].includes(x.tagName) && x.tabIndex === -1
+    && !['radio', 'checkbox', 'file'].includes((x.type || '').toLowerCase())
+    && (!!x.closest('[aria-hidden=true]') || x.getBoundingClientRect().right <= 0);
   const all = [...document.querySelectorAll(CONTROLS)].filter(c => {
     if (c.closest('header, nav, footer, [role=search], [role=navigation]')) return false;
-    if (twin(c)) return false;
+    if (twin(c) || trap(c)) return false;
     if (!isField(c)) {  // a radio group with real inputs, or a combobox wrapping its input, is read by those inputs
       if (c.querySelector('input, select, textarea')) return false;
       if (c.getAttribute('role') === 'radiogroup' && !c.querySelector('[role=radio]')) return false;
@@ -462,14 +470,17 @@ def ukg_employer(homepage: str, text: str) -> str:
     return m.group(0) if m else ""
 
 
-def rippling_employer(url: str) -> str:
+def rippling_employer(url: str, text: str = "") -> str:
     """ats.rippling.com/<employer-slug>/jobs/<id>: the employer, from its slug ("raptor-maps-inc" is Raptor Maps)."""
     parts = [p for p in urlparse(url).path.split("/") if p]
     if not parts or parts[0] in ("jobs", "careers"):
         return ""
     words = [w for w in parts[0].split("-") if w and w.lower() not in ("inc", "llc", "corp", "co", "careers", "jobs")]
     if len(words) == 1:
-        return words[0]  # a one-word brand keeps its own spelling ("apexanalytix")
+        # a one-word brand is spelled the way its posting writes it most ("greenlancer" is GreenLancer, 2026-12-17),
+        # else as its slug ("apexanalytix")
+        spelled = Counter(re.findall(rf"(?i)(?<![\w-]){re.escape(words[0])}(?![\w-])", text or ""))
+        return spelled.most_common(1)[0][0] if spelled else words[0]
     return " ".join(w.title() for w in words)
 
 
@@ -529,7 +540,11 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
       const main = document.querySelector('main, article, [role=main], #content, .job-description, [class*=description]');
       const blocks = [...document.querySelectorAll('div, section')].map(d => [t(d).length, d]).sort((a, b) => b[0] - a[0]);
       const foot = t(document.querySelector('footer')) || (t(document.body) || '').slice(-3000);
-      return {h1: t(document.querySelector('h1')), title: document.title, site: meta('og:site_name'),
+      // the first heading on the screen: Breezy's form page starts with its hidden "Application Submitted" heading
+      // (NationsBenefits, 2026-12-17)
+      const h1 = [...document.querySelectorAll('h1')].find(e => e.getClientRects().length && t(e))
+        || document.querySelector('h1');
+      return {h1: t(h1), title: document.title, site: meta('og:site_name'),
               ogtitle: meta('og:title'), text: t(main) || (blocks[0] ? t(blocks[0][1]) : t(document.body)),
               footer: foot, homepage: (document.querySelector('.copyright a[href]') || {}).href || '',
               jv: t(document.querySelector('.jv-header'))};
@@ -544,7 +559,7 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
         owner = copyright_owner(data.get("footer") or "")
         company = owner or ("" if _GENERIC_SITE_NAME.match(company) else company)
     if host.endswith("rippling.com"):  # "Rippling Recruiting" is the hiring site (Raptor Maps, apexanalytix, 2026-11-18)
-        company = rippling_employer(page.url) or company
+        company = rippling_employer(page.url, data.get("text") or "") or company
     if host.endswith(("ultipro.com", "ukg.net")):  # UKG's own host names no employer (CAS, Melaleuca, 2026-11-20)
         company = ukg_employer(data.get("homepage") or "", data["text"])
     if host.endswith("comeet.com"):  # Comeet is the hiring site: "Job opportunity: <role> at VAST Data" (2026-11-30)
@@ -872,6 +887,18 @@ def workable_job(url: str, session: Optional[Any] = None) -> Optional[Job]:
                apply_url=f"https://apply.workable.com/{account}/j/{code}/apply")
 
 
+# A Breezy link that goes straight to the form (".../p/<id>/apply", from the SimplifyJobs list) shows the form alone:
+# the posting is its page without "/apply", and its "Apply To Position" button leads to the form (NationsBenefits,
+# 2026-12-17)
+_BREEZY_APPLY_RE = re.compile(r"(?i)^(https?://[\w-]+\.breezy\.hr/p/[\w-]+)/apply/?(?:[?#].*)?$")
+
+
+def posting_page(url: str) -> str:
+    """The page that holds the posting's description, for a link that goes straight to its form."""
+    m = _BREEZY_APPLY_RE.match(url or "")
+    return m.group(1) if m else url
+
+
 def fetch_job(url: str, session: Optional[Any] = None, scan: Callable[[str], Scan] = scan_posting) -> Job:
     from ..ats import detect_ats
     from ..errors import HelperError, NeedsUser
@@ -887,7 +914,7 @@ def fetch_job(url: str, session: Optional[Any] = None, scan: Callable[[str], Sca
             raise NeedsUser(f"Workable showed a \"check you are not a robot\" page for {url}, and helper never gets past "
                             "those (rule 6). Apply in your own browser (`helper assist <run_id>`).")
         return job.model_copy(update={"questions": form.questions if form is not None else []})
-    result = scan(url)
+    result = scan(posting_page(url))
     if result.robot_check:
         raise NeedsUser(f"This posting's Apply link leads to {result.robot_check}, which shows a \"check you are not a "
                         "robot\" page, and helper never gets past those (rule 6). Open the link in your browser, click "
@@ -897,7 +924,7 @@ def fetch_job(url: str, session: Optional[Any] = None, scan: Callable[[str], Sca
     if result.delegate and (job := _handed_over(result.delegate)) is not None:
         return job
     if not readable(result.title, result.description):
-        fallback = read_html(url, session)
+        fallback = read_html(posting_page(url), session)
         if fallback is not None and fallback.delegate and (job := _handed_over(fallback.delegate)) is not None:
             return job
         result = fallback or result

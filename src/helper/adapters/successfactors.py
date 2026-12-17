@@ -261,19 +261,36 @@ def _one_page(page: Any, ctx: FlowContext, out: FlowResult, n: int) -> bool:
                                  "window; helper carries on when the page moves.") == "timeout"
 
 
-def _posting(page: Any, ctx: FlowContext) -> bool:
-    for sel in ("#cookie-accept", "button#onetrust-accept-btn-handler"):  # the career site's cookie banner
+# the career site's cookie banner, and a site survey's "No" (Skyworks' Bowen Craggs survey, 2026-12-17: it pops up at
+# random over the posting, its #JSOverlay took the Apply click and the refill stopped with a timeout)
+_POSTING_POPUPS = ("#cookie-accept", "button#onetrust-accept-btn-handler", "#JSQuestion a.survey-no")
+
+
+def _close_popups(page: Any) -> None:
+    for sel in _POSTING_POPUPS:
         for b in _visible(page, sel):
             try:
                 b.click(timeout=3000)
             except Exception:
                 pass
+
+
+def _posting(page: Any, ctx: FlowContext) -> bool:
+    _close_popups(page)
     before = signature(page)
     link = _apply_link(page)
     pages = len(page.context.pages)
     if link is None:
         return _hand_over(page, ctx, "click Apply on the posting in the window.") != "timeout"
-    link.click(timeout=15000)
+    try:
+        link.click(timeout=15000)
+    except Exception:  # something popped up over it after the page loaded: close it and click once more
+        _close_popups(page)
+        try:
+            link.click(timeout=15000)
+        except Exception:
+            return _hand_over(page, ctx, "something on the page covers its Apply button. Close it and click Apply in "
+                                         "the window.") != "timeout"
     page.wait_for_timeout(1500)
     manual = _visible(page, "a[id^='applyOption-'][id$='-manual']")
     if manual:  # Capgemini's "Apply now" opens a menu: "Apply Now", or "Start applying with LinkedIn" (never; 2026-12-14)
@@ -730,7 +747,9 @@ def _choose_radio(page: Any, key: str, option: str) -> bool:
         const own = r.id && document.querySelector(`label[for="${CSS.escape(r.id)}"]`);  // Quick Apply's plain radios
         if (txt(by || (own ? own.innerText : '') || r.innerText) === want) {
           const click = document.getElementById(r.id.replace(/_anchor$/, '_radio')) || r;
-          click.setAttribute('data-sf-pick', '1'); return r.id; } }
+          // SAP's fd-radio inputs are hidden behind their labels: the label takes the click (PACCAR, Skyworks,
+          // 2026-12-17: clicking the input timed out, so Gender stayed unanswered)
+          (own && click === r && r.tagName === 'INPUT' ? own : click).setAttribute('data-sf-pick', '1'); return r.id; } }
       return null; }"""
     checked = "(id) => { const r = document.getElementById(id); return !!r && (r.getAttribute('aria-checked') === 'true' || r.checked === true); }"
     root = page.main_frame
@@ -739,8 +758,14 @@ def _choose_radio(page: Any, key: str, option: str) -> bool:
         rid = root.evaluate(js, [key, " ".join(option.lower().split())])
         if not rid:
             return False
-        root.locator("[data-sf-pick='1']").first.click(timeout=5000)
+        try:
+            root.locator("[data-sf-pick='1']").first.click(timeout=5000)
+        except Exception:
+            pass
         page.wait_for_timeout(500)
+        if not root.evaluate(checked, rid):  # a click Playwright couldn't land: the radio's own click, as a person's
+            root.evaluate("(id) => { const r = document.getElementById(id); if (r) r.click(); }", rid)
+            page.wait_for_timeout(500)
         return bool(root.evaluate(checked, rid))
     except Exception:
         return False

@@ -1040,6 +1040,54 @@ def test_a_place_past_a_search_box_s_first_entries_is_searched_for() -> None:
     assert one(box("ZIP Code", zips, searchable=False), profile=profile).kind == "unknown"
     # a list in another shape ("Boston, MA" for cities) isn't guessed at
     assert one(box("City", ["Aberdeen, WA", "Abilene, TX"]), profile=profile).kind == "unknown"
+    # EXL's Oracle list writes the state out (2026-12-17): the place goes in that shape
+    spelled = ["00501, Holtsville, Suffolk, New York", "00601, Adjuntas, Adjuntas, Puerto Rico",
+               "01001, Agawam, Hampden, Massachusetts"]
+    a = one(box("Postal Code", spelled), profile=profile)
+    assert (a.kind, a.value, a.searchable) == ("auto", "55555, Springfield, Example, Washington", True), a
+
+
+def test_a_required_statement_whose_one_choice_acknowledges_is_ticked() -> None:  # EXL's Oracle form, 2026-12-17
+    for label, choice in (("EXL maintains a list of restricted locations from which employees may not perform work. I "
+                           "agree that I will not perform EXL work from a restricted or otherwise unapproved location.",
+                           "I agree"),
+                          ("I understand that any offer will be contingent on completion of applicable background "
+                           "screening and employment-eligibility verification, including Form I-9 and E-Verify.",
+                           "I acknowledge"),
+                          ("I understand that if I am selected as a finalist candidate, I will be required to attend an "
+                           "in-person interview at an EXL office.", "I acknowledge")):
+        a = one(q(label, "radio", [choice]))
+        assert (a.key, a.kind, a.value) == ("terms_consent", "auto", choice), label
+    # an optional one could be a marketing opt-in, and a real choice between answers is never assumed
+    assert one(q("I understand that EXL may contact me about future roles.", "radio", ["I agree"],
+                 required=False)).key != "terms_consent"
+    assert one(q("Do you agree to relocate?", "radio", ["I agree", "I do not agree"])).key != "terms_consent"
+
+
+def test_a_salary_list_of_ranges_takes_the_one_holding_the_posted_midpoint() -> None:  # EXL, 2026-12-17
+    from helper.answers import money_option
+    from helper.models import Job
+
+    ranges = ["Below $20,000", "$20,000 – $29,999", "$50,000 – $59,999", "$60,000 – $69,999",
+              "$400,000 and above"]
+    assert money_option(55000, ranges) == "$50,000 – $59,999"
+    assert money_option(15000, ranges) == "Below $20,000" and money_option(500000, ranges) == "$400,000 and above"
+    assert money_option(35000, ranges) is None  # no range holds it
+    assert money_option(34, ["$20-$29 per hour", "$30-$39 per hour", "$40+ per hour"]) == "$30-$39 per hour"
+    assert money_option(80000, ["$70K-$90K", "$90K-$110K"]) == "$70K-$90K"
+    job = Job(company="EXL", role_title="Junior Developer", description_text="US Salary Range- $50K-$60K",
+              source="test", fetched_at="now")
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.salary_from_posting = True
+    a = one(q("What are your annual base salary range expectations?", "select", ranges), job=job, profile=profile)
+    assert (a.kind, a.value) == ("auto", "$50,000 – $59,999")
+
+
+def test_a_major_question_that_asks_why_goes_to_claude() -> None:  # NinjaHoldings, 2026-12-17
+    a = one(q("What is your major? Please describe why you feel it is applicable to our summer internship.", "textarea"))
+    assert (a.key, a.kind) == (None, "free_text")  # the bare "Computer Science" would have gone out by auto-submit
+    assert one(q("What is your major?")).key == "major"
+    assert one(q("Major", "select", ["Computer Science", "Business"])).key == "major"
 
 
 def test_a_box_saying_he_has_read_the_privacy_information_is_ticked() -> None:  # Honeywell Aerospace on Oracle, 2026-11-20
@@ -1098,6 +1146,11 @@ def test_a_languages_section_is_answered_from_the_spoken_languages() -> None:
     fluent = one(q("I am fluent in this language.", "boolean", ["I am fluent in this language."], required=False,
                    description=section), profile=profile)
     assert (fluent.kind, fluent.value) == ("auto", "Yes")
+    # Home Depot's "Language 1 panel" asks "Read", "Speak" and "Write" (2026-12-17: they came to Claude)
+    for label in ("Read", "Speak", "Write"):
+        level = one(q(label, "select", ["Basic", "Fluent", "Intermediate"], description="Language 1 panel"),
+                    profile=profile)
+        assert (level.key, level.kind, level.value) == ("language_level", "auto", "Fluent"), label
     # without the profile value it's his to answer, and a "language" question elsewhere isn't this rule's
     assert one(q("Overall", "select", scale, description=section)).kind == "unknown"
     other = one(q("Language", "text", description="primaryQuestionnaire section"), profile=profile)
@@ -1457,6 +1510,12 @@ def test_a_benefit_amount_isnt_the_pay() -> None:  # Voya, 2026-11-30: the tuiti
             "worked.\n\n$75,000-$90,000 USD")
     assert posted_pay(real) is not None and posted_pay(real).period == "year"  # the line says nothing hourly
     assert posted_pay("Pay: $32-$36 per hour").period == "hour"
+    # Rippling's range has no dollar sign (GreenLancer, 2026-12-17)
+    hourly = posted_pay("The pay range for this role is:\n\n20 - 20 USD per hour (Headquarters)")
+    assert hourly is not None and (hourly.low, hourly.high, hourly.period) == (20, 20, "hour")
+    yearly = posted_pay("The pay range for this role is:\n\n120,000 - 150,000 USD per year (Remote)")
+    assert yearly is not None and (yearly.low, yearly.high, yearly.period) == (120000, 150000, "year")
+    assert posted_pay("Founded in 2015 - 2020 USD funding rounds") is None  # no period: not a pay range
 
 
 def test_a_perks_list_before_the_pay_isnt_the_pay() -> None:  # Disco, 2026-12-16: the commuter benefit became 2000
@@ -1927,3 +1986,21 @@ def test_university_of_phoenix_s_last_page_boxes_are_ticked() -> None:
     # a checkbox never takes his school, whatever it names
     a = one(q("I confirm I am a student at a college or university", "boolean", ["1"]))
     assert a.value != PROFILE.tier1.current_school
+
+
+def test_a_written_question_about_year_major_and_graduation_gets_all_three() -> None:  # GreenLancer, 2026-12-17
+    label = ("Academic Standing & Graduation Timeline What is your current academic year, major/area of study, and "
+             "expected graduation month and year?")
+    a = one(q(label, "textarea"), grad_date="December 2027")
+    current = next(e for e in PROFILE.education if e.end == "per_run")
+    assert a.key == "graduation_date" and a.value == (f"Graduate student: {current.degree} in {current.major} at "
+                                                      f"{current.school}, expected graduation December 2027.")
+    # the date alone where that's all it asks, or where the box is too short for the rest
+    assert one(q("Expected graduation date"), grad_date="December 2027").value == "December 2027"
+    short = q(label, "text")
+    short.max_length = 20
+    assert one(short, grad_date="December 2027").value == "December 2027"
+    # a choice question keeps its options
+    picked = one(q("What is your major and expected graduation year?", "select", ["2026", "2027", "2028"]),
+                 grad_date="December 2027")
+    assert picked.value == "2027"

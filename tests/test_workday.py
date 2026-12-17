@@ -184,7 +184,10 @@ def test_iheartmedia_and_first_financial_tenants_name_their_brands() -> None:  #
     ffb = wd.parse_ref("https://bankatfirst.wd1.myworkdayjobs.com/ffb/job/OH---Cincinnati---Pictoria-Dr/"
                        "Intern--Advance-Analytics---Product-Delivery_R9461")
     assert wd.company_name({"hiringOrganization": {"name": ""}}, ffb) == "First Financial Bank"
-    voya = {"hiringOrganization": {"name": "IMG Voya Investment Management LLC"},
+    kbi = wd.parse_ref("https://kbi.wd5.myworkdayjobs.com/Kontoor/job/Greensboro-NC/Summer-Intern---SIOP-Analytics_"
+                       "R-20261216-0013")  # 2026-12-17: read as "KBI"
+    assert wd.company_name({"hiringOrganization": {"name": ""}}, kbi) == "Kontoor Brands"
+    voya ={"hiringOrganization": {"name": "IMG Voya Investment Management LLC"},
             "jobPostingInfo": {"title": "IM Entry Level Analyst Program", "jobDescription": "<p>Voya Investment Management "
                                "is a leading asset manager.</p>"}}
     assert wd.company_name(voya, wd.parse_ref(URL)) == "Voya Investment Management"  # "IMG" is never in the posting

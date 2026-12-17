@@ -157,7 +157,9 @@ _TENANT_BRANDS = {"ghr": "Bank of America", "globalhr": "RTX", "ngc": "Northrop 
                   "pae": "Amentum", "racetrac": "RaceTrac",
                   # 2026-12-04: no hiring organization, read as "Bankatfirst"; and "CCM iHeartMedia Management
                   # Services, Inc. |", where the posting says iHeartMedia
-                  "bankatfirst": "First Financial Bank", "iheartmedia": "iHeartMedia"}
+                  "bankatfirst": "First Financial Bank", "iheartmedia": "iHeartMedia",
+                  # 2026-12-17: no hiring organization, read as the acronym "KBI"; its postings say "Kontoor Brands"
+                  "kbi": "Kontoor Brands"}
 
 
 def _posting_text(data: dict[str, Any]) -> str:

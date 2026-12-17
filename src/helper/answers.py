@@ -707,7 +707,14 @@ def searched_place(key: Optional[str], q: FormQuestion, address: Any) -> Optiona
     chain = _PLACE_CHAIN.get(key or "")
     if not (chain and q.searchable and q.options):
         return None
-    if any(len(o.split(",")) != len(chain) or not re.fullmatch(r"\s*[A-Z]{2}\s*", o.split(",")[-1]) for o in q.options):
+    if any(len(o.split(",")) != len(chain) for o in q.options):
+        return None
+    lasts = [o.split(",")[-1].strip() for o in q.options]
+    codes = all(re.fullmatch(r"[A-Z]{2}", s) for s in lasts)
+    # EXL's Oracle list writes the state out: "00501, Holtsville, Suffolk, New York" (2026-12-17); its first 500
+    # entries never reached his ZIP, so the box went to Claude, who can only pick a listed entry
+    names = not codes and sum(s in _US_STATES.values() for s in lasts) >= 0.9 * len(lasts)
+    if not (codes or names):
         return None
     parts = []
     for name in chain:
@@ -716,6 +723,7 @@ def searched_place(key: Optional[str], q: FormQuestion, address: Any) -> Optiona
             value = re.sub(r"(?i)\s+(county|parish|borough)$", "", value)
         if name == "state":
             value = us_state_code(value) or ""
+            value = value if codes else _US_STATES.get(value, "")
         if not value:
             return None
         parts.append(value)
@@ -736,6 +744,12 @@ def _hispanic_choices_only(options: list[str]) -> bool:
         r"\b(asian|white|black|african|pacific|native|indian|alaska|two or more|caucasian)\b", text)
 
 
+_ACKNOWLEDGE_ONLY_RE = re.compile(
+    r"(?i)\W*(?:yes,?\s+)?(?:I\s+)?(?:have read and\s+)?(?:agree|acknowledge|understand|accept|consent|confirm)d?"
+    r"(?:\s*(?:/|,|and|&)\s*(?:I\s+)?(?:agree|acknowledge|understand|accept|consent|confirm)d?)*"
+    r"(?:\s+(?:to\s+)?(?:this|the)\s+(?:statement|above|policy|terms|acknowledg(?:e)?ment))?\W*")
+
+
 def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
     if q.field_name in FIELD_KEYS:
         return FIELD_KEYS[q.field_name], 1.0
@@ -752,11 +766,20 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             return "language_fluent", 0.95  # "I am fluent in this language."
         if re.search(r"(?i)\b(overall|reading|speaking|writing|comprehension|listening|translation|proficiency|level|fluency)\b", text):
             return "language_level", 0.95
+        if re.fullmatch(r"(?i)\W*(read|speak|write|listen|understand)\W*", text):  # Home Depot's "Language 1 panel":
+            return "language_level", 0.95  # "Read", "Speak", "Write" (2026-12-17)
     if re.search(r"(?i)\bexport licen[cs]e\b", text) and re.search(
             r"(?i)\b(citizen|national)s?(hip)?\b.{0,200}\b(group e|cuba|iran|north korea|syria)\b", q.description or ""):
         # "Would you require an export license under the circumstances described below?" with the countries only in
         # its description (Waymo, 2026-12-08)
         return "export_license_listed", 0.95
+    if q.required and q.options and len(q.options) == 1 and q.type not in ("text", "textarea") and \
+            _ACKNOWLEDGE_ONLY_RE.fullmatch(q.options[0]):
+        # EXL's Oracle form (2026-12-17): four required statements (restricted work locations, background and I-9
+        # screening, identity validation, an in-person final interview), each with the one choice "I agree" or "I
+        # acknowledge", came to Claude. A required question whose only answer acknowledges is one of the
+        # acknowledgments helper ticks itself (Vatsal, 2026-11-28: "tick those urself")
+        return "terms_consent", 0.9
     if q.options and re.fullmatch(r"(?i)\W*i am (one of the following|an?)\W*", text) and \
             sum(bool(re.search(r"(?i)\bu\.?\s?s\.? citizen\b|\bpermanent resident\b", o)) for o in q.options) >= 2:
         # "I am one of the following:" with U.S. citizen, Permanent resident, ..., Visa holder (Atlanta Fed, 2026-12-01)
@@ -775,6 +798,11 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             continue  # Careers@Trimble.com" (Trimble's AI consent) and "your work email address" (Atlanta Fed), 2026-12-01
         if key == "attestation" and not (q.type == "boolean" or q.options):
             continue  # "By typing my name below, I certify that..." is the signature box
+        if key in ("major", "major_fits") and not q.options and re.search(r"(?i)\b(why|describe|explain)\b", text):
+            # "What is your major? Please describe why you feel it is applicable to our summer internship."
+            # (NinjaHoldings, 2026-12-17) asks for a reason too: the bare "Computer Science" left it unanswered on a
+            # form that auto-submits, so Claude drafts it
+            continue
         if key == "terms_consent" and not q.required and re.fullmatch(r"(?i)\W*I (acknowledge|consent|agree|accept)\W*",
                                                                       text):
             continue  # a bare "I consent" nobody requires could be a marketing opt-in: only a required one is ticked
@@ -885,6 +913,9 @@ class Pay:
 # "$75,000.00 to $90,000.00 annually" read as $75,000 alone: the cents stopped the range (Northmarq, 2026-12-07)
 _MONEY = r"\$\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*([kK])?"
 _PAY_RE = re.compile(_MONEY + r"(?:\s*(?:-|\u2013|\u2014|to|and)\s*" + _MONEY + r")?")
+# Rippling writes the range without a dollar sign: "20 - 20 USD per hour" (GreenLancer, 2026-12-17)
+_BARE_MONEY = r"(?<![\d.,$])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*([kK])?"
+_PAY_USD_RE = re.compile(_BARE_MONEY + r"\s*(?:-|\u2013|\u2014|to)\s*" + _BARE_MONEY + r"\s*USD\b")
 
 
 def _pay_period(context: str, low: float) -> Optional[str]:
@@ -934,7 +965,7 @@ def posted_pay(text: str, level: Optional[str] = None) -> Optional[Pay]:
     posting gives one range per degree level, the one for his `level` ("graduate" or "undergraduate"): TerraPower's
     "Undergraduate: $23.15-$29.18" came first and became his answer over "Graduate: $39.07 - $40.22" (2026-12-04)."""
     found: list[tuple[Pay, Optional[str]]] = []
-    for m in _PAY_RE.finditer(text or ""):
+    for m in sorted([*_PAY_RE.finditer(text or ""), *_PAY_USD_RE.finditer(text or "")], key=lambda x: x.start()):
         def amount(number: Optional[str], k: Optional[str]) -> Optional[float]:
             return float(number.replace(",", "")) * (1000 if k else 1) if number else None
 
@@ -985,6 +1016,32 @@ def salary_answer(q: FormQuestion, pay: Pay) -> str:
     return str(value)  # digits only: number boxes (iCIMS: "only the digits 0 to 9") reject "$36 per hour"
 
 
+_OPTION_MONEY = r"\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*([kK])?"
+
+
+def money_option(amount: float, options: list[str]) -> Optional[str]:
+    """The choice a pay amount falls in: 55000 -> "$50,000 – $59,999"; "Below $20,000" and "$400,000 and above" too."""
+    def number(digits: str, k: Optional[str]) -> float:
+        return float(digits.replace(",", "")) * (1000 if k else 1)
+
+    for option in options:
+        o = re.sub(r"[‐-―−]", "-", option).strip()
+        if m := re.fullmatch(rf"{_OPTION_MONEY}\s*(?:-|to)\s*{_OPTION_MONEY}(?:\s*(?:per|a|/)\s*\w+)?\W*", o):
+            if number(m.group(1), m.group(2)) <= amount <= number(m.group(3), m.group(4)):
+                return option
+        elif m := re.fullmatch(rf"(?i)(?:below|under|less than|up to)\s*{_OPTION_MONEY}(?:\s*(?:per|a|/)\s*\w+)?\W*", o):
+            if amount < number(m.group(1), m.group(2)):
+                return option
+        elif m := re.fullmatch(rf"(?i){_OPTION_MONEY}\s*(?:\+|and (?:above|up|over|more)|or (?:more|above|higher))"
+                               rf"(?:\s*(?:per|a|/)\s*\w+)?\W*", o):
+            if amount >= number(m.group(1), m.group(2)):
+                return option
+        elif m := re.fullmatch(rf"(?i)(?:over|above|more than)\s*{_OPTION_MONEY}(?:\s*(?:per|a|/)\s*\w+)?\W*", o):
+            if amount > number(m.group(1), m.group(2)):
+                return option
+    return None
+
+
 _NEGATIVE_CHOICE = re.compile(r"(?i)\bwithout\b|\bnot\b|n['\u2019]t\b|\bdecline\b|\bopt(?:[- ])?out\b|^\s*no\b|\brefuse\b")
 
 
@@ -1032,6 +1089,26 @@ def _grad_candidates(grad: str) -> tuple[str, ...]:
             # "Winter '27" for December 2027, "Spring '27" for May 2027 (Direct Supply, 2026-11-16)
             *((f"Winter '{my.year % 100:02d}",) if my.month == 12 else ()), f"{season} '{my.year % 100:02d}",
             season)  # a term without the year: "Spring (April - June)"
+
+
+# a written graduation question that asks where he is and what he studies too: "What is your current academic year,
+# major/area of study, and expected graduation month and year?" got the date alone (GreenLancer, 2026-12-17)
+_ACADEMIC_PARTS_RE = re.compile(r"(?i)\bacademic (year|standing|level|status|classification)\b|\byear in (school|college)\b"
+                                r"|\bclass (standing|year|level)\b|\bmajors?\b|\b(area|field|program|course) of study\b"
+                                r"|\b(degree|level of study|program) (and|&|/)\b|\bwhat (degree|program)\b")
+
+
+def _academic_summary(q: FormQuestion, ctx: AnswerContext) -> Optional[str]:
+    """For a written question that asks for his program and year as well as his graduation date: his current degree,
+    major and school from the profile, with the run's date. None for any other question."""
+    if q.options or q.type not in ("text", "textarea") or not _ACADEMIC_PARTS_RE.search(f"{q.label} {q.description or ''}"):
+        return None
+    entry = next((e for e in ctx.profile.education if e.end == "per_run"), None)
+    if entry is None:
+        return None
+    major = f" in {entry.major}" if entry.major else ""
+    text = f"Graduate student: {entry.degree}{major} at {entry.school}, expected graduation {ctx.grad_date}."
+    return text if not q.max_length or len(text) <= q.max_length else None
 
 
 def _school_status(grad: str, today: Optional[date] = None) -> str:
@@ -1312,6 +1389,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         inside = (not lower or (mine.year, mine.month) >= lower) and (not upper or (mine.year, mine.month) <= upper)
         return Value("Yes" if inside else "No", f"this run's graduation date ({ctx.grad_date}) against the window")
     if key == "graduation_date":
+        if (whole := _academic_summary(q, ctx)) is not None:
+            return Value(whole, "this run's graduation date, with his degree, major and school (the question asks for "
+                         "them too)")
         return Value(ctx.grad_date, "this run's graduation date", candidates=_grad_candidates(ctx.grad_date),
                      fallback_other=True)  # no option for it: "Other", then the date in the follow-up box
     current = next((e for e in ctx.profile.education if e.end == "per_run"), None)
@@ -1538,7 +1618,20 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             "undergraduate" if current else None
         pay = posted_pay(ctx.job.description_text, level) if t2.salary_from_posting else None
         if pay is not None:
-            return Value(salary_answer(q, pay), "the posting's pay, midpoint rounded (Vatsal, 2026-11-14)")
+            amount = salary_answer(q, pay)
+            if q.options:
+                # a list of ranges takes the one the midpoint falls in: EXL's "$50,000 – $59,999" for its posted
+                # $50K-$60K came to Claude (2026-12-17)
+                pick = money_option(float(amount), q.options)
+                if pick:
+                    return Value(pick, "the posting's pay, midpoint rounded, in its range (Vatsal, 2026-11-14)")
+            return Value(amount, "the posting's pay, midpoint rounded (Vatsal, 2026-11-14)")
+        if q.options and t2.salary_number.value and not any(
+                re.search(r"(?i)negotiable|\bopen\b|flexible|prefer not|discuss", o) for o in q.options):
+            number = float(re.sub(r"[^\d.]", "", str(t2.salary_number.value)) or 0)
+            pick = money_option(float(salary_answer(q, Pay(number, number, "year"))), q.options) if number else None
+            if pick:  # no pay in the posting and no "Negotiable" choice: his number's range (Vatsal, 2026-11-30)
+                return Value(pick, "salary_number, in its range")
         # a numbers-only box with no pay in the posting: his number (Vatsal, 2026-11-30: RaceTrac got 80000). So does
         # one asking for an amount in a currency: Thornton Tomasetti's Workday box "What is your desired annual salary
         # in the local currency of the job's location?" dropped "Negotiable" and stayed required (2026-11-30)

@@ -115,9 +115,12 @@ class Eligibility(StrictModel):
 _MONTHS = (r"January|February|March|April|May|June|July|August|September|October|November|December"
            r"|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec")
 _SEASONS = r"Spring|Summer|Fall|Autumn|Winter"
+# "Timing: May/June 2027 - August/September 2027" pairs its months (Trimble, 2026-12-17: read as no season, so the
+# summer internship got May 2027 instead of December 2027); the first month of each pair counts
 _MONTH_RANGE_RE = re.compile(
-    rf"(?i)\b({_MONTHS})\.?\s*(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s*)?(?:(20\d\d)\s*)?(?:-|–|to|through|until)\s*"
-    rf"({_MONTHS})\.?\s*(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s*)?(20\d\d)\b"
+    rf"(?i)\b({_MONTHS})\.?(?:\s*/\s*(?:{_MONTHS})\.?)?\s*(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s*)?(?:(20\d\d)\s*)?"
+    rf"(?:-|–|to|through|until)\s*({_MONTHS})\.?(?:\s*/\s*(?:{_MONTHS})\.?)?\s*(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s*)?"
+    rf"(20\d\d)\b"
 )
 
 
@@ -238,10 +241,25 @@ _VISA_INCLUDED_RE = re.compile(rf"(?i)\b(?:authori[sz]ed|eligible|permitted) to 
 _GRAD_EXCLUDED_RE = re.compile(r"(?i)\b(?:will not|won't|would not|cannot|can't|are not|aren't|is not|isn't)\s+(?:be\s+)?"
                                r"(?:considered|eligible|accepted)\b|\bineligible\b")
 _CPT_OPT_RE = re.compile(rf"\b{_CPT_OPT}\b|(?i:\b(?:curricular|optional) practical training\b)")
+# CPT is also healthcare's code set, Current Procedural Terminology: "Familiarity with HL7, FHIR, ICD-10, or CPT is a
+# plus." (NationsBenefits, 2026-12-17) read as an unclear CPT/OPT mention, and its warning would hold auto-submit
+_MEDICAL_CODES_RE = re.compile(
+    r"(?i)\bICD[- ]?(?:9|10|11)(?:-CM|-PCS)?\b|\bHCPCS\b|\bHL7\b|\bFHIR\b|\bSNOMED\b|\bLOINC\b|\bDRGs?\b|\bNDC\b"
+    r"|\b(?:procedure|procedural|billing|medical|diagnosis|diagnostic) cod(?:e|es|ing)\b|\bcurrent procedural terminology\b")
+_STUDENT_VISA_RE = re.compile(rf"(?-i:\bOPT\b)|(?i:practical training|\bF-?1\b|\bvisas?\b|\bsponsor|\binternational student)")
+
+
+def _medical_cpt(sentence: str) -> bool:
+    """A sentence whose CPT is the medical code set: it names other medical codes and nothing about student visas."""
+    return bool(_MEDICAL_CODES_RE.search(sentence)) and not _STUDENT_VISA_RE.search(sentence)
 _NO_SPONSOR_RE = re.compile(
     r"(?i)\bwithout (?:the need for |requiring |needing |requiring the need for )?(?:current or future |future |"
-    r"employer )?(?:visa |immigration )?sponsorship|\bnot require (?:visa |immigration )?sponsorship|\bnow (?:and|or) in "
-    r"the future\b|\b(?:will not|won't|unable to|cannot|can't|do not|does not|not able to) (?:offer |provide |support )?"
+    r"employer )?(?:visa |immigration )?sponsorship|\bnot require (?:visa |immigration )?sponsorship"
+    # "now or in the future" counts only beside sponsorship or work authorization: "...your family's needs, now and in
+    # the future" was the only evidence for Kontoor's no-sponsorship warning (2026-12-17)
+    r"|\b(?:sponsor\w*|visas?|immigration|authori[sz]\w*)\b[^.\n]{0,120}?\bnow (?:and|or) in the future\b"
+    r"|\bnow (?:and|or) in the future\b[^.\n]{0,80}?\b(?:sponsor\w*|visas?|immigration|authori[sz]\w*)\b"
+    r"|\b(?:will not|won't|unable to|cannot|can't|do not|does not|not able to) (?:offer |provide |support )?"
     r"(?:visa |immigration |employment visa )?sponsor|\bno (?:visa |immigration )?sponsorship|\bsponsorship (?:is )?not "
     r"(?:available|offered|provided)|\bmust be (?:legally )?authorized to work in the (?:U\.?S\.?|United States)"
     r"|\bnot eligible for (?:visa |immigration )?sponsorship"  # Samsung, 2026-11-17
@@ -256,6 +274,9 @@ _PERMANENT_AUTH_RE = re.compile(
     r"(?i)\b(?:indefinite(?:ly)?|permanent(?:ly)?)\s+(?:U\.?S\.?\s+)?"
     r"(?:work[- ]?authori[sz](?:ed|ation)|authori[sz]ed to work|right to work)\b"  # "indefinite right to work" (S&P)
     r"|\bauthori[sz]ed to work in the (?:U\.?S\.?|United States)\s+(?:on an? )?(?:indefinite(?:ly)?|permanent(?:ly)?)\b"
+    # "Are authorized to work in the U.S. without restrictions" (Kontoor Brands, 2026-12-17): CPT/OPT is restricted
+    r"|\bauthori[sz]ed to work in the (?:U\.?S\.?|United States)\s+without (?:any )?restrictions?\b"
+    r"|\bunrestricted (?:U\.?S\.? )?(?:work authori[sz]ation|authori[sz]ation to work)\b"
 )
 _US_PERSON_RE = re.compile(
     r"(?i)\b(?:must be|required to be|need to be|candidates? must be)\b[^.\n]{0,20}?\bU\.?S\.? persons?\b"
@@ -274,6 +295,11 @@ _US_PERSON_RE = re.compile(
     r"|\bU\.?S\.? citizen(?:ship)? or (?:lawful )?permanent resident(?:cy| status)?\b[^.\n]{0,20}?\b(?:is |are )?"
     r"required\b"
     r"|^(?:are|be|must be) an? U\.?S\.? citizen or (?:a )?(?:lawful )?permanent resident\b"
+    # "employment ... is contingent upon the candidate's ability to access all applicable export-controlled information
+    # without additional export licensing being required" (Planet, 2026-12-17): only a U.S. person needs no license, so
+    # it was only an export-control warning and four Planet internships were listed as eligible
+    r"|\bexport[- ]controlled\b[^.\n]{0,80}?\bwithout (?:(?:any|additional|an?|the need for|further)\s+)*export "
+    r"licen[cs](?:e|es|ing)\b"
 )
 _CITIZEN_RE = re.compile(
     r"(?i)\b(?:must be|requires?|required to be|only|open to)\b[^.\n]{0,40}?\bU\.?S\.? citizens?(?:hip)?\b"
@@ -472,6 +498,16 @@ def _quote(text: str, limit: int = 200) -> str:
     return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
 
 
+def _visa_exclusions(sentences: list[str]) -> list[str]:
+    """The sentences, quoted, that rule out F-1, OPT or CPT candidates: one alone, or a without-sponsorship rule and
+    the list after it."""
+    found = _matching(sentences, *_EXCLUSION_RES)
+    found += [_quote(f"{a} {b}") for a, b in zip(sentences, sentences[1:])
+              if (_SPONSORSHIP_WITHHELD_RE.search(a) and _INCLUDES_VISA_RE.search(b))
+              or (_WITHOUT_SPONSORSHIP_RE.search(a) and _INCLUDES_H1B_LIST_RE.search(b))]
+    return found
+
+
 def _matching(sentences: list[str], *patterns: re.Pattern[str]) -> list[str]:
     return [_quote(s) for s in sentences if any(p.search(s) for p in patterns)]
 
@@ -525,7 +561,7 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
     # "Degree completed between May 2025 and August 2026" (General Motors, 2026-11-24)
     # "Current rising junior (grad dates between Dec 2027 - May 2029)" (Boston Scientific, 2026-12-08)
     grad = re.compile(r"(?i)\bgraduat\w*|\bgrad\.?\s+dates?\b|\bclass of\b|\bdegree (?:completion|conferral)"
-                      r"|\bdegrees? (?:completed|conferred|awarded|earned)\b")
+                      r"|\bdegrees? (?:completed|conferred|awarded|earned)\b|\b\d{4}\s+grads?\b")
     for s in sentences:
         if not grad.search(s):
             continue
@@ -567,10 +603,20 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
                     upper = min(upper, hi) if upper else hi
                     found = True
         if not found:
+            # "Solution Engineering Analyst (Dec 2026 Grads)" (Appian, 2026-12-17): a title naming the month or season
+            # its hires graduate; find listed it as eligible for a May 2027 graduate
+            m = re.search(rf"(?i)\b((?:{_MONTHS})\.?\s+(?:of\s+)?\d{{4}}|(?:{_SEASONS})\s+(?:of\s+)?\d{{4}})"
+                          rf"\s+(?:grads?|graduates)\b", s)
+            r = _when_range(m.group(1).replace(".", "")) if m else None
+            if r:
+                lower = max(lower, r[0]) if lower else r[0]
+                upper = min(upper, r[1]) if upper else r[1]
+                found = True
+        if not found:
             # "2028 or 2029 graduation year" (Great American, 2026-11-20): the years come before the word, so the
             # phrases below never saw them
             m = re.search(r"(?i)\b(20\d\d)((?:\s*(?:,|or|and|/|&)\s*20\d\d)*)\s+(?:graduation\s+(?:years?|dates?|class)"
-                          r"|graduates|grads|graduating class)\b", s)
+                          r"|graduates|grads?|graduating class)\b", s)
             if m:
                 years = [int(y) for y in re.findall(r"20\d\d", m.group(0))]
                 lo, hi = (min(years), 1), (max(years), 12)
@@ -949,12 +995,17 @@ def check_eligibility(
             flag(fid, level, f"{lead}: {shown}{more}.")
 
     # 1. Work authorization.
-    excluded = _matching(sentences, *_EXCLUSION_RES)
-    excluded += [_quote(f"{a} {b}") for a, b in zip(sentences, sentences[1:])
-                 if (_SPONSORSHIP_WITHHELD_RE.search(a) and _INCLUDES_VISA_RE.search(b))
-                 or (_WITHOUT_SPONSORSHIP_RE.search(a) and _INCLUDES_H1B_LIST_RE.search(b))]
-    if excluded:
-        flag("visa_excluded", "blocker", "The posting names F-1, OPT or CPT candidates as ineligible.", excluded)
+    excluded = _visa_exclusions(sentences)
+    # the form's own questions can carry the rule the description leaves out: GreenLancer's work authorization questions
+    # said "You are likely NOT eligible for this position if you currently hold one of the following work
+    # authorizations: F-1 Visa (OPT/STEM OPT), OPT EAD, ..." (2026-12-17), and helper filled them by its usual rules.
+    # Each question is read alone, so two questions side by side never make one rule.
+    in_form: list[str] = []
+    for q in job.questions or []:
+        in_form += [x for x in _visa_exclusions(_sentences(q.label or "")) if x not in excluded + in_form]
+    if excluded or in_form:
+        flag("visa_excluded", "blocker", "The posting names F-1, OPT or CPT candidates as ineligible." if excluded else
+             "The application form's own questions name F-1, OPT or CPT candidates as ineligible.", excluded + in_form)
     else:
         positive = _matching(sentences, _VISA_POSITIVE_RE)
         positive += [q for q in _matching_unless(sentences, _VISA_SUPPORT_RE, _NEGATED_RE) if q not in positive]
@@ -966,7 +1017,7 @@ def check_eligibility(
             flag("no_sponsorship", "warning", "It won't sponsor visas. CPT/OPT isn't sponsorship, so the resume still "
                  "gets built; confirm with recruiting that CPT/OPT is fine. Your sponsorship answer stays No, unless "
                  "a form's question counts CPT/OPT as sponsorship.", no_sponsor)
-        unclear = [s for s in _matching(sentences, _CPT_OPT_RE) if s not in positive]
+        unclear = [s for s in _matching([x for x in sentences if not _medical_cpt(x)], _CPT_OPT_RE) if s not in positive]
         if unclear:
             flag("cpt_opt_mentioned", "warning", "It mentions CPT/OPT without saying clearly whether they count. Read "
                  "the wording; the form's sponsorship question may pause the run.", unclear)

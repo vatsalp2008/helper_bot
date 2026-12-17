@@ -1570,3 +1570,13 @@ synonyms:
       - "already approved: Spreadsheets"
     approved: true
     note: Added 2026-12-16 for Equitable's 2027 Summer Intern - Marketing Insights & Analytics ("Basic experience querying and analyzing data using SQL and Microsoft Excel"). The posting's full product name for Excel, which the master Skills section lists without a project tie; no named Excel project, formulas or pivot-table work is claimed.
+
+  - term: Software Verification
+    evidence:
+      - "chef: added 4 RSpec tests, each individually verified to fail against stock main and pass with the fix; verified a reviewer's suggested edit broke 5 of 7 with_umask specs before replying with that evidence; CI green across 13 unit-spec jobs with 10,939 examples and the Buildkite verify pipeline clean"
+      - "spiceai: found the existing test only asserted the query plan's type rather than its output; fixed the LIMIT bug with 2 regression tests and validated all fixes against the full test suite (2,299 tests passing)"
+      - "afterglow: a deterministic core validated with replay-based tests against 8+ recorded fixture sessions; Vitest unit tests and Playwright end-to-end tests in CI"
+      - "scenarioforge: scenario-based closed-loop evaluation for AV safety validation, 50+ scenarios across 8 categories with a SOTIF-aligned failure taxonomy"
+      - "already approved: Software Testing, Software Quality Assurance, Test Automation, Regression Testing, Test Case Design"
+    approved: true
+    note: Added 2026-12-17 for NVIDIA's Software Verification Engineer - New College Grad 2027, JR2031657 ("contributing to verification strategies, test coverage, and product quality"; "fundamental verification concepts"). The posting's name for the approved Software Testing and Software Quality Assurance, checking that software behaves as expected through tests and CI; no hardware, SoC or design verification (UVM, SystemVerilog), formal verification or written verification plans are claimed.

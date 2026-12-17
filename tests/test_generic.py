@@ -444,6 +444,10 @@ def test_a_rippling_posting_names_the_employer_not_the_hiring_site() -> None:  #
     assert rippling_employer("https://ats.rippling.com/raptor-maps-inc/jobs/be25d98e") == "Raptor Maps"
     assert rippling_employer("https://ats.rippling.com/apexanalytix-careers/jobs/101ae05c").lower() == "apexanalytix"
     assert rippling_employer("https://ats.rippling.com/jobs/123") == ""
+    # a one-word slug takes the posting's own spelling (GreenLancer, 2026-12-17), never a longer word that holds it
+    text = "About GreenLancer\u2019s Internship Program. GreenLancer is a clean energy company. greenlancer-tools."
+    assert rippling_employer("https://ats.rippling.com/greenlancer/jobs/2881d279", text) == "GreenLancer"
+    assert rippling_employer("https://ats.rippling.com/greenlancer/jobs/2881d279", "Greenlancers unite") == "greenlancer"
 
 
 def test_a_ukg_posting_names_the_employer_by_its_own_site() -> None:  # CAS and Melaleuca, 2026-11-20
@@ -1550,3 +1554,67 @@ def test_a_hidden_resume_box_is_filled_through_its_from_device_button(browser: A
     assert page.locator("#up").inner_text() == "Uploaded AlexExample_Resume.pdf"  # the step went on by itself
     assert [q.label for q in generic.discover(page)] == ["First Name"]  # the next page is the one read now
     page.close()
+
+
+_BREEZY_POSTING = """<html><head><title>Data Engineer I at Mockbenefits, LLC</title></head><body>
+  <h1>Data Engineer I</h1><ul><li>Plantation, FL</li><li>Full-Time</li></ul>
+  <a class="button apply" href="/p/abc123def456-data-engineer-i/apply"><span>Apply To Position</span></a>
+  <a href="https://app.breezy.hr/api/apply/linkedin?position_id=abc123def456"><span>Apply Using LinkedIn</span></a>
+  <div class="description">""" + "<p>Build and maintain ETL pipelines in Python and SQL on AWS.</p>" * 8 + """</div>
+</body></html>"""
+_BREEZY_FORM = """<html><head><title>Data Engineer I</title></head><body>
+  <div style="display:none"><h1>Application Submitted</h1><p>Thanks for applying.</p></div>
+  <h1>Data Engineer I</h1>
+  <form>
+    <div><label for="resume">Resume*</label><input type="file" id="resume" required></div>
+    <div><label for="name">Full Name*</label><input id="name" name="name" required></div>
+    <div><label for="email">Email Address*</label><input id="email" name="email" type="email" required></div>
+    <div class="apply-field-extra" aria-hidden="true"
+         style="position:absolute;left:-9999px;height:0;overflow:hidden;opacity:0">
+      <label for="hp_7f2b"></label><input id="hp_7f2b" tabindex="-1" autocomplete="hp-4f3c9a" type="text"
+                                          name="hp_7f2b"></div>
+    <div style="position:absolute;left:-9999px"><label for="trap2">Website</label>
+      <input id="trap2" name="url_extra" tabindex="-1"></div>
+    <button type="submit">Submit Application</button>
+  </form>
+</body></html>"""
+
+
+def test_a_breezy_link_to_its_form_reads_the_posting_and_skips_the_honeypot(browser: Any) -> None:
+    # NationsBenefits (2026-12-17): the SimplifyJobs link went straight to Breezy's form, so helper read only the form,
+    # took its hidden "Application Submitted" heading as the title, and listed the hidden honeypot box as a question
+    link = "https://mockbenefits.breezy.hr/p/abc123def456/apply?utm_source=Simplify&ref=Simplify"
+    assert generic.posting_page(link) == "https://mockbenefits.breezy.hr/p/abc123def456"
+    assert generic.posting_page("https://mockco.com/careers/123/apply") == "https://mockco.com/careers/123/apply"
+
+    def serve(route: Any) -> None:
+        body = _BREEZY_FORM if route.request.url.split("?")[0].endswith("/apply") else _BREEZY_POSTING
+        route.fulfill(status=200, content_type="text/html", body=body)
+
+    page = browser.new_page()
+    page.route("https://mockbenefits.breezy.hr/**", serve)
+    page.goto(generic.posting_page(link))
+    scan = generic.scan_page(page)
+    assert scan.title == "Data Engineer I" and "ETL pipelines in Python and SQL" in scan.description
+    assert scan.apply_url == "https://mockbenefits.breezy.hr/p/abc123def456-data-engineer-i/apply"
+    assert [q.label for q in scan.questions] == ["Resume", "Full Name", "Email Address"]
+    page.goto(link)  # the form page itself: its visible heading is the title, and the traps are still left out
+    title, _, _ = generic.read_posting(page)
+    assert title == "Data Engineer I"
+    assert all("hp_7f2b" not in q.field_name and "trap2" not in q.field_name for q in generic.discover(page))
+    page.close()
+
+
+def test_fetching_a_breezy_form_link_reads_its_posting_page() -> None:
+    asked: list[str] = []
+
+    def scan(url: str) -> generic.Scan:
+        asked.append(url)
+        return generic.Scan(title="Data Engineer I", company="Mockbenefits",
+                            description="Build and maintain ETL pipelines in Python and SQL on AWS. " * 10,
+                            apply_url="https://mockbenefits.breezy.hr/p/abc123def456-data-engineer-i/apply")
+
+    link = "https://mockbenefits.breezy.hr/p/abc123def456/apply"
+    job = generic.fetch_job(link, scan=scan)
+    assert asked == ["https://mockbenefits.breezy.hr/p/abc123def456"]
+    assert job.url == link and job.role_title == "Data Engineer I" and job.apply_url.endswith("-data-engineer-i/apply")

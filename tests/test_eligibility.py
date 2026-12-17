@@ -149,6 +149,9 @@ def test_cpt_opt_welcome_and_unclear_mentions() -> None:
                   "Visa sponsorship: H-1B and OPT/CPT support available, with immigration counsel.")
     assert levels(goaly)["visa_welcome"] == "note" and "cpt_opt_mentioned" not in levels(goaly)
     none = check("No OPT/CPT support is available for this role.")
+    # a sentence about both still counts: the visa words win over the code set
+    both = check("Students on CPT or OPT may code with ICD-10 data in this role.")
+    assert levels(both)["cpt_opt_mentioned"] == "warning"
     assert "visa_welcome" not in levels(none)
     # authorized "including through CPT or OPT" counts them (Bayesian Health, 2026-12-09); no sponsorship stays a warning
     bayesian = check("- Work authorization: This internship is open to students who are legally authorized to work in "
@@ -159,6 +162,8 @@ def test_cpt_opt_welcome_and_unclear_mentions() -> None:
 
 
 @pytest.mark.parametrize("text", [
+    "Familiarity with HL7, FHIR, ICD-10, or CPT is a plus.",  # NationsBenefits, 2026-12-17: medical codes
+    "Experience with medical billing codes such as CPT and HCPCS.",
     "Many opt-in culture events across our diverse community.",  # Formlabs, 2026-11-19
     "There is no opt-out for the safety training.",
     "Employees can opt in to the commuter benefit, which is welcome news.",
@@ -213,6 +218,23 @@ def test_only_us_persons_are_eligible_blocks_a_visa_holder() -> None:  # Moderna
                     "of the work and regulatory requirements, only individuals who qualify as U.S. persons (citizens, "
                     "permanent residents, asylees, or refugees) are eligible for this position.")
     assert moderna.blocked and levels(moderna)["us_person_required"] == "blocker"
+
+
+def test_export_access_without_a_license_blocks_a_visa_holder() -> None:  # Planet, 2026-12-17
+    planet = check("Export Control Requirements: This position requires access to export-controlled information, and as "
+                   "such, employment (or hiring of a contractor) is contingent upon the candidate’s ability to access "
+                   "all applicable export-controlled information without additional export licensing being required "
+                   "by the Bureau of Industry and Security and/or the Directorate of Defense Trade Controls.",
+                   title="Intern, Edge AI")
+    assert planet.blocked and levels(planet)["us_person_required"] == "blocker"
+    citizen = PROFILE.model_copy(deep=True)
+    citizen.tier2.us_citizen_or_permanent_resident.value = "Yes"
+    assert "us_person_required" not in levels(check("Employment requires access to export-controlled technology "
+                                                    "without an export license.", profile=citizen))
+    # a role whose employer applies for the license stays a warning (Intuitive)
+    licensed = check("Some roles require access to export-controlled technology; the company may need to obtain an "
+                     "export license before the start date.", title="Software Engineering Intern")
+    assert not licensed.blocked and levels(licensed)["export_control"] == "warning"
 
 
 def test_citizen_or_permanent_resident_blocks_a_visa_holder() -> None:  # Johns Hopkins APL, 2026-11-24
@@ -585,6 +607,35 @@ def test_years_listed_before_graduation_year_are_a_window() -> None:  # Great Am
     assert "Jan 2028 to Dec 2029" in next(f.message for f in gaig.flags if f.id == "grad_window")
     fits = check("Open to 2027 graduates.", title="Software Engineer Intern")
     assert not fits.blocked and fits.grad_date == "May 2027"
+
+
+def test_now_and_in_the_future_counts_only_beside_sponsorship() -> None:  # Kontoor Brands, 2026-12-17
+    kontoor = check("We offer benefits designed to support you and your family's needs, now and in the future.",
+                    title="Summer Intern - Data Scientist, Demand Planning")
+    assert "no_sponsorship" not in levels(kontoor)
+    trimble = check("Candidates must already possess authorization to work in the United States of America without the "
+                    "need for employer sponsorship now or in the future.")
+    assert levels(trimble)["no_sponsorship"] == "warning"
+    assert levels(check("Will you now or in the future require visa sponsorship?"))["no_sponsorship"] == "warning"
+    # "without restrictions" is the permanent-authorization family: a note, apply anyway (Vatsal, 2026-11-17)
+    unrestricted = check("Are authorized to work in the U.S. without restrictions.")
+    assert levels(unrestricted)["permanent_auth_required"] == "note" and not unrestricted.blocked
+
+
+def test_paired_months_name_a_summer() -> None:  # Trimble, 2026-12-17: read as no season, so May 2027
+    trimble = check("Timing: May/June 2027 - August/September 2027. Westminster, CO.", title="Product Management Intern")
+    assert (trimble.season, trimble.season_year, trimble.grad_date) == ("summer", 2027, "December 2027")
+
+
+def test_a_title_naming_its_graduates_is_a_window() -> None:  # Appian, 2026-12-17
+    appian = check("Join our Solution Engineering team in McLean.", title="Solution Engineering Analyst (Dec 2026 Grads)")
+    assert levels(appian)["grad_window"] == "blocker"
+    assert "Dec 2026 to Dec 2026" in next(f.message for f in appian.flags if f.id == "grad_window")
+    may = check("Join our Solution Engineering team in McLean.", title="Solution Engineering Analyst (May 2027 Grads)")
+    assert not may.blocked and may.grad_date == "May 2027"
+    year = check("Join our team.", title="Software Engineer (2026 Grad)")
+    assert levels(year)["grad_window"] == "blocker"
+    assert not check("Join our team.", title="New Grad - Software Engineer 2027").blocked
 
 
 def test_a_title_with_words_between_season_and_year_is_read() -> None:  # Kensho, 2026-11-16
@@ -1094,3 +1145,29 @@ def test_program_dates_late_in_the_posting_and_a_stale_season_year() -> None:  #
                   "\n- Program duration: June 7 - August 13, 2027", title="Technology, GenAI & Automation - Intern")
     assert (genai.season, genai.season_year) == ("summer", 2027)
     assert genai.grad_date == "December 2027"
+
+
+def test_a_form_question_that_rules_out_f1_students_is_a_blocker() -> None:
+    # GreenLancer (2026-12-17): the description asked only for permanent authorization (a note), and the exclusion sat
+    # in the form's own work authorization questions, which helper filled by its usual rules
+    from helper.models import FormQuestion
+
+    def form(*labels: str) -> Eligibility:
+        qs = [FormQuestion(field_name=f"q{i}", label=label, type="radio", required=True, options=["Yes", "No"])
+              for i, label in enumerate(labels)]
+        job = Job(company="Acme", role_title=SUMMER, description_text="Build web apps in Python. " * 10,
+                  source="jd_file", fetched_at="2026-11-14", questions=qs)
+        return check_eligibility(job, CFG, caps=CAPS, applications=[], profile=PROFILE, today=TODAY)
+
+    greenlancer = form("Are you legally authorized to work in the U.S.? Candidates must be permanently authorized to "
+                       "work in the U.S., on an ongoing basis, and without sponsorship now or in the future. You are "
+                       "likely NOT eligible for this position if you currently hold one of the following work "
+                       "authorizations: F-1 Visa (OPT/STEM POT), OPT EAD, H-1B Visa, H-4 EAD, TN Visa, O-1, L-1, E-2.")
+    assert levels(greenlancer)["visa_excluded"] == "blocker" and greenlancer.recommendation == "skip_and_ask"
+    assert "form's own questions" in next(f.message for f in greenlancer.flags if f.id == "visa_excluded")
+    # the usual questions about sponsorship, CPT or OPT rule nobody out, and add no warning either
+    usual = form("Will you now or in the future require sponsorship for employment visa status (e.g., H-1B)?",
+                 "Do you now, or will you in the future, require sponsorship (including CPT/OPT/STEM OPT)?",
+                 "Are you currently on an F-1 visa with OPT or CPT work authorization?",
+                 "Will you require visa sponsorship? We do not sponsor visas.")
+    assert levels(usual) == {"grad_date": "note"}
