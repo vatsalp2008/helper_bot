@@ -108,6 +108,18 @@ def test_magnas_unity_heading_is_no_game_engine(setup) -> None:  # type: ignore[
     assert unity is not None and unity.count == 1
 
 
+def test_demand_tailwinds_are_no_css_framework(setup) -> None:  # type: ignore[no-untyped-def]
+    # Regal Rexnord (2026-12-17): "end markets benefit from meaningful secular demand tailwinds" in its About paragraph
+    # listed Tailwind CSS as a keyword no resume could sort, on an IT co-op that never names it
+    master, vocab, sets = setup
+    about = "About us\n- The Company's end markets benefit from meaningful secular demand tailwinds.\n"
+    assert extract_keywords(about, master, vocab, sets, TechFamiliesFile()).term("Tailwind CSS") is None
+    kw = extract_keywords(about + "Requirements\n- Style React pages with Tailwind", master, vocab, sets,
+                          TechFamiliesFile())
+    tailwind = kw.term("Tailwind CSS")
+    assert tailwind is not None and tailwind.count == 1
+
+
 def test_shapes_is_no_shap(setup) -> None:  # type: ignore[no-untyped-def]
     # Moderna (2026-11-23): "science that shapes the future of medicine" read as SHAP, a keyword no resume could sort
     master, vocab, sets = setup

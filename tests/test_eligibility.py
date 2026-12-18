@@ -1046,6 +1046,22 @@ def test_a_posting_that_calls_the_role_an_intern_is_an_internship() -> None:  # 
     assert _employment("Data Engineer", "You'll build internal tools for international teams.") == "unknown"
 
 
+def test_a_term_title_whose_intern_comes_late_is_an_internship() -> None:  # PACCAR, 2026-12-17
+    """"Software Development - Summer 2027" says "Software Development Intern" only after 1,700 characters of the
+    careers page and company blurb, and got May 2027 instead of a summer internship's December 2027."""
+    from helper.eligibility import _employment
+
+    blurb = "Search by Keyword\nApply now\n" + "PACCAR is a Fortune 500 company with a long history. " * 32
+    paccar = blurb + "\nDynacraft is seeking a motivated Software Development Intern to join our team for Summer 2027!"
+    assert len(blurb) > 1500
+    assert _employment("Software Development - Summer 2027", paccar) == "internship"
+    assert check(paccar, title="Software Development - Summer 2027").grad_date == "December 2027"
+    # only a title naming a term reads that far, and an internship the candidate had still isn't this job
+    assert _employment("Software Developer", paccar) == "unknown"
+    assert _employment("Software Development - Summer 2027", blurb + "\nAny prior internship experience helps.") == \
+        "unknown"
+
+
 def test_internship_experience_asked_for_isnt_an_internship() -> None:  # Meyer Distributing, 2026-11-30
     from helper.eligibility import _employment
 
@@ -1171,3 +1187,30 @@ def test_a_form_question_that_rules_out_f1_students_is_a_blocker() -> None:
                  "Are you currently on an F-1 visa with OPT or CPT work authorization?",
                  "Will you require visa sponsorship? We do not sponsor visas.")
     assert levels(usual) == {"grad_date": "note"}
+
+
+def test_an_associate_s_or_bachelor_s_and_company_sponsorship_are_noted() -> None:  # Regal Rexnord, 2026-12-17
+    """"Currently pursuing an Associate's or Bachelor's degree" and "without requiring company sponsorship to obtain or
+    keep U.S. work authorization" gave neither note."""
+    regal = levels(check("Currently pursuing an Associate's or Bachelor's degree in Computer Science or a related field."
+                         "\nCandidates must be eligible to work in the United States without requiring company "
+                         "sponsorship to obtain or keep U.S. work authorization.", title="Information Technology Co-Op"))
+    assert regal["undergrad_only"] == "note" and regal["no_sponsorship"] == "warning"
+    # a Master's beside them still welcomes graduate students
+    both = levels(check("Currently pursuing an Associate's or Bachelor's or Master's degree in Computer Science."))
+    assert "undergrad_only" not in both
+
+
+def test_a_2027_internship_with_no_term_named_graduates_in_december() -> None:  # Roblox, 2026-12-17
+    """"[2027] Analytics Data Product Intern" names no term, and got May 2027, graduating before a summer internship."""
+    text = "Possess or pursuing a Bachelor's or Master's degree in Computer Science, Statistics, or Data Science."
+    roblox = check(text, title="[2027] Analytics Data Product Intern")
+    assert roblox.grad_date == "December 2027"
+    assert "a 2027 internship with no term named" in next(f.message for f in roblox.flags if f.id == "grad_date")
+    # a full-time 2027 role, an internship with no year, and a named spring term keep May 2027
+    assert check(text, title="[2027] Software Engineer, Early Career").grad_date == "May 2027"
+    assert check(text, title="Analytics Data Product Intern").grad_date == "May 2027"
+    assert check(text + "\nThis internship runs in Spring 2027.", title="[2027] Analytics Intern").grad_date == "May 2027"
+    # the posting's window still decides first
+    assert check(text + "\nYou must graduate between December 2026 and June 2027.",
+                 title="[2027] Analytics Data Product Intern").grad_date == "May 2027"

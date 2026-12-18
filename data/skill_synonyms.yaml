@@ -1580,3 +1580,47 @@ synonyms:
       - "already approved: Software Testing, Software Quality Assurance, Test Automation, Regression Testing, Test Case Design"
     approved: true
     note: Added 2026-12-17 for NVIDIA's Software Verification Engineer - New College Grad 2027, JR2031657 ("contributing to verification strategies, test coverage, and product quality"; "fundamental verification concepts"). The posting's name for the approved Software Testing and Software Quality Assurance, checking that software behaves as expected through tests and CI; no hardware, SoC or design verification (UVM, SystemVerilog), formal verification or written verification plans are claimed.
+
+  - term: AI Coding Tools
+    evidence:
+      - "themanager: an AI-powered software factory whose 7-agent pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turns specs into executable code"
+      - "themanager: MCP integration (11 tools, 3 resources, 2 prompts) giving Cursor, Claude Code and Windsurf editor-native access"
+      - "already approved: AI-Assisted Development, Coding Agents, Agentic Coding, AI-Assisted Engineering"
+    approved: true
+    note: Added 2026-12-17 for ITW Building Components Group's DevOps Summer Intern 2027, JR11780 ("Use AI coding tools such as Claude Code or OpenAI Codex"; "projects, especially ones built with AI coding tools such as Claude Code, OpenAI Codex or GitHub Copilot"). The posting's name for the approved AI-Assisted Development; OpenAI Codex and GitHub Copilot are not claimed.
+
+  - term: Agentic Frameworks
+    evidence:
+      - "ai_agent_discovery: multi-agent workflow orchestration via n8n for automated data collection on 100+ AI agents; semantic search via LangChain"
+      - "forum: Fishkin's Deliberative Polling protocol as a LangGraph node graph of demographically-grounded AI agents"
+      - "swarm: LangGraph.js orchestrator for specialized AI agents (Bees) in isolated browser sandboxes with human review gates"
+      - "already in the Skills section: LangChain, LangGraph, Multi-agent systems (Agentic AI); already approved: Agent Frameworks"
+    approved: true
+    note: Added 2026-12-17 for Roblox's [2027] Analytics Data Product Intern ("Demonstrated experience (coursework, projects, or internships) building AI agents or working with agentic frameworks"). The posting's name for the approved Agent Frameworks; LangChain, LangGraph, LangGraph.js and n8n in his own projects, no other agent framework is claimed.
+
+  - term: Analytics Engineering
+    evidence:
+      - "experimentiq: dbt transformation layer (staging/intermediate/marts, 12 dbt models in 3 tiers) over DuckDB (local) and Snowflake (production-scale), the SQL-native analytics backbone of an A/B testing platform"
+      - "pnwer: Python (pandas) data pipeline over official public sources, with data-integrity checks that block publishing if totals don't reconcile, feeding a dashboard and 360 generated fact sheets"
+      - "kalini_ml: data pipeline (Pandas, SQL, 20+ features)"
+      - "already in the Skills section: dbt, Snowflake, SQL; already approved: Data Engineering, Business Intelligence, Data Transformation"
+    approved: true
+    note: Added 2026-12-17 for StubHub's Analytics Engineer I - FinTech ("Relevant experience may come from analytics engineering, data engineering, business intelligence, or a hands-on analyst role"). The posting's name for his dbt-modeled analytics data and reconciled data pipelines; no analytics engineering job title is claimed.
+
+  - term: Schema Design
+    evidence:
+      - "ecommerce_platform: a dedicated database per microservice across 9 services (an RDS instance per service); migrated one service from PostgreSQL to Cosmos DB, comparing relational and non-relational data modeling"
+      - "experimentiq: a composite index on the PostgreSQL-backed assignment log (filtered by experiment ID and timestamp range) cut query time from ~800ms to ~40ms (20x), confirmed via EXPLAIN ANALYZE; dbt staging/intermediate/marts tiers (12 models)"
+      - "pulsetrader: Avro schema evolution through Confluent Schema Registry; TimescaleDB hypertables and continuous aggregates"
+      - "swarm: a shared DB schema package in a 7-package monorepo (Drizzle ORM)"
+      - "already claimable: Data Modeling; already approved: Database Design, Database Development"
+    approved: true
+    note: Added 2026-12-17 for Twitch's Software Engineer I, Creator Monetization, TW9355 ("Strong understanding of data structures, algorithms, data modeling and schema design"). The posting's name for the approved Database Design; schema, index and schema-evolution work in his own projects, no production schema ownership at a company is claimed.
+
+  - term: Continuous Delivery
+    evidence:
+      - "skills: CI/CD (Cloud & DevOps), whose CD is continuous delivery"
+      - "pnwer: daily GitHub Actions automation layer that rebuilds trade data when new monthly figures publish and triggers automatic Vercel redeployment"
+      - "afterglow: shipped behind a full CI pipeline (lint, typecheck, Vitest unit tests, Playwright end-to-end tests, bundle-size budget checks, Lighthouse CI)"
+    approved: true
+    note: Added 2026-12-17 for SPS Commerce's Software Engineer Intern, R-001621 ("Continuous integration and continuous delivery"). The posting's expansion of the CD in the master list's CI/CD; automatic rebuilds and redeploys of PNWER's live site, no release management or production deployment pipelines at scale are claimed.

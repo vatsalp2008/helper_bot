@@ -2004,3 +2004,68 @@ def test_a_written_question_about_year_major_and_graduation_gets_all_three() -> 
     picked = one(q("What is your major and expected graduation year?", "select", ["2026", "2027", "2028"]),
                  grad_date="December 2027")
     assert picked.value == "2027"
+
+
+def test_tell_us_how_you_heard_is_the_source_question() -> None:  # PACCAR, 2026-12-17: went to Claude
+    options = ["LinkedIn", "Indeed.com", "Handshake or University Posting", "PACCAR Careers Website", "Employee Referral",
+               "PACCAR Recruiter", "Other"]
+    hear = one(q("Please tell us how you heard about this position.", "select", options))
+    assert (hear.key, hear.value) == ("how_did_you_hear", "PACCAR Careers Website")
+    for label in ["Let us know where you first learned about this job.", "Please indicate how you found out about us."]:
+        assert key_for(q(label, "select", options))[0] == "how_did_you_hear", label
+    # telling how you heard back from a past employer isn't the source question
+    assert key_for(q("Tell us how you handled a difficult deadline.", "textarea"))[0] != "how_did_you_hear"
+
+
+def test_a_box_asking_which_kind_of_sponsorship_is_his_to_fill() -> None:  # Prophet, 2026-12-17
+    """"Should you require sponsorship in the future, please note below which type of sponsorship (e.g. H1-B, O-1,
+    STEM OPT, etc.)" got "Yes" from the CPT/OPT rule, beside "No" to the yes-or-no question above it."""
+    kind = one(q("Should you require sponsorship in the future, please note below which type of sponsorship (e.g. H1-B, "
+                 "O-1, STEM OPT, etc.)", "textarea"))
+    assert kind.key == "sponsorship" and kind.value is None
+    yes_no = one(q("Will you now, or in the future, require sponsorship for employment visa status (e.g. H-1B visa "
+                   "status)?", "select", ["Yes", "No"]))
+    assert (yes_no.key, yes_no.value) == ("sponsorship", "No")
+    # a yes-or-no question typed into a text box still gets the answer
+    box = one(q("Will you now or in the future require visa sponsorship?", "text"))
+    assert (box.key, box.value) == ("sponsorship", "No")
+
+
+def test_a_relocation_list_of_offices_takes_the_posting_s_city() -> None:  # Twitch, 2026-12-17
+    """"Are you open to relocation?" listing Twitch's offices got "Seattle, WA", remembered from its Seattle role, on a
+    San Francisco role."""
+    from helper.models import AnswersFile
+
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier1.willing_to_relocate = "Yes"
+    offices = ["No", "No, but I'm open to a remote position", "San Francisco, CA", "Irvine, CA", "Seattle, WA",
+               "New York, NY"]
+    remembered = AnswersFile.model_validate({"answers": [{"id": "remembered_are_you_open_to_relocation",
+                                                          "question_patterns": [r"^\W*Are\W+you\W+open\W+to\W+relocation\W*$"],
+                                                          "answer": "Seattle, WA", "approved_on": "2026-11-18"}]})
+    sf = FIGMA.model_copy(update={"location": "San Francisco, CA"})
+    move = one(q("Are you open to relocation?", "select", offices), profile=profile, job=sf, approved=remembered)
+    assert move.value == "San Francisco, CA"
+    # two offices in the posting: the first one listed among the choices
+    both = FIGMA.model_copy(update={"location": "New York, NY; Seattle, WA"})
+    assert one(q("Are you open to relocation?", "select", offices), profile=profile, job=both).value == "Seattle, WA"
+
+
+def test_full_time_availability_seasons_follow_the_run_s_graduation() -> None:  # Roblox, 2026-12-17
+    """"When will you be available to work as a full-time, permanent employee?" got "Summer 2027", remembered from the
+    May 2027 early-career runs, on an internship run graduating December 2027."""
+    from helper.models import AnswersFile
+
+    label = ("When will you be available to work as a full-time, permanent employee? Full-time means working 40 hours "
+             "per week while being based in our San Mateo, CA headquarters.")
+    seasons = ["Available to Start Immediately", "Fall 2026", "Winter 2026", "Spring 2027", "Summer 2027", "Fall 2027",
+               "Winter 2027", "Spring 2028", "Summer 2028"]
+    remembered = AnswersFile.model_validate({"answers": [{"id": "remembered_full_time", "question_patterns": [
+        r"^\W*When\W+will\W+you\W+be\W+available\W+to\W+work\W+as\W+a\W+full\W+time\W+permanent\W+employee"],
+        "answer": "Summer 2027", "approved_on": "2026-12-15"}]})
+    december = one(q(label, "select", seasons), grad_date="December 2027", approved=remembered)
+    assert (december.key, december.value) == ("full_time_season", "Winter 2027")
+    assert one(q(label, "select", seasons), grad_date="May 2027").value == "Summer 2027"
+    # a list whose winter comes before the same year's spring: January 2028 is Winter 2028
+    early = ["Winter 2027", "Spring 2027", "Summer 2027", "Fall 2027", "Winter 2028", "Spring 2028"]
+    assert one(q(label, "select", early), grad_date="December 2027").value == "Winter 2028"

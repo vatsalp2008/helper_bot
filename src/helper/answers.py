@@ -530,6 +530,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                          r"|\bbranch of (the )?(military|armed forces)\b)", 0.95),
     # Vatsal, 2026-11-16: counted from the master list; and full-time from May 2027 on (graduating then)
     ("full_time_start", r"\b(able to|available to|can you|could you)\b.{0,30}\b(begin|start)\b.{0,40}\bfull[- ]time\b", 0.9),
+    # "When will you be available to work as a full-time, permanent employee?" with seasons to pick (Roblox, 2026-12-17)
+    ("full_time_season", r"\bwhen\b[^?]{0,40}\bavailab\w*\b[^?]{0,30}\bfull[- ]time\b"
+                         r"|\bwhen\b[^?]{0,60}\bfull[- ]time,? (?:permanent )?(?:employee|employment|position|role|hire)\b",
+     0.9),
     ("start_date", r"\bstart date\b|\bwhen (can|could|would|will) you (be able to |be available to )?(start|begin)\b"
                    r"|\bavailab\w* to (start|begin)\b"
                    r"|\bearliest\b.*\b(start|begin)\b"
@@ -554,7 +558,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                r"|\brequired (pay )?(rate|pay)\b"  # "What is your required pay rate?" (Thorlabs, 2026-12-08)
                r"|\bminimum (acceptable )?(pay|rate)\b", 0.9),  # "I require a minimum pay of" (TMNA, 2026-12-16)
     ("how_did_you_hear", r"\bhow did you (hear|learn|find|connect|come across|come to know)\b|\bwhere did you (hear|find|"
-                         r"learn)\b", 0.95),  # "How did you come to know about this opportunity?" (Vertiv, 2026-11-19)
+                         r"learn)\b"  # "How did you come to know about this opportunity?" (Vertiv, 2026-11-19)
+                         # "Please tell us how you heard about this position." (PACCAR, 2026-12-17: went to Claude)
+                         r"|\b(?:tell us|let us know|share|indicate) (?:how|where) you (?:first )?(?:heard|learned|found(?: out)?)"
+                         r" (?:about|of)\b", 0.95),
     # "Source", "Lead source", "Referral source"; not "open source", "data source", "source code" or "source control":
     # Quora's 200-word project question "(coursework, internship, personal, or open source)" got "Career site"
     # (2026-12-16)
@@ -1469,6 +1476,13 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         yes = (given.text or "").strip().lower() in ("yes", "true")
         return Value("Yes" if yes else "No", "profile us_citizen_or_permanent_resident (permanent right to work)")
     if key == "sponsorship":
+        # "Should you require sponsorship in the future, please note below which type of sponsorship (e.g. H1-B, O-1,
+        # STEM OPT, etc.)" asks for a kind, not yes or no: the CPT/OPT rule put "Yes" in it, beside "No" to the yes-or-no
+        # question above it (Prophet, 2026-12-17). Which kind he'd need, and whether OPT counts there, is his to say.
+        if not q.options and q.type in ("text", "textarea") and re.search(
+                r"(?i)\b(?:which|what)\s+(?:type|kind|category|form)s?\b|\btypes? of (?:visa|sponsorship)\b", text):
+            return Value(None, "rule: which kind of sponsorship",
+                         note="asks which kind of sponsorship you'd need, which only you can say")
         # "support such as a I-983 training form" (WM, 2026-12-01): the I-983 is STEM OPT's training plan
         mentions = re.search(r"\b(CPT|OPT|F-?1|I-?983)\b", f"{text} {' '.join(q.options)}")
         # "employer or school sponsorship" (GE Appliances, 2026-12-03): an F-1 student's CPT comes through the school
@@ -1586,6 +1600,15 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         if places:
             return Value("; ".join(places), "profile work_location_preferences (open to all)", confidence=0.95)
     if key == "relocate":
+        # "Are you open to relocation?" listing offices ("San Francisco, CA", "Seattle, WA", ...) takes the posting's own
+        # city: Twitch's San Francisco role got "Seattle, WA", remembered from its Seattle role (2026-12-17)
+        willing = (t1.willing_to_relocate or "").strip().lower() in ("yes", "true")
+        if q.options and willing and ctx.job.location:
+            places = [p.strip().lower() for p in re.split(r"[;|/]|\bor\b", ctx.job.location) if p.strip()]
+            for o in q.options:
+                city = o.split(",")[0].strip().lower()
+                if len(city) > 2 and any(re.search(rf"\b{re.escape(city)}\b", p) for p in places):
+                    return Value(o, "rule: the posting's own city among the offices listed (open to relocation)")
         return Value(t1.willing_to_relocate, "profile willing_to_relocate")
     if key == "relocate_from":  # where he'd move from: home (Vatsal, 2026-11-15: "Seattle, Washington - 98105")
         a = t1.address
@@ -1733,6 +1756,26 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         if bucket:
             return Value(bucket, f"master list: {n} {what}")
         return Value(str(n), f"master list: {n} {what}", candidates=(str(n), f"{n}+", "4+" if n >= 4 else str(n)))
+    if key == "full_time_season":
+        # seasons to pick ("Fall 2026, Winter 2026, Spring 2027, ..."): the one holding the month after this run's
+        # graduation. Roblox's got "Summer 2027", remembered from the May 2027 early-career runs, on an internship run
+        # graduating December 2027 (2026-12-17)
+        grad = parse_month_year(ctx.grad_date)
+        seasons = [(o, m.group(1).lower().replace("autumn", "fall"), int(m.group(2))) for o in q.options
+                   if (m := re.match(r"(?i)^\W*(spring|summer|fall|autumn|winter)\s+(20\d\d)\W*$", o))]
+        if grad and seasons:
+            free = (grad.year + 1, 1) if grad.month == 12 else (grad.year, grad.month + 1)
+            order = [(season, year) for _, season, year in seasons]
+            # a winter listed after the same year's fall runs December into the next year
+            late = any(("fall", y) in order and order.index(("winter", y)) > order.index(("fall", y))
+                       for s_, y in order if s_ == "winter")
+            for option, season, year in seasons:
+                first = {"spring": (year, 3), "summer": (year, 6), "fall": (year, 9)}.get(season) or \
+                    ((year, 12) if late else (year - 1, 12))
+                last = (first[0] + (first[1] + 1) // 12, (first[1] + 1) % 12 + 1)
+                if first <= free <= last:
+                    return Value(option, f"rule: the season after graduating {ctx.grad_date}")
+        return Value(None, "rule: full-time availability", note="no season choice holds the month after graduation")
     if key == "full_time_start":
         asked = re.search(r"(?i)\b(january|february|march|april|may|june|july|august|september|october|november|"
                           r"december|spring|summer|fall|winter)\s+(\d{4})\b", q.label)

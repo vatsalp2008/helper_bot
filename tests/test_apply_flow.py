@@ -45,6 +45,14 @@ def answer_everything(needed: dict[str, Any]) -> dict[str, Any]:
     return {"answers": out}
 
 
+def tailor(folder: Path) -> None:
+    """The Northwind resume as the run's tailor output. "Data Engineer Intern (2027)" names no term, so the run
+    graduates in December 2027 (Roblox, 2026-12-17: a 2027 internship keeps him a student through it)."""
+    data = json.loads((FIXTURES / "tailor_output_northwind.json").read_text(encoding="utf-8"))
+    data["grad_date"] = "December 2027"
+    (folder / "tailor_output.json").write_text(json.dumps(data), encoding="utf-8")
+
+
 def test_dry_run_and_auto_mode(ready: Path) -> None:
     preview = runner.invoke(app, ["apply", URL, "--dry-run"])
     assert preview.exit_code == 0, preview.output
@@ -63,7 +71,7 @@ def test_apply_until_the_answers_are_approved(ready: Path) -> None:
     assert started.exit_code == EXIT_WAITING_FOR_CLAUDE, started.output
     (run_id,) = [p.name for p in (ready / "runs").iterdir()]
     folder = ready / "runs" / run_id
-    shutil.copy(FIXTURES / "tailor_output_northwind.json", folder / "tailor_output.json")
+    tailor(folder)
 
     built = runner.invoke(app, ["continue", run_id])
     assert built.exit_code == EXIT_WAITING_FOR_CLAUDE, built.output
@@ -116,7 +124,7 @@ def test_with_in_form_review_drafts_go_straight_into_the_form(ready: Path) -> No
     assert runner.invoke(app, ["apply", URL]).exit_code == EXIT_WAITING_FOR_CLAUDE
     (run_id,) = [p.name for p in (ready / "runs").iterdir()]
     folder = ready / "runs" / run_id
-    shutil.copy(FIXTURES / "tailor_output_northwind.json", folder / "tailor_output.json")
+    tailor(folder)
     runner.invoke(app, ["continue", run_id])
     shutil.copy(FIXTURES / "cover_letter_northwind.json", folder / "cover_letter_output.json")
     runner.invoke(app, ["continue", run_id])
@@ -143,7 +151,7 @@ def test_drafts_can_count_as_approved_for_auto_submit(ready: Path) -> None:  # V
     assert runner.invoke(app, ["apply", URL]).exit_code == EXIT_WAITING_FOR_CLAUDE
     (run_id,) = [p.name for p in (ready / "runs").iterdir()]
     folder = ready / "runs" / run_id
-    shutil.copy(FIXTURES / "tailor_output_northwind.json", folder / "tailor_output.json")
+    tailor(folder)
     runner.invoke(app, ["continue", run_id])
     shutil.copy(FIXTURES / "cover_letter_northwind.json", folder / "cover_letter_output.json")
     runner.invoke(app, ["continue", run_id])

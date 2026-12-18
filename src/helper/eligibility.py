@@ -253,8 +253,9 @@ def _medical_cpt(sentence: str) -> bool:
     """A sentence whose CPT is the medical code set: it names other medical codes and nothing about student visas."""
     return bool(_MEDICAL_CODES_RE.search(sentence)) and not _STUDENT_VISA_RE.search(sentence)
 _NO_SPONSOR_RE = re.compile(
+    # "without requiring company sponsorship to obtain or keep U.S. work authorization" (Regal Rexnord, 2026-12-17)
     r"(?i)\bwithout (?:the need for |requiring |needing |requiring the need for )?(?:current or future |future |"
-    r"employer )?(?:visa |immigration )?sponsorship|\bnot require (?:visa |immigration )?sponsorship"
+    r"employer |company )?(?:visa |immigration )?sponsorship|\bnot require (?:visa |immigration )?sponsorship"
     # "now or in the future" counts only beside sponsorship or work authorization: "...your family's needs, now and in
     # the future" was the only evidence for Kontoor's no-sponsorship warning (2026-12-17)
     r"|\b(?:sponsor\w*|visas?|immigration|authori[sz]\w*)\b[^.\n]{0,120}?\bnow (?:and|or) in the future\b"
@@ -331,6 +332,8 @@ _CLEARANCE_RE = re.compile(
 )
 _UNDERGRAD_RE = re.compile(
     r"(?i)\b(?:pursuing|enrolled in|working towards?|candidates? for|currently in)\s+(?:a |an |your )?"
+    # "Currently pursuing an Associate's or Bachelor's degree" (Regal Rexnord, 2026-12-17: no note)
+    r"(?:associate['’]?s(?: degree)?\s+or\s+(?:a |an )?)?"
     r"(?:bachelor['’]?s|B\.?S\.?|B\.?A\.?|undergraduate)(?: degree| program)?\b"
     r"|\bundergraduate (?:students?|candidates?) only\b|\bonly (?:open to )?undergraduates?\b"
     r"|\b(?:rising )?(?:sophomores?|juniors? or seniors?|sophomore or junior)\b"
@@ -755,12 +758,31 @@ def _employment(title: str, text: str) -> Employment:
         return "full_time"
     if re.search(r"(?i)\bco-?op\b", head):
         return "co_op"
-    # an internship the candidate had isn't this job: "Internship or project experience" in Meyer's preferred list
-    # made its full-time junior role an internship, and its start date January (2026-11-30)
     # "intern" too: Trimble's "Software Product Manager (Summer 2027)" says "Software Product Management Intern" only in
     # its text, and got May 2027 instead of a summer internship's December 2027 (2026-12-16)
-    for m in re.finditer(r"(?i)\bintern(?:ship)?s?\b", head):
-        before, after = head[max(0, m.start() - 25):m.start()].lower(), head[m.end():m.end() + 30].lower()
+    if _names_internship(head):
+        return "internship"
+    if re.search(r"(?i)\bnew (?:college )?grad|\bearly[- ]career\b|\bfull[- ]time\b|\bentry[- ]level\b|\buniversity grad",
+                 head):
+        return "full_time"
+    # a title naming a term ("Software Development - Summer 2027") is a student program: PACCAR's says "Software
+    # Development Intern" only after 1,700 characters of the careers page and company blurb, and got May 2027 instead
+    # of a summer internship's December 2027 (2026-12-17)
+    if re.search(rf"(?i)\b(?:{_SEASON_WORDS})\b\W{{0,3}}(?:of\s+)?20\d\d\b|\b20\d\d\W{{0,3}}(?:{_SEASON_WORDS})\b", title) \
+            and _names_internship(text):
+        return "internship"
+    return "unknown"
+
+
+_SEASON_WORDS = "summer|fall|autumn|spring|winter"
+
+
+def _names_internship(s: str) -> bool:
+    """The posting calls this job an internship: an internship the candidate had isn't this job ("Internship or project
+    experience" in Meyer's preferred list made its full-time junior role an internship, and its start date January,
+    2026-11-30)."""
+    for m in re.finditer(r"(?i)\bintern(?:ship)?s?\b", s):
+        before, after = s[max(0, m.start() - 25):m.start()].lower(), s[m.end():m.end() + 30].lower()
         if re.search(r"(previous|prior|past|relevant|any|former)\s+$", before) or re.match(
                 r"\s*(or|and|/)?\s*(\w+\s+)?(experience|exposure)\b|\s+experience\b", after):
             continue
@@ -769,11 +791,8 @@ def _employment(title: str, text: str) -> Employment:
                 r"\s*,\s*(or\s+|and\s+)?(side|personal|academic|school|class)?\s*(projects?|coursework|bootcamps?)\b",
                 after):
             continue
-        return "internship"
-    if re.search(r"(?i)\bnew (?:college )?grad|\bearly[- ]career\b|\bfull[- ]time\b|\bentry[- ]level\b|\buniversity grad",
-                 head):
-        return "full_time"
-    return "unknown"
+        return True
+    return False
 
 
 _GRADUATION_WORDS_RE = re.compile(r"(?i)\bgraduat\w*|\bclass of\b|\bdegree (?:completion|conferral)")
@@ -1113,7 +1132,9 @@ def check_eligibility(
         kind = "co-op" if employment == "co_op" else "internship"
         flag("term_after_graduation", "blocker", f"It's a {t_season.title()} {t_year} {kind}, after you graduate "
              f"({cfg.alt_grad_date} at the latest).", [_quote(job.role_title)])
-    grad_date, grad_reason, grad_flags = _choose_grad_date(cfg, sentences, employment, season, season_year, today)
+    title_year = int(m.group(1)) if (m := re.search(r"\b(20\d\d)\b", job.role_title)) else None
+    grad_date, grad_reason, grad_flags = _choose_grad_date(cfg, sentences, employment, season, season_year, today,
+                                                           title_year=title_year)
     flags.extend(grad_flags)
 
     # 5. Location.
@@ -1200,7 +1221,8 @@ def check_eligibility(
 
 
 def _choose_grad_date(cfg: Config, sentences: list[str], employment: Employment, season: Optional[str],
-                      season_year: Optional[int], today: Optional[date] = None) -> tuple[str, str, list[Flag]]:
+                      season_year: Optional[int], today: Optional[date] = None,
+                      title_year: Optional[int] = None) -> tuple[str, str, list[Flag]]:
     """Spec 8 item 4: May 2027 by default; December 2027 when the posting's window or a returning-to-school rule
     needs it; May 2027 when a full-time start date needs it."""
     default, alt = cfg.default_grad_date, cfg.alt_grad_date
@@ -1247,6 +1269,12 @@ def _choose_grad_date(cfg: Config, sentences: list[str], employment: Employment,
         # unless the posting's window rules it out; a summer co-op is the same summer term
         chosen = alt
         reasons.append("a Summer 2027 internship: back at school after the summer")
+    elif employment == "internship" and season is None and title_year == alt_year and alt in allowed \
+            and chosen != alt:
+        # "[2027] Analytics Data Product Intern" names its year and no term (Roblox, 2026-12-17: May 2027, so it
+        # read as graduating before a summer internship); only December 2027 keeps him a student through 2027
+        chosen = alt
+        reasons.append("a 2027 internship with no term named: December 2027 keeps you a student through it")
     reason = "default" if not reasons else "; ".join(reasons)
     flags.append(Flag(id="grad_date", level="note", message=f"Graduation date: {chosen} ({reason})."))
     return chosen, reason, flags
