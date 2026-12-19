@@ -560,7 +560,7 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("how_did_you_hear", r"\bhow did you (hear|learn|find|connect|come across|come to know)\b|\bwhere did you (hear|find|"
                          r"learn)\b"  # "How did you come to know about this opportunity?" (Vertiv, 2026-11-19)
                          # "Please tell us how you heard about this position." (PACCAR, 2026-12-17: went to Claude)
-                         r"|\b(?:tell us|let us know|share|indicate) (?:how|where) you (?:first )?(?:heard|learned|found(?: out)?)"
+                         r"|\b(?:tell us|let us know|share|indicate) (?:how|where) you (?:\w+ )?(?:heard|learned|found(?: out)?)"
                          r" (?:about|of)\b", 0.95),
     # "Source", "Lead source", "Referral source"; not "open source", "data source", "source code" or "source control":
     # Quora's 200-word project question "(coursework, internship, personal, or open source)" got "Career site"
@@ -579,6 +579,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                      r"|\bchanged your (legal )?name\b"
                      # "Are there any pending criminal charges against you...?" (TMNA, 2026-12-01)
                      r"|\b(pending )?criminal charges? (against|pending)\b"
+                     # "If yes, please briefly explain the type of offense, date, location of occurrence and
+                     # disposition." (Medical Associates, 2026-12-18: read as his city)
+                     r"|^\W*if (yes|so)\b.{0,40}\b(explain|describe|list)\b.{0,60}\b(offen[cs]es?|convictions?)\b"
                      # "Have you ever been or currently debarred by the U.S. FDA or excluded by the OIG?" (Heartflow)
                      r"|\bdebar(red|ment)\b|\bexcluded by (the )?(oig|office of (the )?inspector general)\b"
                      # Bristol Myers Squibb's Workday (2026-12-07): "appeared on the HHS/OIG List of Excluded
@@ -613,8 +616,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("address_line_extra", r"\baddress (line )?[3-9]\b", 0.9),
     ("address_line2", r"\baddress (line )?2\b|^\s*(apartment|apt|suite|unit)\b", 0.85),
     # "Address1" (Oracle's own site, 2026-12-01)
-    ("address_street", r"\bstreet\b|\baddress line\b|\b(mailing|home) address\b" + _ADDRESS_PART + r"|^\s*address\s*1?\s*$",
-     0.85),
+    ("address_street", r"\bstreet\b|\baddress line\b|\b(mailing|home) address\b" + _ADDRESS_PART + r"|^\s*address\s*1?\s*$"
+     # "Address (cannot be PO Box)" (Medical Associates, 2026-12-18)
+     r"|^\s*address\s*\([^)]*\bp\.?\s*o\.?\s*box(es)?\b[^)]*\)\W*$", 0.85),
     ("address_country", r"^\s*country\b|\baddress country\b", 0.85),
     # "Do you currently reside in Houston, TX?" (Persona AI, 2026-12-08): checked against his own city
     ("reside_in_place", r"^\W*(do|are) you (currently |presently )?(reside|live|living|residing|located|based) in\b",
@@ -791,6 +795,11 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             sum(bool(re.search(r"(?i)\bu\.?\s?s\.? citizen\b|\bpermanent resident\b", o)) for o in q.options) >= 2:
         # "I am one of the following:" with U.S. citizen, Permanent resident, ..., Visa holder (Atlanta Fed, 2026-12-01)
         return "us_citizen", 0.9
+    # a "how did you hear" question can name examples ("e.g Investure website, Handshake, ...") that earlier rules take:
+    # Investure's got the portfolio link, then "Northeastern University" from the school rule (2026-12-18)
+    if re.search(r"(?i)\bhow (?:did )?you (?:\w+ )?(?:hear|heard|learn(?:ed)?|f(?:ou|i)nd)\b[^?]{0,30}?\babout\b", text) \
+            and not re.search(r"(?i)\brefer", text):
+        return "how_did_you_hear", 0.95
     for key, pattern, confidence in LABEL_RULES:
         if q.type == "file" and key not in _FILE_KEYS:  # an upload takes a document, never a zip code (Riot: ".zip")
             continue
@@ -801,6 +810,9 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
         if key in ("full_name", "first_name", "last_name", "preferred_first_name") and re.search(
                 r"(?i)\b(employee|referr\w*|recruiter|relative|supervisor|manager)'s\b|\b(referr\w*|referring)\b", text):
             continue  # someone else's name is never his (Xometry's referrer box, 2026-12-04; Built's, 2026-12-07)
+        if key in ("email", "phone") and re.search(
+                r"(?i)\b(supervisor|manager|reference|referee|emergency contact)'?s?\b", text):
+            continue  # "Supervisor Name, Title, Email and Phone Number" is someone else's (Medical Associates, 2026-12-18)
         if key == "email" and q.options:  # a choice that mentions an email address isn't the email box: "...email
             continue  # Careers@Trimble.com" (Trimble's AI consent) and "your work email address" (Atlanta Fed), 2026-12-01
         if key == "attestation" and not (q.type == "boolean" or q.options):
@@ -813,6 +825,10 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
         if key == "terms_consent" and not q.required and re.fullmatch(r"(?i)\W*I (acknowledge|consent|agree|accept)\W*",
                                                                       text):
             continue  # a bare "I consent" nobody requires could be a marketing opt-in: only a required one is ticked
+        if key == "portfolio_url" and re.search(r"(?i)\bhow\b[^?]{0,40}?\b(?:hear|heard|learn\w*|f(?:ou|i)nd)\b", text):
+            # "Please tell us how you specifically heard about this position? (e.g Investure website, Handshake, ...)"
+            # got the portfolio link from "website" in its examples, on a form that auto-submits (2026-12-18)
+            continue
         if q.type == "boolean" and key == "school":
             # a single checkbox is ticked or left, never a school's name: University of Phoenix's at-will box
             # ("... University of Phoenix retains the same right") got "Northeastern University" (2026-12-17)
@@ -1373,6 +1389,17 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                      # Merck's Workday list writes it "BA/BS/BSN" (2026-11-24)
                      aliases=("bachelor", "bachelors", "bachelor's", "undergraduate", "4 year", "ba", "bs", "bsc")
                      if bachelor else ())
+    # "What did you get your undergrad degree in?" and "What was your undergraduate major?" ask about his bachelor's,
+    # not the master's he's in: Wonderschool's got "Master of Science" and "Computer Science" (2026-12-18)
+    if key in ("degree", "major") and re.search(r"(?i)\bunder ?grad\w*|\bbachelor", text):
+        bachelor = next((e for e in ctx.profile.education if re.match(r"(?i)bachelor", e.degree)), None)
+        if bachelor is not None:
+            if key == "major":
+                return Value(bachelor.major, "profile education (bachelor's major)")
+            if not q.options and re.search(r"(?i)\bdegree in\b|\bin what\b|\bfield\b", text):
+                return Value(f"{bachelor.degree} in {bachelor.major}", "profile education (bachelor's degree and field)")
+            return Value(bachelor.degree, "profile education (bachelor's degree)",
+                         aliases=("bachelor", "bachelors", "bachelor's", "undergraduate", "4 year", "ba", "bs", "bsc"))
     if key == "degree":
         return Value(t1.degree, "profile degree", aliases=("master", "masters", "ms", "m s", "graduate"))
     if key == "major_fits":
@@ -1603,6 +1630,11 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         # "Are you open to relocation?" listing offices ("San Francisco, CA", "Seattle, WA", ...) takes the posting's own
         # city: Twitch's San Francisco role got "Seattle, WA", remembered from its Seattle role (2026-12-17)
         willing = (t1.willing_to_relocate or "").strip().lower() in ("yes", "true")
+        # "What is the address from which you plan on working? If you would need to relocate, please type 'relocating'."
+        # names the word to type: it got "Yes" (Anthropic, 2026-12-18)
+        typed = re.search(r"(?i)\btype\s+['\"“‘]?(relocating|relocate|willing to relocate)\b", text)
+        if typed and not q.options and willing:
+            return Value(typed.group(1).lower(), "rule: the word the form asks a relocating applicant to type")
         if q.options and willing and ctx.job.location:
             places = [p.strip().lower() for p in re.split(r"[;|/]|\bor\b", ctx.job.location) if p.strip()]
             for o in q.options:
@@ -1658,8 +1690,11 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         # a numbers-only box with no pay in the posting: his number (Vatsal, 2026-11-30: RaceTrac got 80000). So does
         # one asking for an amount in a currency: Thornton Tomasetti's Workday box "What is your desired annual salary
         # in the local currency of the job's location?" dropped "Negotiable" and stayed required (2026-11-30)
-        if (q.type == "number" or re.search(r"(?i)\bnumbers? only\b|\bdigits only\b|\bnumeric\b|\bcurrency\b|"
-                                            r"\bamount\b|\bUSD\b|\$", q.label)) and t2.salary_number.value:
+        # Workday's salary boxes are numbers-only widgets read as text: Copart's "What is your desired compensation?"
+        # dropped "Negotiable" too (2026-12-19), so every Workday salary box gets the number
+        if (q.type == "number" or (q.field_name or "").startswith("workday:")
+                or re.search(r"(?i)\bnumbers? only\b|\bdigits only\b|\bnumeric\b|\bcurrency\b|"
+                             r"\bamount\b|\bUSD\b|\$", q.label)) and t2.salary_number.value:
             if re.search(r"(?i)hour|month", q.label):  # his number is a year: an hourly box gets it per hour
                 number = float(re.sub(r"[^\d.]", "", str(t2.salary_number.value)) or 0)
                 if number:

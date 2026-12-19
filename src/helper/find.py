@@ -1,9 +1,11 @@
 """`helper find`: postings from the last day, from everywhere helper can read in public (Vatsal, 2026-11-16).
 
 Read-only. It reads each company's public job feed on Greenhouse, Lever, Ashby, Workday and SmartRecruiters, and the
-SimplifyJobs lists on GitHub, which cover every system (company sites, Oracle, Eightfold, Taleo, iCIMS...). Companies
-come from data/sources.yaml (a public list), Vatsal's tracker history (read at run time, never written anywhere) and
-the lists themselves. LinkedIn, Indeed, Glassdoor and Handshake aren't searched: they turn automated readers away and
+public GitHub lists (SimplifyJobs, speedyapply, vanshb03), which cover every system (company sites, Oracle, Eightfold,
+Taleo, iCIMS...). Companies come from data/sources.yaml (a public list), Vatsal's tracker history (read at run time,
+never written anywhere), the lists themselves, and every company an earlier search learned from the lists
+(data/learned_sources.json, git-ignored; Vatsal, 2026-12-17: a company whose postings left the lists was never
+read again). LinkedIn, Indeed, Glassdoor and Handshake aren't searched: they turn automated readers away and
 their terms forbid it.
 
 What comes back is filtered to early-career software, data and ML roles in the US that he hasn't applied to and that
@@ -18,10 +20,10 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from .ats import clean_url, detect_ats, job_id_from_url, normalize_url
 from .config import Paths, load_yaml
@@ -147,6 +149,7 @@ class Sources:
     workday: set[tuple[str, str, str]] = field(default_factory=set)  # (host, tenant, site)
     smartrecruiters: set[str] = field(default_factory=set)
     lists: list[str] = field(default_factory=list)
+    remembered: int = 0  # feeds read only because an earlier search learned them from a list
 
     def add_link(self, url: str) -> None:
         """Learn a company's feed from one of its posting links."""
@@ -167,8 +170,9 @@ class Sources:
             return
 
     def counts(self) -> str:
-        return (f"{len(self.greenhouse)} Greenhouse boards, {len(self.lever)} Lever, {len(self.ashby)} Ashby, "
+        text = (f"{len(self.greenhouse)} Greenhouse boards, {len(self.lever)} Lever, {len(self.ashby)} Ashby, "
                 f"{len(self.workday)} Workday sites, {len(self.smartrecruiters)} SmartRecruiters, {len(self.lists)} lists")
+        return text + (f"; {self.remembered} of the sites remembered from earlier lists" if self.remembered else "")
 
 
 def load_sources(paths: Paths, tracker_urls: Iterable[str]) -> Sources:
@@ -182,6 +186,70 @@ def load_sources(paths: Paths, tracker_urls: Iterable[str]) -> Sources:
         if url:
             src.add_link(url)
     return src
+
+
+
+# --------------------------------------------------------------------------- feeds learned from the lists
+# Vatsal, 2026-12-17: every search rebuilt its companies from the lists' current rows, so a company whose postings left
+# the lists was never read again (Notion's Full Stack internship, published Nov 6, was never seen). Feeds learned from
+# the lists are kept in data/learned_sources.json (git-ignored) and read by every later search; one no list has linked
+# for a year is dropped. The tracker's companies are never written there.
+
+LEARNED_FILE = "learned_sources.json"
+FORGET_AFTER_DAYS = 365
+_KINDS = ("greenhouse", "lever", "ashby", "workday", "smartrecruiters")
+
+
+def _learned_path(paths: Paths) -> Path:
+    return paths.root / "data" / LEARNED_FILE
+
+
+def load_learned(paths: Paths) -> dict[str, dict[str, dict[str, str]]]:
+    try:
+        data = json.loads(_learned_path(paths).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    return {k: dict(data.get(k) or {}) for k in (*_KINDS, "short_links")}
+
+
+def _feeds_of(src: Sources) -> dict[str, set[str]]:
+    return {"greenhouse": set(src.greenhouse), "lever": set(src.lever), "ashby": set(src.ashby),
+            "workday": {"|".join(w) for w in src.workday}, "smartrecruiters": set(src.smartrecruiters)}
+
+
+def add_learned(src: Sources, learned: dict[str, dict[str, dict[str, str]]]) -> None:
+    """The feeds earlier searches learned from the lists, beside today's; `remembered` counts the ones only they add."""
+    before = sum(len(v) for v in _feeds_of(src).values())
+    src.greenhouse |= set(learned["greenhouse"])
+    src.lever |= set(learned["lever"])
+    src.ashby |= set(learned["ashby"])
+    src.smartrecruiters |= set(learned["smartrecruiters"])
+    for key in learned["workday"]:
+        parts = key.split("|")
+        if len(parts) == 3 and all(parts):
+            src.workday.add((parts[0], parts[1], parts[2]))
+    src.remembered = sum(len(v) for v in _feeds_of(src).values()) - before
+
+
+def remember_feeds(learned: dict[str, dict[str, dict[str, str]]], from_lists: Sources, today: date) -> None:
+    stamp = today.isoformat()
+    for kind, keys in _feeds_of(from_lists).items():
+        for key in keys:
+            learned[kind].setdefault(key, {"first_seen": stamp})["last_seen"] = stamp
+    cutoff = (today - timedelta(days=FORGET_AFTER_DAYS)).isoformat()
+    for kind in (*_KINDS, "short_links"):
+        learned[kind] = {k: v for k, v in learned[kind].items()
+                         if (v.get("last_seen") or v.get("first_seen") or stamp) >= cutoff}
+
+
+def save_learned(paths: Paths, learned: dict[str, dict[str, dict[str, str]]]) -> None:
+    path = _learned_path(paths)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(learned, indent=1, sort_keys=True), encoding="utf-8")
+    tmp.replace(path)
 
 
 # --------------------------------------------------------------------------- filters
@@ -359,7 +427,10 @@ def parse_list(text: str, source: str) -> tuple[list[Found], list[str]]:
         first = re.sub(r"<[^>]+>", "", cells[0]).replace("🔥", "").strip()
         if first != "↳":
             company = _unescaped(first)
-        m = re.search(r'href="([^"]+)"[^>]*>\s*<img[^>]+alt="Apply"', cells[3])
+        # the Apply link is the fourth cell, or the fifth when a Terms column comes first (the off-season list,
+        # 2026-12-17: "Winter 2026" sat where the link was looked for, so the list gave nothing)
+        m = next((m for c in cells[3:] if (m := re.search(r'href="([^"]+)"[^>]*>\s*<img[^>]+alt="Apply"', c))),
+                 None)
         if not m:
             continue  # closed postings have no Apply link
         link = clean_url(html.unescape(m.group(1)))
@@ -374,6 +445,144 @@ def parse_list(text: str, source: str) -> tuple[list[Found], list[str]]:
         found.append(Found(url=link, company=company, title=re.sub(r"\s*🎓|\s*🛂|\s*🇺🇸", "", title).strip(),
                            location=location, ats=detect_ats(link), source=source, posted_at=posted.isoformat()))
     return found, links
+
+
+
+# Markdown tables (speedyapply's and vanshb03's lists, Vatsal, 2026-12-17): "| Company | Position | Location | Salary |
+# Posting | Age |" with "2d", or "| Company | Role | Location | Application/Link | Date Posted |" with "Dec 17". Each row's
+# Apply image is a link, straight to the posting or through a link shortener (SHORT_LINK_HOSTS).
+_MD_APPLY = re.compile(r'<a\s+href="([^"]+)"[^>]*>\s*<img[^>]+alt="Apply"|\[\s*<img[^>]+alt="Apply"[^>]*>\s*\]\(([^)\s]+)\)',
+                       re.I)
+_MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
+                                       "dec"), start=1)}
+_TITLE_MARKS = re.compile(r"\s*(?:🎓|🛂|🇺🇸|🔥|🔒)")
+
+
+def _md_plain(cell: str) -> str:
+    text = re.sub(r"<[^>]+>", "", html.unescape(re.sub(r"</?br\s*/?>", "; ", cell)))
+    return _unescaped(re.sub(r"\*\*|__", "", text)).strip()
+
+
+def _age_days(cell: str, today: date) -> Optional[int]:
+    """"0d", "15m", "3h", "2w", "1mo", or a date ("Dec 17", "Dec 17, 2026")."""
+    text = _md_plain(cell).lower()
+    m = re.fullmatch(r"(\d+)\s*(mo|d|h|m|w)", text)
+    if m:
+        n = int(m.group(1))
+        return {"mo": 30 * n, "d": n, "h": 0, "m": 0, "w": 7 * n}[m.group(2)]
+    m = re.fullmatch(r"([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?", text)
+    if m and m.group(1) in _MONTHS:
+        year = int(m.group(3)) if m.group(3) else today.year
+        try:
+            when = date(year, _MONTHS[m.group(1)], int(m.group(2)))
+            if when > today and not m.group(3):  # "Dec 30" read on Jan 2 was last year
+                when = date(year - 1, when.month, when.day)
+        except ValueError:
+            return None
+        return (today - when).days
+    return None
+
+
+def parse_md_list(text: str, source: str, today: Optional[date] = None) -> tuple[list[Found], list[str]]:
+    """A markdown table list: rows aged 0 or 1 days, and every Apply link (to learn feeds), as parse_list does."""
+    today = today or datetime.now(timezone.utc).date()
+    found, links = [], []
+    cols: dict[str, int] = {}
+    company = ""
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            cols = {} if not line.strip() else cols
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        names = [_md_plain(c).lower() for c in cells]
+        if "company" in names and any(n in ("role", "position", "title") for n in names):
+            cols = {}
+            for i, n in enumerate(names):
+                key = ("company" if n == "company" else "title" if n in ("role", "position", "title")
+                       else "location" if n == "location" else "age" if n in ("age", "date posted", "posted", "date")
+                       else "")
+                if key and key not in cols:
+                    cols[key] = i
+            continue
+        if not cols or all(re.fullmatch(r":?-+:?", c) for c in cells if c):
+            continue
+        m = next((m for c in cells if (m := _MD_APPLY.search(c))), None)
+        if not m:
+            continue  # closed postings have no Apply link
+        link = html.unescape(m.group(1) or m.group(2))
+        link = link if _is_short(link) else clean_url(link)
+        links.append(link)
+
+        def cell(key: str) -> str:
+            i = cols.get(key)
+            return cells[i] if i is not None and i < len(cells) else ""
+
+        name = _md_plain(cell("company")).replace("🔥", "").strip()
+        if name and name != "↳":
+            company = name
+        age = _age_days(cell("age"), today)
+        if age is None or age > 1:
+            continue
+        title = _TITLE_MARKS.sub("", _md_plain(cell("title"))).strip()
+        posted = today - timedelta(days=age)
+        found.append(Found(url=link, company=company, title=title, location=_md_plain(cell("location")),
+                           ats="" if _is_short(link) else detect_ats(link), source=source,
+                           posted_at=posted.isoformat()))
+    return found, links
+
+
+# Link shorteners some lists use for every Apply link (vanshb03's go.vansh.nyc): one redirect hop is the posting. Each
+# is looked up once and kept in data/learned_sources.json; a search looks up at most MAX_NEW_SHORT_LINKS new ones,
+# today's rows first, so the shortener isn't flooded (the rest come in later searches).
+SHORT_LINK_HOSTS = ("go.vansh.nyc",)
+MAX_NEW_SHORT_LINKS = 300
+
+
+def _is_short(url: str) -> bool:
+    return (urlparse(url).hostname or "").lower() in SHORT_LINK_HOSTS
+
+
+def resolve_short_links(parsed: list[tuple[list[Found], list[str]]], learned: dict[str, dict[str, dict[str, str]]],
+                        locate: Callable[[str], Optional[str]], today: date,
+                        cap: int = MAX_NEW_SHORT_LINKS, workers: int = 8) -> list[tuple[list[Found], list[str]]]:
+    """Each list's rows and links with short links replaced by the postings they point to. A fresh row whose link
+    can't be looked up yet is left out: the next search tries again while it's fresh."""
+    cache, stamp = learned["short_links"], today.isoformat()
+    fresh = [f.url for rows, _ in parsed for f in rows if _is_short(f.url)]
+    rest = [link for _, links in parsed for link in links if _is_short(link)]
+    todo = [u for u in dict.fromkeys(fresh + rest) if u not in cache][:cap]
+    if todo:
+        with ThreadPoolExecutor(workers) as pool:
+            for short, real in zip(todo, pool.map(lambda u: _safe_locate(locate, u), todo)):
+                if real and not _is_short(real):
+                    cache[short] = {"url": clean_url(real), "last_seen": stamp}
+
+    def real_url(url: str) -> Optional[str]:
+        if not _is_short(url):
+            return url
+        entry = cache.get(url)
+        if not entry:
+            return None
+        entry["last_seen"] = stamp
+        return entry["url"]
+
+    out = []
+    for rows, links in parsed:
+        kept = []
+        for f in rows:
+            url = real_url(f.url)
+            if url:
+                f.url, f.ats = url, f.ats or detect_ats(url)
+                kept.append(f)
+        out.append((kept, [u for link in links if (u := real_url(link))]))
+    return out
+
+
+def _safe_locate(locate: Callable[[str], Optional[str]], url: str) -> Optional[str]:
+    try:
+        return locate(url)
+    except Exception:
+        return None
 
 
 # --------------------------------------------------------------------------- the search
@@ -413,21 +622,41 @@ class Http:
             return None
         return r.text if r.status_code == 200 else None
 
+    def location(self, url: str) -> Optional[str]:
+        """Where a short link points: its redirect's Location, one hop, never followed further."""
+        try:
+            r = self.session.get(url, timeout=15, allow_redirects=False)
+        except Exception:
+            return None
+        where = r.headers.get("Location") if r.status_code in (301, 302, 303, 307, 308) else None
+        return urljoin(url, where) if where else None
+
 
 def search(paths: Paths, hours: float, known_urls: set[str], known_ids: set[str], tracker_urls: Iterable[str],
            http: Optional[Http] = None, workers: int = 8) -> tuple[list[Found], Sources]:
     http = http or Http()
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
     sources = load_sources(paths, tracker_urls)
+    learned = load_learned(paths)
+    today = datetime.now(timezone.utc).date()
     found: list[Found] = []
+    parsed: list[tuple[list[Found], list[str]]] = []
     for url in sources.lists:
         text = http.text(url)
         if not text:
             continue
-        rows, links = parse_list(text, source="list: " + "/".join(urlparse(url).path.split("/")[1:3]))
+        source = "list: " + "/".join(urlparse(url).path.split("/")[1:3])
+        parsed.append(parse_list(text, source) if "<tr>" in text else parse_md_list(text, source, today))
+    from_lists = Sources()
+    for rows, links in resolve_short_links(parsed, learned, getattr(http, "location", lambda u: None), today):
         found += rows
         for link in links:
             sources.add_link(link)
+            from_lists.add_link(link)
+    add_learned(sources, learned)  # after today's links, so `remembered` counts only what memory adds
+    if parsed:  # a search that read no list learns nothing and forgets nothing
+        remember_feeds(learned, from_lists, today)
+        save_learned(paths, learned)
     jobs: list[Callable[[], list[Found]]] = []
     jobs += [lambda b=b: scan_greenhouse(b, since, http.get) for b in sorted(sources.greenhouse)]
     jobs += [lambda c=c: scan_lever(c, since, http.get) for c in sorted(sources.lever)]

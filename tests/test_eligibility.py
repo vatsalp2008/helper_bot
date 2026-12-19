@@ -1163,6 +1163,15 @@ def test_program_dates_late_in_the_posting_and_a_stale_season_year() -> None:  #
     assert genai.grad_date == "December 2027"
 
 
+def test_twelve_weeks_from_april_may_or_june_is_a_summer_internship() -> None:  # ZOLL, 2026-12-18
+    zoll = check("Learn how the technologies work within a business. The duration of the internship will be around 12 "
+                 "weeks from April/May/June 2027.", title="IT Application Intern")
+    assert (zoll.season, zoll.season_year, zoll.grad_date) == ("summer", 2027, "December 2027")
+    # a full-time role that merely starts then isn't an internship
+    job = check("The role starts 12 weeks from May 2027 for new graduates.", title="Software Engineer I")
+    assert job.grad_date == "May 2027"
+
+
 def test_a_form_question_that_rules_out_f1_students_is_a_blocker() -> None:
     # GreenLancer (2026-12-17): the description asked only for permanent authorization (a note), and the exclusion sat
     # in the form's own work authorization questions, which helper filled by its usual rules
@@ -1187,6 +1196,14 @@ def test_a_form_question_that_rules_out_f1_students_is_a_blocker() -> None:
                  "Are you currently on an F-1 visa with OPT or CPT work authorization?",
                  "Will you require visa sponsorship? We do not sponsor visas.")
     assert levels(usual) == {"grad_date": "note"}
+    # OTTO Engineering (2026-12-18): the government-contracts rule sat in a required form question only
+    otto = form("Pursuant to OTTO's government contracts, applicants must be (a) a U.S. citizen, (b) a U.S. permanent "
+                "resident, or (c) a 'protected person' as defined by 8. U.S.C. \u00a7 1324b(a)(3).")
+    assert levels(otto)["us_person_required"] == "blocker" and otto.recommendation == "skip_and_ask"
+    # asking which one he is rules nobody out
+    asked = form("Are you a U.S. citizen, a U.S. permanent resident, or a protected person?",
+                 "Are you a U.S. citizen or permanent resident?")
+    assert "us_person_required" not in levels(asked)
 
 
 def test_an_associate_s_or_bachelor_s_and_company_sponsorship_are_noted() -> None:  # Regal Rexnord, 2026-12-17
@@ -1214,3 +1231,13 @@ def test_a_2027_internship_with_no_term_named_graduates_in_december() -> None:  
     # the posting's window still decides first
     assert check(text + "\nYou must graduate between December 2026 and June 2027.",
                  title="[2027] Analytics Data Product Intern").grad_date == "May 2027"
+    # a title naming its months has a term: State Street's January to June internships keep May 2027 (2026-12-18)
+    assert check(text, title="Software Engineering Intern - Full-time Internship (Jan - June 2027)").grad_date == \
+        "May 2027"
+
+
+def test_a_posting_closed_to_existing_visa_holders_excludes_him() -> None:  # Daimler Truck, 2026-12-18
+    """"This position is not open for Visa sponsorship or to existing Visa holders" got no flag at all."""
+    e = check("This position is not open for Visa sponsorship or to existing Visa holders.", title="Junior Developer")
+    assert levels(e)["visa_excluded"] == "blocker" and e.blocked
+    assert "visa_excluded" not in levels(check("Visa holders are welcome to apply.", title="Junior Developer"))

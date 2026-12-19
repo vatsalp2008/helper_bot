@@ -2069,3 +2069,72 @@ def test_full_time_availability_seasons_follow_the_run_s_graduation() -> None:  
     # a list whose winter comes before the same year's spring: January 2028 is Winter 2028
     early = ["Winter 2027", "Spring 2027", "Summer 2027", "Fall 2027", "Winter 2028", "Spring 2028"]
     assert one(q(label, "select", early), grad_date="December 2027").value == "Winter 2028"
+
+
+def test_undergrad_degree_and_major_questions_take_his_bachelor_s() -> None:  # Wonderschool, 2026-12-18
+    """"What did you get your undergrad degree in?" got "Master of Science" and "What was your undergraduate major?"
+    got "Computer Science", from the master's he's in."""
+    from helper.models import EducationEntry
+
+    profile = PROFILE.model_copy(deep=True)
+    profile.education.append(EducationEntry(school="Example Institute", degree="Bachelor of Engineering",
+                                            major="Computer Engineering", location="Somewhere", start="August 2019",
+                                            end="May 2023"))
+    degree = one(q("What did you get your undergrad degree in?", "text"), profile=profile)
+    assert degree.value == "Bachelor of Engineering in Computer Engineering"
+    major = one(q("What was your undergraduate major?", "text", required=False), profile=profile)
+    assert major.value == "Computer Engineering"
+    listed = one(q("Undergraduate degree", "select", ["Bachelor's Degree", "Master's Degree", "PhD"]), profile=profile)
+    assert listed.value == "Bachelor's Degree"
+    # the degree he's pursuing still answers the plain questions
+    assert one(q("Degree", "select", ["Bachelor's Degree", "Master's Degree"]), profile=profile).value == "Master's Degree"
+    assert one(q("Major", "text"), profile=profile).value == profile.tier1.major
+
+
+def test_how_you_specifically_heard_is_not_the_portfolio_link() -> None:  # Investure, 2026-12-18
+    """"Please tell us how you specifically heard about this position? (e.g Investure website, Handshake, ...)" got the
+    portfolio link from "website" in its examples, on a form that auto-submits."""
+    label = "Please tell us how you specifically heard about this position? (e.g Investure website, Handshake, ...)"
+    assert key_for(q(label, "text"))[0] == "how_did_you_hear"
+    assert key_for(q("Portfolio website", "text"))[0] == "portfolio_url"
+    assert key_for(q("Personal website or blog", "text"))[0] == "portfolio_url"
+
+
+def test_a_box_that_says_type_relocating_gets_that_word() -> None:  # Anthropic, 2026-12-18: it got "Yes"
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier1.willing_to_relocate = "Yes"
+    box = one(q("What is the address from which you plan on working? If you would need to relocate, please type "
+                "'relocating'.", "text", required=False), profile=profile)
+    assert (box.key, box.value) == ("relocate", "relocating")
+    assert one(q("Are you willing to relocate?", "select", ["Yes", "No"]), profile=profile).value == "Yes"
+
+
+def test_a_how_you_heard_question_beats_the_examples_it_names() -> None:  # Investure, 2026-12-18
+    """Its examples ("Investure website, Handshake") gave the portfolio link, then "Northeastern University"."""
+    label = "Please tell us how you specifically heard about this position? (e.g Investure website, Handshake, ...)"
+    assert key_for(q(label, "text"))[0] == "how_did_you_hear"
+    assert key_for(q("How did you hear about us?", "select", ["LinkedIn", "Handshake", "Other"]))[0] == \
+        "how_did_you_hear"
+    assert key_for(q("What university do you attend?", "text"))[0] != "how_did_you_hear"
+
+
+def test_a_supervisors_contact_and_an_offense_box_arent_his(  # Medical Associates, 2026-12-18
+) -> None:
+    """The supervisor box got his own email, the offense box his city, and "Address (cannot be PO Box)" nothing."""
+    assert key_for(q("Supervisor Name, Title, Email and Phone Number", "textarea"))[0] is None
+    assert key_for(q("Reference's email address", "text"))[0] is None
+    assert key_for(q("Email", "text"))[0] == "email" and key_for(q("Phone Number", "text"))[0] == "phone"
+    offense = q("If yes, please briefly explain the type of offense, date, location of occurrence and disposition.",
+                "textarea", required=False)
+    assert key_for(offense)[0] == "clean_record" and one(offense).value == "N/A"
+    assert key_for(q("Address (cannot be PO Box)", "text"))[0] == "address_street"
+    assert key_for(q("What is your current location?", "text"))[0] == "location_city"
+
+
+def test_a_workday_salary_box_gets_the_number() -> None:  # Copart, 2026-12-19: Workday dropped "Negotiable"
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.salary_number.value = "80000"
+    box = q("What is your desired compensation?", "text")
+    wd = FormQuestion(**{**box.model_dump(), "field_name": "workday:ded8cb16da7310017a52dbdc6c020009"})
+    assert one(wd, profile=profile).value == "80000"
+    assert one(q("What is your desired compensation?", "text"), profile=profile).value != "80000"

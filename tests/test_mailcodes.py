@@ -49,6 +49,10 @@ STAPLES = _mail("Staples Careers <NoReply@staples-careers.com>",
 GMF = _mail("exvu.fa.sender@oracle.gmfinancial.com", "Confirm your identity",
             "Hello Vatsal, Before you get started, confirm your identity using the one-time pass code : 640213 Note : "
             "This code will expire in 10 minutes. GM Financial Talent Acquisition")
+# and now from noreply on that domain, which only the company's first words name (2026-12-18)
+GMF_NOREPLY = _mail("noreply@oracle.gmfinancial.com", "Confirm your identity",
+                    "Hello Vatsal, Before you get started, confirm your identity using the one-time pass code : 517306 "
+                    "Note : This code will expire in 10 minutes.")
 # Dell's comes from its recruiting subdomain, and its first word is short (2026-12-08)
 DELL = _mail("Dell Recruiting Team <dellrecruiting@recruiting.dell.com>", "Confirm your identity",
              "Hello Vatsal, Before you get started, confirm your identity using the one-time pass code : 318274 Note : "
@@ -89,6 +93,9 @@ WD_TEXT = _html_only("trustage@otp.workday.com", "Verify your candidate account"
     (GMF, Request("oracle", NOW, "fa-exvu-saasfaprod1.fa.ocs.oraclecloud.com", "GM Financial United States"),
      "640213"),  # its tenant's sender, on an oracle. subdomain of its own domain
     (GMF, Request("oracle", NOW, "fa-exhh-saasfaprod1.fa.ocs.oraclecloud.com", "Staples"), None),  # another tenant
+    (GMF_NOREPLY, Request("oracle", NOW, "fa-exvu-saasfaprod1.fa.ocs.oraclecloud.com", "GM Financial United States"),
+     "517306"),  # its own domain, named by its first two words
+    (GMF_NOREPLY, Request("oracle", NOW, "fa-exhh-saasfaprod1.fa.ocs.oraclecloud.com", "Staples"), None),
     (DELL, Request("oracle", NOW, "iawmqy.fa.ocs.oraclecloud.com", "Dell Technologies"), "318274"),
     (DELL, Request("oracle", NOW, "iawmqy.fa.ocs.oraclecloud.com", "Delta Air Lines"), None),  # not its domain
     (WD, Request("workday", NOW, "postman.wd5.myworkdayjobs.com", "Postman"),

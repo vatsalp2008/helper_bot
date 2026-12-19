@@ -90,6 +90,14 @@ def test_intake() -> None:
     assert job.apply_url and job.apply_url.endswith("/apply/applyManually") and job.questions == []
     with pytest.raises(HelperError, match="--jd-file"):
         wd.fetch_job(URL, FakeSession(403, {"errorCode": "S22", "message": "permission denied"}))
+    class OutagePage(FakeResponse):  # its maintenance page in place of the data (Trafigura, 2026-12-19)
+        def json(self) -> Any:
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    down = FakeSession(200, None)
+    down.get = lambda url, headers=None, timeout=0: OutagePage(200, None)  # type: ignore[method-assign]
+    with pytest.raises(HelperError, match="down for maintenance"):
+        wd.fetch_job(URL, down)
     closed = json.loads(json.dumps(data))
     closed["jobPostingInfo"]["canApply"] = False
     with pytest.raises(HelperError, match="no longer takes applications"):
@@ -1415,3 +1423,48 @@ def test_a_submitted_dialog_over_the_job_list_is_a_confirmation(browser: Any) ->
     page.set_content("<h2>Review</h2><p>Check your application before you submit it.</p>")
     assert not wd.is_confirmation(page)
     page.close()
+
+
+def test_claude_s_list_answer_to_a_multi_select_while_the_form_waits(repo: Path) -> None:  # Vanguard, 2026-12-18
+    """Claude's ["No"] for "Have you ever taken a FINRA ... licensing exam? (Select all that apply)" crashed the fill
+    ('list' object has no attribute 'strip') after the answers were accepted."""
+    from helper.apply import _ask_claude_midfill
+    from helper.config import Paths
+
+    paths = Paths(repo)
+    folder = paths.runs / "r2"
+    folder.mkdir(parents=True)
+    state = SimpleNamespace(run_id="r2", options={})
+    job = Job(company="Mockco", role_title="Intern", description_text="x", source="test", fetched_at="now")
+    answers = [PlannedAnswer(field="workday:finra", label="Have you ever taken a FINRA licensing exam?",
+                             type="multi_select", required=True, kind="unknown", options=["SIE", "S7", "No"])]
+    provided = folder / "answers_provided.json"
+
+    def claude() -> None:
+        time.sleep(0.3)
+        provided.write_text(json.dumps({"answers": [{"field": "workday:finra", "answer": ["No"]}]}))
+
+    writer = threading.Thread(target=claude)
+    writer.start()
+    _ask_claude_midfill(paths, state, job, answers, lambda: False, wait_seconds=10, poll=0.1)
+    writer.join()
+    assert answers[0].value == "No"
+    assert json.loads((folder / "claude_answers.json").read_text(encoding="utf-8"))["workday:finra"] == "No"
+
+
+def test_a_college_or_university_degree_choice_is_his_bachelor_s() -> None:  # Takeda, 2026-12-18: Degree stayed empty
+    from helper.adapters.workday_page import degree_score
+
+    takeda = ["Other", "Associates Degree (AS)", "Registered Nurse (RN)", "Master of Business Administration (MBA)",
+              "Doctorate Degree (Ph.D.)", "Masters / Post-Graduate Degree", "College / University Degree",
+              "Junior College Degree", "High School Diploma"]
+
+    def best(degree: str, options: list[str]) -> str:
+        return max(options, key=lambda o: (degree_score(degree, o), -len(o)))
+
+    assert best("Bachelor of Engineering", takeda) == "College / University Degree"
+    assert degree_score("Bachelor of Engineering", "College / University Degree") >= 0.85
+    assert best("Master of Science", takeda) == "Masters / Post-Graduate Degree"
+    # a two-year or school-level choice never stands in for his degrees
+    for low in ("Junior College Degree", "Associates Degree (AS)", "High School Diploma"):
+        assert degree_score("Bachelor of Engineering", low) < 0.85, low

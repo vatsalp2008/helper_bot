@@ -65,8 +65,10 @@ def fetch_job(url: str, jd_text: Optional[str] = None, purpose: str = "apply") -
             raise manual_stop(site, url)
         if icims.parse_ref(job.apply_url):  # Jibe pages apply on iCIMS: that's the form helper fills
             job = job.model_copy(update={"ats": "icims"})
-        elif job.ats != "successfactors" and successfactors.is_sf_host(job.apply_url):
-            # a company career site whose Apply goes to SuccessFactors (2026-12-03): that's the form helper fills
+        elif job.ats != "successfactors" and (successfactors.is_sf_host(job.apply_url)
+                                              or successfactors.is_rmk_apply(job.apply_url)):
+            # a company career site whose Apply goes to SuccessFactors (2026-12-03), or to its account page on the
+            # company's own host (Corning, 2026-12-18): that's the form helper fills
             job = job.model_copy(update={"ats": "successfactors"})
     if jd_text:  # rule 12: a job description Vatsal gave is used as is
         job = job.model_copy(update={"description_text": jd_text, "description_html": None})
@@ -439,6 +441,40 @@ def _say(text: str) -> None:
         on_fill_message(_HUNT["paths"], _HUNT["cfg"], _HUNT["run_id"], text)
 
 
+def _claim_run(folder: Path, run_id: str) -> None:
+    """One window per run: a second `helper fill` of a run whose window is still open is refused (Vatsal, 2026-12-19:
+    "dont repeat windows. that blocks applications": two windows of one job, or of one Oracle account, sign each
+    other out). The claim is this process's id in the run folder, released when it exits."""
+    import atexit
+    import os
+
+    lock = folder / "fill.pid"
+    try:
+        other = int(lock.read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError):
+        other = 0
+    if other and other != os.getpid():
+        try:
+            os.kill(other, 0)
+            alive = True
+        except ProcessLookupError:
+            alive = False
+        except PermissionError:
+            alive = True
+        if alive:
+            raise HelperError(f"a window for {run_id} is already open (helper process {other}). Use that window, or "
+                              f"close it first (stop that fill) and run `helper fill {run_id}` again.")
+    lock.write_text(str(os.getpid()), encoding="utf-8")
+
+    def release() -> None:
+        try:
+            if lock.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                lock.unlink()
+        except OSError:
+            pass
+    atexit.register(release)
+
+
 def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, wait_minutes: Optional[float] = None,
              headless: Optional[bool] = None, poll_seconds: float = 2.0, vatsal_submit: bool = False) -> FillOutcome:
     from .adapters import adapter_for
@@ -452,6 +488,8 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
     job = Job.model_validate(read_json(folder / "job.json"))
     plan = AnswerPlan.model_validate(read_json(folder / PLAN))
     pdf = paths.root / state.options["result"]["pdf"]
+    if not dry_run:
+        _claim_run(folder, run_id)
     if dry_run:
         if job.ats == "workday":
             return FillOutcome("dry_run", f"Would fill {job.apply_url or job.url} page by page: the account step, "
@@ -564,6 +602,11 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
                                               pdf, profile, wait, poll_seconds)
         _snapshot(page, form, folder / "filled.png")
         write_json(folder / "fill_log.json", [vars(r) for r in results])
+        if site_kind(job.ats) == "generic" and any(not r.ok for r in results):
+            try:  # the page as a field failed, for tuning (Disney's reasons pick-list showed nothing, 2026-12-18)
+                (folder / "form_page_failed.html").write_text(page.content(), encoding="utf-8")
+            except Exception:
+                pass
         failed_required = [r for r in results if not r.ok and (_required(plan, r.field)
                                                               or r.field.startswith(SECTION_ENTRIES))]
         _record_status(paths, cfg, state, "filled")
@@ -1145,10 +1188,13 @@ def _ask_claude_midfill(paths: Paths, state: Any, job: Job, answers: list[Planne
                     _copy_merged(plan, answers)
                     labels = {a.field: a.label for a in answers}
                     for item in data.get("answers", []):
-                        if item.get("field") and (item.get("answer") or "").strip():
-                            earlier[item["field"]] = item["answer"]
+                        value = item.get("answer")
+                        if isinstance(value, list):  # several choices as a list: Vanguard's FINRA exams crashed here
+                            value = "; ".join(str(v) for v in value if v is not None)  # (2026-12-18), as _merge joins them
+                        if item.get("field") and str(value or "").strip():
+                            earlier[item["field"]] = value
                             if key := _label_key(labels.get(item["field"], "")):
-                                earlier[key] = item["answer"]
+                                earlier[key] = value
                     write_json(earlier_file, earlier)
                     saved = remember(paths, [a for a in answers if a.status == "needs_review"])
                     _say("Claude's answers are in; filling them." + (f" Remembered {saved} for later postings."

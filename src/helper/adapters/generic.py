@@ -439,6 +439,9 @@ def employer_brand(company: str, url: str, text: str) -> str:
     named = len(re.findall(rf"(?i)(?<![\w-]){re.escape(brand)}(?![\w-])", text or "")) if brand else 0
     if len(brand) >= 4 and squash(brand) not in squash(name) and named >= 3:
         return as_spelled(brand, text)
+    if len(brand) >= 4 and squash(name) != brand and named \
+            and re.fullmatch(rf"(?:careers?|jobs?|join)?{re.escape(brand)}(?:careers?|jobs?)?", squash(name)):
+        return as_spelled(brand, text)  # the site's own name: "Corningjobs" is Corning (2026-12-18)
     return name or (company or "").strip()
 
 
@@ -752,7 +755,8 @@ def _applies_elsewhere(url: str) -> bool:
     never fills."""
     from . import icims, successfactors
 
-    return bool(_manual_site(url) or icims.parse_ref(url) or successfactors.is_sf_host(url))
+    return bool(_manual_site(url) or icims.parse_ref(url) or successfactors.is_sf_host(url)
+                or successfactors.is_rmk_apply(url))
 
 
 def _settle(page: Any) -> None:

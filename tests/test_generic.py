@@ -828,6 +828,11 @@ def test_the_careers_sites_brand_beats_a_payroll_entity() -> None:  # Disney, 20
     assert employer_brand("Garmin International, Inc.", "https://careers.garmin.com/jobs/1", "Garmin " * 4) == \
         "Garmin International"
     assert employer_brand("Acme Robotics", "https://jobs.example-host.com/1", "We build robots.") == "Acme Robotics"
+    # the site's own name read as the company (Corning, 2026-12-18: "Corningjobs"; Disney: "disneycareers")
+    corning = "Corning's Advanced Optics team in Fairport builds software tools."
+    assert employer_brand("Corningjobs", "https://corningjobs.corning.com/job/Fairport-Intern/1", corning) == "Corning"
+    assert employer_brand("disneycareers", "https://www.disneycareers.com/en/job/orlando/x/391/1", text) == "Disney"
+    assert employer_brand("Corning", "https://corningjobs.corning.com/job/Fairport-Intern/1", corning) == "Corning"
 
 
 def test_oracle_s_site_name_gives_the_employer_in_front() -> None:  # JPMC, 2026-11-23
@@ -1618,3 +1623,34 @@ def test_fetching_a_breezy_form_link_reads_its_posting_page() -> None:
     job = generic.fetch_job(link, scan=scan)
     assert asked == ["https://mockbenefits.breezy.hr/p/abc123def456"]
     assert job.url == link and job.role_title == "Data Engineer I" and job.apply_url.endswith("-data-engineer-i/apply")
+
+
+def test_an_address_search_gets_the_street_then_his_city_without_the_unit(browser: Any) -> None:
+    # Vatsal (2026-12-19): some Oracle boards list nothing for "<street> Apt B406", and list his city and ZIP only once
+    # ", <city>" follows the street: "<street>, Seattle" shows "<street>, Seattle, Washington, 98105"
+    from helper.adapters import generic
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<div data-helper-key="generic:addressLine1"><label for="a1">Address Line 1</label>
+      <input id="a1" role="combobox" aria-autocomplete="list"></div><ul id="lb" role="listbox"></ul>
+      <script>
+        const box = document.getElementById('a1'), list = document.getElementById('lb');
+        box.addEventListener('input', () => {
+          const v = box.value;
+          let shown = [];
+          if (/apt/i.test(v)) shown = [];  // a unit stops the search
+          else if (/,\\s*springfield/i.test(v)) shown = ['1200 Example Ave NE, Springfield, Washington, 00000'];
+          else if (v.length >= 3) shown = ['1200 Example Ave NE, Cedar Rapids, Iowa, 52402'];
+          list.innerHTML = shown.map(t => `<li role="option">${t}</li>`).join('');
+          list.querySelectorAll('li').forEach(li => li.addEventListener('click', () => {
+            box.value = li.textContent; list.innerHTML = ''; }));
+        });
+      </script>""")
+    answer = PlannedAnswer(field="generic:addressLine1", label="Address Line 1", type="text", required=True,
+                           kind="auto", key="address_street", value="1200 Example Ave NE Apt B406", confidence=1.0,
+                           source="profile address", match_hint="Springfield 00000")
+    results = generic.fill_form(page.main_frame, [answer], Path("r.pdf"), country=None, city=None, pause=lambda: None)
+    assert results[0].ok, results[0].detail
+    assert page.input_value("#a1") == "1200 Example Ave NE, Springfield, Washington, 00000"
+    page.close()

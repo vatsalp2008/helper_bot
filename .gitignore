@@ -17,6 +17,9 @@ data/cover_letter_examples.md
 runs/
 resumes/
 exports/
+# Company job boards helper find learned from the public lists, and their short links (machine-local)
+data/learned_sources.json
+data/learned_sources.json.tmp
 *.db
 *.db-journal
 

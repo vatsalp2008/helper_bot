@@ -136,6 +136,10 @@ _CPT_OPT = r"(?-i:CPT|OPT)(?!-(?i:in|out)\b)"
 _VISA = (rf"(?:F-?1|STEM OPT|{_CPT_OPT}|student visas?|international students?|Curricular Practical Training"
          r"|Optional Practical Training)")
 _EXCLUSION_RES = [
+    # "This position is not open for Visa sponsorship or to existing Visa holders" (Daimler Truck, 2026-12-18): an F-1
+    # student holds a visa, so it excludes him; no pattern read it and the run was built for auto-submit
+    re.compile(r"(?i)\b(?:not open|not available|closed|(?:unable to|cannot|can't|will not|won't|do not|does not) "
+               r"(?:consider|hire|accept))\b[^.\n]{0,60}?\b(?:existing|current|any)\s+visa\s+holders?\b"),
     # "Students currently on CPT, OPT, or STEM OPT usually require future sponsorship ... and do not meet the Internal
     # requirements for this program" (Sanofi, 2026-11-24)
     re.compile(rf"(?i)\b{_VISA}\b[^.\n]{{0,80}}?\b(?:(?:are|is)\s+not\s+(?:eligible|considered|accepted|supported)"
@@ -301,6 +305,13 @@ _US_PERSON_RE = re.compile(
     # it was only an export-control warning and four Planet internships were listed as eligible
     r"|\bexport[- ]controlled\b[^.\n]{0,80}?\bwithout (?:(?:any|additional|an?|the need for|further)\s+)*export "
     r"licen[cs](?:e|es|ing)\b"
+)
+# a form question that states the rule: "Pursuant to OTTO's government contracts, applicants must be (a) a U.S. citizen,
+# (b) a U.S. permanent resident, or (c) a 'protected person' as defined by 8. U.S.C. § 1324b(a)(3)." (2026-12-18: the
+# description only said it can't sponsor, so it was built). Read whole: its "U.S." and "8." aren't sentence ends
+_FORM_US_PERSON_RE = re.compile(
+    r"(?i)\b(?:must|required to|need to)\s+be\b.{0,20}?\bU\.?\s?S\.?\s+citizens?\b.{0,80}?\bpermanent residents?\b"
+    r".{0,80}?\b(?:protected (?:persons?|individuals?)|asylees?|refugees?)\b"
 )
 _CITIZEN_RE = re.compile(
     r"(?i)\b(?:must be|requires?|required to be|only|open to)\b[^.\n]{0,40}?\bU\.?S\.? citizens?(?:hip)?\b"
@@ -891,6 +902,12 @@ def _season_named(title: str, text: str, today: Optional[date] = None) -> tuple[
     if m and re.search(r"(?i)\bintern", f"{title} {text[:6000]}"):
         year = int(m.group(1) or m.group(2))
         return "summer", year + 2000 if year < 100 else year
+    # "The duration of the internship will be around 12 weeks from April/May/June 2027" (ZOLL, 2026-12-18: read as no
+    # season, so May 2027 instead of December): a summer-length internship that starts in the spring or early summer
+    m = re.search(r"(?i)\b(?:[89]|1[0-4])[- ]weeks?\b[^.\n]{0,40}?\b(?:from|starting|beginning)\s+(?:in\s+)?"
+                  r"(?:april|may|june)(?:\s*(?:/|,|or|and)\s*(?:april|may|june))*,?\s+(20\d\d)\b", text[:6000])
+    if m and re.search(r"(?i)\bintern", f"{title} {text[:6000]}"):
+        return "summer", int(m.group(1))
     # "Our internship program runs from June to August" names no year: the coming summer (Cboe, 2026-11-24); so does
     # "over an 11 week period (end of May through August)" (First Financial Bank, 2026-12-04)
     edge = r"(?:(?:the\s+)?(?:end|middle|beginning|start)\s+of\s+|(?:early|mid|late)[- ])"
@@ -1044,6 +1061,8 @@ def check_eligibility(
     # "Must be a U.S. Person due to required access to U.S. export-controlled information" (Anduril, 2026-11-16):
     # a U.S. person is a citizen, permanent resident, refugee or asylee, which a visa holder isn't
     us_person = _matching(sentences, _US_PERSON_RE)
+    us_person += [q.label for q in job.questions or [] if _FORM_US_PERSON_RE.search(q.label or "")
+                  and q.label not in us_person]
     if us_person and not is_citizen:
         flag("us_person_required", "blocker", "It requires U.S. person status (citizen, permanent resident, refugee "
              "or asylee), which your profile says you don't have.", us_person)
@@ -1132,7 +1151,10 @@ def check_eligibility(
         kind = "co-op" if employment == "co_op" else "internship"
         flag("term_after_graduation", "blocker", f"It's a {t_season.title()} {t_year} {kind}, after you graduate "
              f"({cfg.alt_grad_date} at the latest).", [_quote(job.role_title)])
-    title_year = int(m.group(1)) if (m := re.search(r"\b(20\d\d)\b", job.role_title)) else None
+    # a title naming its months has a term: State Street's "Software Engineering Intern - Full-time Internship (Jan -
+    # June 2027)" got December 2027 from the no-term rule below, beside May 2027 on its six earlier ones (2026-12-18)
+    months_named = re.search(rf"(?i)\b(?:{_MONTHS})\b", job.role_title)
+    title_year = int(m.group(1)) if not months_named and (m := re.search(r"\b(20\d\d)\b", job.role_title)) else None
     grad_date, grad_reason, grad_flags = _choose_grad_date(cfg, sentences, employment, season, season_year, today,
                                                            title_year=title_year)
     flags.extend(grad_flags)

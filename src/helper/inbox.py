@@ -82,6 +82,15 @@ _CODE_WORDS = re.compile(
     r"activate your|your account|account (created|activation|confirmation)|\bOTP\b", re.I)
 _CODE_BODY = re.compile(r"one[- ]time pass ?code|verification code|security code|passcode|confirm your identity|"
                         r"verify your (email|identity)", re.I)
+# Breezy's "One more step! ... Please use the following code to verify your application: 1234" (NinjaHoldings,
+# 2026-12-17) is an application step only Vatsal can take, so it reaches Claude for his to-do list, its code hidden
+_VERIFY_APPLICATION = re.compile(r"code to verify your application|verify (?:my|your) application", re.I)
+
+
+def hide_codes(body: str) -> str:
+    """A step email's one-time code replaced by [code hidden]: on a line of its own, or just after "code"."""
+    body = re.sub(r"(?m)^(\s*)\d{4,8}(\s*)$", r"\1[code hidden]\2", body)
+    return re.sub(r"(?i)(\bcode\b[^\d\n]{0,40})\d{4,8}\b", r"\1[code hidden]", body)
 # A company's own job alerts, "X is hiring", and surveys about the application experience: no news on an application.
 _ALERT_SUBJECT = re.compile(r"job alert|new jobs\b|new job\(s\)|jobs? (that )?match|is hiring|recommended (jobs|for you)|"
                             r"jobs you may|similar jobs|application experience|survey|talent community|newsletter", re.I)
@@ -415,7 +424,9 @@ def collect(conn: sqlite3.Connection, source: MailSource, since: date, own: Opti
             counts[{"alert": "job alerts and surveys", "code": "sign-in or verification emails (yours)"}.get(verdict, "not about jobs")] += 1
             continue
         mail.body = body_text(source.message(uid))
-        if _CODE_BODY.search(mail.body[:1500]):
+        if _VERIFY_APPLICATION.search(mail.body[:1500]):
+            mail.body = hide_codes(mail.body)
+        elif _CODE_BODY.search(mail.body[:1500]):
             counts["sign-in or verification emails (yours)"] += 1
             continue
         if not keys:

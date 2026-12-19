@@ -153,6 +153,10 @@ def _pick(wanted: str, options: list[str]) -> Optional[int]:
     return options.index(best) if best is not None and score >= 0.8 else None
 
 
+# a unit at the end of a street: "Apt B406", "Unit 3", "Suite 200", "#12" (Address Line 2 takes it)
+_UNIT_RE = re.compile(r"(?i)[,\s]+(?:apt|apartment|unit|suite|ste|#)\.?\s*#?\s*[\w-]+\s*$")
+
+
 def _flat(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).split())
 
@@ -711,13 +715,20 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         # an address search (Oracle's Address Line 1 on WM's form, 2026-12-01): typed text alone is dropped, and
         # retyping a box that already shows the address emptied it, so a box showing the street is left as it is
         street = a.value.split(",")[0].strip()  # the unit goes in Address Line 2, and it stops the search
-        if _flat(field.input_value()) and _flat(field.input_value()).startswith(_flat(street)):
+        bare = _UNIT_RE.sub("", street).strip() or street
+        if _flat(field.input_value()) and _flat(field.input_value()).startswith(_flat(bare)):
             return True, field.input_value(), ""
         hint = getattr(a, "match_hint", None)
-        ok, shown = _choose_suggestion(root, field, street, street, must_have=hint)
-        if not ok and hint and not shown.startswith("no suggestion showed"):
-            # the list showed other places first: name the city and ZIP in the search
-            ok, shown = _choose_suggestion(root, field, f"{street} {hint}", street, must_have=hint)
+        city = re.sub(r"\s*\d{5}(?:-\d{4})?\s*$", "", hint or "").strip()
+        # the street with his city after a comma, and no unit: Oracle's address search lists his city and ZIP only
+        # then (Vatsal, 2026-12-19: "only if u enter ',seattle' after the address ... a dropdown appears with the
+        # zipcode"); then the bare street, then the street with city and ZIP
+        tries = list(dict.fromkeys(([f"{bare}, {city}"] if city else []) + [bare] + ([f"{bare} {hint}"] if hint else [])))
+        ok, shown = False, ""
+        for words in tries:
+            ok, shown = _choose_suggestion(root, field, words, bare, must_have=hint)
+            if ok:
+                break
         if not ok:
             field.fill(street)  # never leave the search words in the box
             if shown.startswith("no suggestion showed"):  # a plain box: the street typed is the answer

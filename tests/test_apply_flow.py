@@ -161,3 +161,22 @@ def test_drafts_can_count_as_approved_for_auto_submit(ready: Path) -> None:  # V
     plan = json.loads((folder / "answers_plan.json").read_text(encoding="utf-8"))
     drafted = [a for a in plan["answers"] if a["source"].startswith("Claude")]
     assert drafted and all(a["status"] == "approved" for a in drafted)
+
+
+def test_a_run_opens_one_window_at_a_time(tmp_path: Path) -> None:  # Vatsal, 2026-12-19: "dont repeat windows"
+    import os
+    import subprocess
+
+    from helper.apply import _claim_run
+    from helper.errors import HelperError
+
+    other = subprocess.Popen(["sleep", "30"])
+    try:
+        (tmp_path / "fill.pid").write_text(str(other.pid), encoding="utf-8")
+        with pytest.raises(HelperError, match="already open"):
+            _claim_run(tmp_path, "run-1")
+    finally:
+        other.kill()
+        other.wait()
+    _claim_run(tmp_path, "run-1")  # its process is gone: the run is free again
+    assert (tmp_path / "fill.pid").read_text(encoding="utf-8") == str(os.getpid())

@@ -9,7 +9,8 @@ REPO = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
-PERSONAL = ("profile.yaml", "grades.yaml", "answers.yaml", "certifications.yaml", "cover_letter_examples.md")
+PERSONAL = ("profile.yaml", "grades.yaml", "answers.yaml", "certifications.yaml", "cover_letter_examples.md",
+            "learned_sources.json", "learned_sources.json.tmp")  # the last two: machine-local, from helper find
 
 
 @pytest.fixture

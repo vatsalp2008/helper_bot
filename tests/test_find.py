@@ -286,3 +286,121 @@ def test_a_placeholder_company_on_the_page_keeps_the_lists_name() -> None:  # Le
     assert real_company("UNAVAILABLE", "Lettuce Entertain You") == "Lettuce Entertain You"
     assert real_company("Unknown", "UKG") == "UKG"
     assert real_company("Lettuce Entertain You Restaurants", "Lettuce Entertain You") == "Lettuce Entertain You Restaurants"
+
+
+# --------------------------------------------------------------------------- more lists, and feeds remembered (2026-12-17)
+
+def test_an_off_season_list_s_terms_column_keeps_its_apply_link() -> None:
+    """The off-season list has a Terms column before the link: "Winter 2026" sat where the link was looked for."""
+    row = ROW.replace("<td>Austin, TX</td>\n", "<td>Austin, TX</td>\n<td>Winter 2026</td>\n")
+    found, links = parse_list(row, "list: SimplifyJobs/Summer2027-Internships")
+    assert [f.title for f in found] == ["Software Engineer Intern"]
+    assert "https://job-boards.greenhouse.io/acme/jobs/55" in links
+
+
+def _md_date(days_ago: int) -> str:
+    return (datetime.now(timezone.utc).date() - timedelta(days=days_ago)).strftime("%b %d").replace(" 0", " ")
+
+
+SPEEDY = ("| Company | Position | Location | Salary | Posting | Age |\n|---|---|---|---|---|---|\n"
+          '| <a href="https://acme.com"><strong>Acme</strong></a> | Software Engineer Intern - Summer 2027 | Austin, TX | '
+          '$50/hr | <a href="https://job-boards.greenhouse.io/acme/jobs/77?utm_source=x"><img src="a.png" alt="Apply" '
+          'width="70"/></a> | 1d |\n'
+          '| <a href="https://beta.com"><strong>Beta</strong></a> | Data Intern 🛂 | NYC | $40/hr | <a href="https://jobs.'
+          'ashbyhq.com/beta/1b2c3d4e-0000-4000-8000-000000000001"><img src="a.png" alt="Apply" width="70"/></a> | 9d |\n')
+VANSH = ("| Company | Role | Location | Application/Link | Date Posted |\n| --- | --- | --- | :---: | :---: |\n"
+         f'| **Gamma** | Software Engineer, New Grad 🇺🇸 | Remote | <a href="https://go.vansh.nyc/24A?s=A"><img src="a.png" '
+         f'width="118" alt="Apply"></a> | {_md_date(0)} |\n'
+         f'| **Delta** | Data Engineer | Austin, TX | <a href="https://go.vansh.nyc/24B?s=A"><img src="a.png" width="118" '
+         f'alt="Apply"></a> | {_md_date(5)} |\n')
+
+
+def test_markdown_lists_give_fresh_rows_and_teach_feeds() -> None:  # speedyapply and vanshb03, Vatsal 2026-12-17
+    from helper.find import parse_md_list
+
+    found, links = parse_md_list(SPEEDY, "list: speedyapply/2027-SWE-College-Jobs")
+    assert [(f.company, f.title, f.ats, f.url) for f in found] == [
+        ("Acme", "Software Engineer Intern - Summer 2027", "greenhouse", "https://job-boards.greenhouse.io/acme/jobs/77")]
+    assert found[0].posted_at == (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
+    assert "https://jobs.ashbyhq.com/beta/1b2c3d4e-0000-4000-8000-000000000001" in links  # a 9-day-old row teaches Beta
+    found, links = parse_md_list(VANSH, "list: vanshb03/New-Grad-2027")
+    assert [(f.company, f.title, f.url) for f in found] == [
+        ("Gamma", "Software Engineer, New Grad", "https://go.vansh.nyc/24A?s=A")]  # looked up later
+    assert links == ["https://go.vansh.nyc/24A?s=A", "https://go.vansh.nyc/24B?s=A"]
+
+
+def test_short_links_are_looked_up_once_and_kept() -> None:
+    """vanshb03's Apply links go through go.vansh.nyc: one redirect hop is the posting; each is looked up once."""
+    from helper.find import parse_md_list, resolve_short_links
+
+    learned: dict[str, dict[str, dict[str, str]]] = {"short_links": {}}
+    asked: list[str] = []
+    targets = {"https://go.vansh.nyc/24A?s=A": "https://job-boards.greenhouse.io/gamma/jobs/9?utm_source=v",
+               "https://go.vansh.nyc/24B?s=A": "https://jobs.lever.co/delta/0b1c2d3e-1111-4111-8111-000000000002"}
+
+    def locate(url: str) -> str:
+        asked.append(url)
+        return targets[url]
+
+    today = datetime.now(timezone.utc).date()
+    ((rows, links),) = resolve_short_links([parse_md_list(VANSH, "list: v")], learned, locate, today)
+    assert [(f.url, f.ats) for f in rows] == [("https://job-boards.greenhouse.io/gamma/jobs/9", "greenhouse")]
+    assert links == ["https://job-boards.greenhouse.io/gamma/jobs/9",
+                     "https://jobs.lever.co/delta/0b1c2d3e-1111-4111-8111-000000000002"]
+    ((rows, _),) = resolve_short_links([parse_md_list(VANSH, "list: v")], learned, locate, today)
+    assert len(asked) == 2 and rows[0].url == "https://job-boards.greenhouse.io/gamma/jobs/9"  # the second time: kept
+    # at most `cap` new ones per search, today's rows first; a fresh row not looked up yet waits for the next search
+    learned = {"short_links": {}}
+    ((rows, links),) = resolve_short_links([parse_md_list(VANSH, "list: v")], learned, locate, today, cap=0)
+    assert rows == [] and links == []
+
+
+def test_feeds_learned_from_the_lists_are_read_by_later_searches(repo) -> None:  # type: ignore[no-untyped-def]
+    """Vatsal, 2026-12-17: a company whose postings left the lists was never read again (Notion's Nov 6 internship)."""
+    import json
+
+    from helper.config import Paths
+    from helper.find import search
+
+    paths = Paths(repo)
+    sources = repo / "data" / "sources.yaml"
+    sources.write_text("lists:\n  - https://raw.githubusercontent.com/x/y/dev/README.md\ngreenhouse: []\n",
+                       encoding="utf-8")
+
+    class Http:
+        def __init__(self, readme: str) -> None:
+            self.readme, self.boards = readme, []
+
+        def text(self, url: str) -> str:
+            return self.readme
+
+        def get(self, url: str) -> Any:
+            self.boards.append(url)
+            return {"jobs": []}
+
+        def post(self, url: str, payload: dict[str, Any]) -> Any:
+            return None
+
+    first = Http(ROW)  # links Acme's SmartRecruiters and Greenhouse boards
+    _, src = search(paths, 24, set(), set(), ["https://job-boards.greenhouse.io/tracked/jobs/1"], http=first)
+    assert {"acme", "tracked"} <= src.greenhouse and src.remembered == 0
+    saved = json.loads((repo / "data" / "learned_sources.json").read_text(encoding="utf-8"))
+    assert "acme" in saved["greenhouse"] and "Acme" in saved["smartrecruiters"]
+    assert "tracked" not in saved["greenhouse"]  # the tracker's companies are never written
+    later = Http("<p>no rows today</p>")
+    _, src = search(paths, 24, set(), set(), [], http=later)
+    assert "acme" in src.greenhouse and src.remembered == 2  # Acme's two boards, from memory
+    assert any("/boards/acme/" in u for u in later.boards)
+    assert "remembered from earlier lists" in src.counts()
+
+
+def test_a_feed_no_list_has_linked_for_a_year_is_forgotten() -> None:
+    from helper.find import Sources, remember_feeds
+
+    today = datetime.now(timezone.utc).date()
+    old = (today - timedelta(days=400)).isoformat()
+    learned: dict[str, dict[str, dict[str, str]]] = {
+        "greenhouse": {"stale": {"first_seen": old, "last_seen": old}, "kept": {"first_seen": old, "last_seen": old}},
+        "lever": {}, "ashby": {}, "workday": {}, "smartrecruiters": {}, "short_links": {}}
+    remember_feeds(learned, Sources(greenhouse={"kept"}), today)
+    assert set(learned["greenhouse"]) == {"kept"} and learned["greenhouse"]["kept"]["last_seen"] == today.isoformat()

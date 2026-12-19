@@ -426,6 +426,25 @@ def test_a_company_page_that_applies_on_successfactors_becomes_a_successfactors_
     assert generic._applies_elsewhere("https://career8.successfactors.com/career?company=mockco")
 
 
+def test_the_career_site_builders_own_apply_link_is_successfactors(monkeypatch: Any) -> None:
+    # Corning (2026-12-18): an untagged link whose Apply is /talentcommunity/apply/<id>/ on the company's own host, the
+    # account page whose "how often to receive an alert" box was read as the application form
+    from helper import apply
+    from helper.adapters import generic
+
+    page = "https://jobs.rmkmock.example/job/Fairport-Software-Engineering-Intern-NY-14450/1459988900"
+    rmk = "https://jobs.rmkmock.example/talentcommunity/apply/1459988900/?locale=en_US"
+    assert sf.is_rmk_apply(rmk) and not sf.is_rmk_apply(page) and not sf.is_rmk_apply("")
+    assert sf.parse_ref(rmk) == sf.SFRef("jobs.rmkmock.example", "") and sf.parse_ref(page) is None
+    assert sf.parse_ref(rmk).account_key == "successfactors:jobs.rmkmock.example"
+    assert adapter_for(rmk) is sf and generic._applies_elsewhere(rmk) and not generic._applies_elsewhere(page)
+    monkeypatch.setattr(generic, "fetch_job", lambda url, session=None: Job(
+        company="Rmkmock", role_title="Software Engineering Intern", description_text="x", source="page",
+        fetched_at="now", url=url, ats="generic", apply_url=rmk))
+    job = apply.fetch_job(page)
+    assert job.ats == "successfactors" and job.url == page and apply._sf_account_key(job) == sf.parse_ref(rmk).account_key
+
+
 def test_the_application_page_is_never_a_confirmation(page: Any) -> None:
     # Hyundai (2026-12-04): the page's intro says "if you have applied to a specific opening", and the unsent form was
     # logged as applied

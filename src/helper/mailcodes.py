@@ -140,6 +140,10 @@ def _own_domain(company: str, domain: str) -> bool:
     first = re.findall(r"[a-z0-9]+", (company or "").lower())[:1]
     if first and len(first[0]) >= 3 and first[0] not in _GENERIC | _PLATFORMS:
         names.add(first[0])
+    # its first two or three words run together: GM Financial United States' code came from
+    # noreply@oracle.gmfinancial.com (2026-12-18: two windows waited for codes that had come)
+    words = re.findall(r"[a-z0-9]+", (company or "").lower())
+    names |= {"".join(words[:n]) for n in (2, 3) if len(words) > n and len("".join(words[:n])) >= 6}
     bare = squash(label)
     forms = {bare} | {bare[:-len(w)] for w in _MAIL_WORDS if bare.endswith(w)} \
         | {bare[len(w):] for w in _MAIL_WORDS if bare.startswith(w)}

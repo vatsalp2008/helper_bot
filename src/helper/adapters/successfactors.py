@@ -54,15 +54,25 @@ def is_sf_host(url: str) -> bool:
     return bool(HOST_RE.search(urlparse(url or "").hostname or ""))
 
 
+# SuccessFactors' career-site builder keeps its Apply on the company's own host: /talentcommunity/apply/<job id>/ opens
+# SuccessFactors' sign-in or new-account page there (Corning, 2026-12-18: an untagged link, so the account page's
+# "how often to receive an alert" box was read as the application form)
+_RMK_APPLY_RE = re.compile(r"(?i)^/talentcommunity/apply/\d+/?$")
+
+
+def is_rmk_apply(url: str) -> bool:
+    return bool(_RMK_APPLY_RE.match(urlparse(url or "").path or ""))
+
+
 def parse_ref(url: str) -> Optional[SFRef]:
     """A SuccessFactors page, or a company career site that applies on SuccessFactors: Simplify's lists tag those
-    links ?ats=successfactors (Hyundai, Grainger, Paccar)."""
+    links ?ats=successfactors (Hyundai, Grainger, Paccar), and its Apply link is /talentcommunity/apply/<id>/."""
     parsed = urlparse(url or "")
     host = (parsed.hostname or "").lower()
     query = {k.lower(): v for k, v in parse_qs(parsed.query).items()}
     if HOST_RE.search(host):
         return SFRef(host, (query.get("company") or [""])[0])
-    if (query.get("ats") or [""])[0].lower() == "successfactors":
+    if (query.get("ats") or [""])[0].lower() == "successfactors" or is_rmk_apply(url):
         return SFRef(host, "")
     return None
 

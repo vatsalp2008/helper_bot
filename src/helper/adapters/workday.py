@@ -105,7 +105,14 @@ def fetch_job(url: str, session: Optional[Any] = None) -> Job:
                           "description to a file and use `--jd-file`.")
     if r.status_code != 200:
         raise HelperError(f"Workday returned {r.status_code} for this posting")
-    return job_from_api(r.json(), url, ref)
+    try:
+        data = r.json()
+    except ValueError:
+        # its maintenance page in place of the posting's data (Trafigura's Workday posting, Saturday 2026-12-19
+        # 12:40am: a JSON error)
+        raise HelperError("Workday is down for maintenance (it sent its outage page instead of the posting). Try "
+                          "again once it's back; the posting is still on the list.") from None
+    return job_from_api(data, url, ref)
 
 
 def _strip_code_word(name: str) -> str:
@@ -159,7 +166,7 @@ _TENANT_BRANDS = {"ghr": "Bank of America", "globalhr": "RTX", "ngc": "Northrop 
                   # Services, Inc. |", where the posting says iHeartMedia
                   "bankatfirst": "First Financial Bank", "iheartmedia": "iHeartMedia",
                   # 2026-12-17: no hiring organization, read as the acronym "KBI"; its postings say "Kontoor Brands"
-                  "kbi": "Kontoor Brands"}
+                  "kbi": "Kontoor Brands", "vanguard": "Vanguard", "biibhr": "Biogen"}
 
 
 def _posting_text(data: dict[str, Any]) -> str:

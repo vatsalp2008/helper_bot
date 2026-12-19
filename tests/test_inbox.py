@@ -409,3 +409,15 @@ def test_marking_an_application_rejected_closes_its_to_dos(repo: Path) -> None:
     assert inbox.close_for(conn, ids["globex"], "rejected") == 1
     assert [t["action"] for t in inbox.open_todos(conn, today=date(2026, 11, 27))] == ["Take the test"]
     conn.close()
+
+
+def test_an_application_verify_email_reaches_claude_with_its_code_hidden() -> None:  # NinjaHoldings on Breezy, 2026-12-17
+    """"One more step! ... Please use the following code to verify your application: 4821" is a step only Vatsal can
+    take, so it goes on his to-do list; the code itself never reaches Claude's file."""
+    body = ("One more step!\nThanks for applying to Software Engineer Intern at NinjaHoldings.\nPlease use the following "
+            "code to verify your application:\n4821\nVerify My Application")
+    assert inbox._VERIFY_APPLICATION.search(body)
+    hidden = inbox.hide_codes(body)
+    assert "4821" not in hidden and "[code hidden]" in hidden and "Verify My Application" in hidden
+    assert "4821" not in inbox.hide_codes("Your verification code is 4821.")
+    assert inbox.hide_codes("Requisition R-114845 Data Engineer I") == "Requisition R-114845 Data Engineer I"

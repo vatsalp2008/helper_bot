@@ -1624,3 +1624,179 @@ synonyms:
       - "afterglow: shipped behind a full CI pipeline (lint, typecheck, Vitest unit tests, Playwright end-to-end tests, bundle-size budget checks, Lighthouse CI)"
     approved: true
     note: Added 2026-12-17 for SPS Commerce's Software Engineer Intern, R-001621 ("Continuous integration and continuous delivery"). The posting's expansion of the CD in the master list's CI/CD; automatic rebuilds and redeploys of PNWER's live site, no release management or production deployment pipelines at scale are claimed.
+
+  - term: AI Coding Assistants
+    evidence:
+      - "themanager: MCP integration (11 tools, 3 resources, 2 prompts) giving Cursor, Claude Code and Windsurf editor-native access; a 7-agent AI pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turning specs into executable code"
+      - "already approved: AI Coding Tools, AI-Assisted Development, Coding Agents, Agentic Coding"
+    approved: true
+    note: Added 2026-12-18 for Angi's Data Engineering Intern ("Use our internal agent tooling and AI coding assistants as your main tools"; "Experienced with AI coding assistants or autonomous agents, with a disciplined habit of auditing and testing their output"). The posting's name for the approved AI Coding Tools; Cursor, Claude Code and Windsurf through theManager's MCP integration, no other assistant is claimed.
+
+  - term: AI Validation
+    evidence:
+      - "scenarioforge: adversarial scenario generation and closed-loop perception evaluation for AV safety validation, 50+ scenarios across 8 categories in CARLA with OpenSCENARIO 2.0, IoU matching and a SOTIF-aligned failure taxonomy (3 critical closed-loop failure modes, 23% mAP degradation in fog)"
+      - "perceptnet: camera + LiDAR perception benchmarked on KITTI (7,481 frames) and nuScenes, ~77% Car mAP@0.7, MOTA >75%, <8% mAP drop under LiDAR dropout"
+      - "echocoach: from-scratch LLM-as-judge evaluation harness on a labeled test set across 5 difficulty tiers, a 4-axis rubric and statistical significance testing (t-tests)"
+      - "already approved: Model Validation, AI Evaluation, Model Evaluation, Software Verification"
+    approved: true
+    note: 'Added 2026-12-18 for General Motors'' 2027 Summer Intern - Machine Learning Intern, Autonomous Vehicles: Software Validation (Master''s), JR-202621655 (Preferred "Research and/or work experience in a relevant field, such as machine learning, simulation, AI validation, deep learning"). The posting''s name for validating his own perception and LLM models in simulation, on benchmark datasets and with labeled test sets; no validation of production AV software or release sign-off is claimed.'
+
+  - term: AI Prompting
+    evidence:
+      - "echocoach: compared two system prompt variants (baseline vs. an \"always name one specific improvement\" variant) on a 25-30 case labeled test set with a from-scratch LLM-as-judge harness and t-tests (+1.3 actionability, p < 0.01, borderline tone drop), then weighed prompting against LoRA fine-tuning"
+      - "chess_ai: LLM-powered agent (ChessGPT) on local LLMs via Ollama with prompt engineering; 85.7% accuracy improvement through iterative optimization"
+      - "skills: prompt engineering (Agentic AI); already approved: Prompt Design"
+    approved: true
+    note: Added 2026-12-18 for Vertex's AI & Automation Intern, People + Culture, JR102890 ("Familiarity with AI prompting, solution testing, and evaluating the effectiveness of AI-generated outputs"). The posting's name for the prompt engineering in the Skills section; prompt variants he wrote and tested in his own projects, no prompt work at a company is claimed.
+
+  - term: HTTP APIs
+    evidence:
+      - "kalini_sde: full-stack dashboard on a Flask REST API (5 production lines, sub-second latency)"
+      - "experimentiq: FastAPI assignment service; FastAPI + WebSocket backend"
+      - "pulsetrader: FastAPI/WebSocket backend"
+      - "themanager: REST/MCP endpoints, with a GraphQL API layer added alongside them"
+      - "ai_agent_discovery: Flask REST API and web interface"
+      - "already in the Skills section: REST APIs (Backend Development); already approved: API Development, API Design"
+    approved: true
+    note: Added 2026-12-18 for Lux Aeterna's Summer Internship - Software Engineering Intern, Ground & Operations ("Familiarity with HTTP APIs and relational databases"). The posting's name for the REST APIs in the master Skills section; REST, FastAPI and GraphQL APIs served over HTTP in his own projects and the Kalini internship, no other API style is claimed.
+
+  - term: LLM Orchestration
+    evidence:
+      - "swarm: LangGraph.js orchestrator coordinating specialized AI agents (Bees) in isolated browser sandboxes with human review gates"
+      - "ai_agent_discovery: semantic search via LangChain over local Ollama embeddings and ChromaDB; multi-agent workflow orchestration via n8n"
+      - "forum: Fishkin's Deliberative Polling protocol as a LangGraph node graph of demographically-grounded AI agents"
+      - "skills: LangChain (LLM Integration), LangGraph and Multi-agent systems (Agentic AI); already approved: Agent Frameworks, Agentic Frameworks"
+    approved: true
+    note: Added 2026-12-18 for Thomson Reuters' 100198 - Software Engineer I TR6, JREQ206320 ("working familiarity with GenAI concepts including prompt engineering, agentic system design, LLM orchestration frameworks, and Model Context Protocol (MCP)"). The posting's name for the LangChain, LangGraph and LangGraph.js work in his own projects; no other orchestration framework is claimed.
+
+  - term: Big Query
+    evidence:
+      - "pulsetrader: migrated the analytical storage layer to BigQuery for scalable historical/batch querying, while retaining TimescaleDB continuous aggregates for sub-100ms real-time serving"
+      - "skills: Databases & Data Warehousing (BigQuery)"
+    approved: true
+    note: Added 2026-12-18 for Copart's Software Engineer Intern (ERP), JR113397 ("Utilize Big Query to develop financial reports"; "Build Big Query APIs to generate financial reports"). The posting's two-word spelling of the BigQuery PulseTrader used; no financial reporting or BigQuery API work is claimed.
+
+  - term: UI/UX
+    evidence:
+      - "nutritrack: food tracking web app with a glassmorphism UI, a real-time nutritional dashboard, category filtering, responsive design and micro-interactions"
+      - "pnwer: an interactive dashboard where a user picks a sector and a jurisdiction on a map; the site's visual identity redesigned from green to PNWER's navy/royal blue/sky blue palette at the client's request"
+      - "ecommerce_platform: built a comprehensive React and TypeScript frontend with responsive design"
+      - "transitlens: accessibility-first design (WCAG 2.1 AA from the start, 4.5:1 contrast, switch access, icon-based onboarding)"
+      - "Tools & Platforms: Figma; already approved: Web UI Design, User Experience"
+    approved: true
+    note: Added 2026-12-18 for Cisco's Software Engineer Full Stack / Backend I (Intern), job 2025924 ("Proficiency in two or more of JavaScript, TypeScript, HTML, CSS, or React, with UI/UX principles awareness"). The posting's combined name for the approved Web UI Design and User Experience; interfaces he designed and built himself, no formal UX research, usability testing or design-system work, which stay gaps.
+
+  - term: Agentic Workflows
+    evidence:
+      - "themanager: an AI-powered software factory whose 7-agent pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turns specs into executable code"
+      - "swarm: asynchronous, parallel AI agent platform whose specialized agents (Bees) work in isolated browser sandboxes behind human review gates, orchestrated by LangGraph.js"
+      - "ai_agent_discovery: multi-agent workflow orchestration via n8n for automated data collection on 100+ AI agents"
+      - "skills: Multi-agent systems, LangGraph (Agentic AI); already approved: Agentic Coding, Coding Agents, AI Automation"
+    approved: true
+    note: Added 2026-12-18 for Walt Disney Attractions Technology's AI Software Engineering Intern, Orlando, FL, Summer 2027 ("Experience experimenting with AI agents or agentic workflows, whether through coursework, employment, personal projects, hackathons, research, or open-source development"). Multi-step agent pipelines in his own projects; no agentic workflow work at a company is claimed.
+
+  - term: AI Orchestration
+    evidence:
+      - "swarm: LangGraph.js orchestrator coordinating specialized AI agents (Bees) in isolated browser sandboxes with human review gates"
+      - "ai_agent_discovery: multi-agent workflow orchestration via n8n for automated data collection; semantic search via LangChain"
+      - "themanager: a 7-agent AI pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turning specs into executable code"
+      - "already approved: LLM Orchestration, Agent Frameworks, Agentic Frameworks"
+    approved: true
+    note: Added 2026-12-18 for Walt Disney Attractions Technology's AI Software Engineering Intern, Orlando, FL, Summer 2027 (Preferred "Agentic AI frameworks, AI orchestration, tool use, function calling, or multi-agent systems"). The posting's name for the approved LLM Orchestration; LangGraph.js, LangGraph and n8n orchestration in his own projects, no other orchestration platform is claimed, and function calling stays a gap.
+
+  - term: Context Engineering
+    evidence:
+      - "ai_agent_discovery: RAG discovery platform with semantic search via LangChain over local Ollama embeddings and ChromaDB vector storage (100+ AI agents indexed)"
+      - "echocoach: a persistent weakness graph (Cognee graph-vector memory) so each new session routed toward topics the user had previously struggled with"
+      - "themanager: MCP integration exposing 11 tools, 3 resources and 2 prompts to Cursor, Claude Code and Windsurf"
+      - "skills: prompt engineering (Agentic AI), RAG (LLM Integration); already approved: Prompt Design"
+    approved: true
+    note: Added 2026-12-18 for Walt Disney Attractions Technology's AI Software Engineering Intern, Orlando, FL, Summer 2027 (Preferred "Prompt and context engineering"). What reaches the model beyond the prompt in his own projects (retrieval, persistent memory, MCP resources and prompts); no context engineering work at a company is claimed.
+
+  - term: Code Organization
+    evidence:
+      - "recommendation_engine: modular architecture (data loading, preprocessing, training, evaluation) with a benchmarking suite"
+      - "themanager: 7-package monorepo"
+      - "afterglow: pnpm/Turborepo monorepo of 3 apps and 5 shared packages (core, tracking, render, collab, ui) around a framework-free, deterministic TypeScript core"
+      - "swarm: monorepo of 7 packages and 2 apps (shared types, DB schema, audit logging, token vault, Bee SDK)"
+      - "already approved: Modular Design, Software Design, Coding Standards"
+    approved: true
+    note: Added 2026-12-18 for Corning's Software Engineering Intern - Summer 2027, requisition 80863 ("Strong understanding of software-development best practices, including code organization, debugging, testing, and version control"). The posting's name for the modular architecture and monorepo package layouts in his own projects; no claim about any team's codebase standards.
+
+  - term: Report Development
+    evidence:
+      - "f1_analytics: built a genuine Power BI report as an additional reporting layer alongside the React/D3.js dashboard, for business/analyst-facing contexts"
+      - "pnwer: a fact-sheet generation system producing 360 two-page sheets (10 jurisdictions x 36 sectors/businesses), each exportable as a PDF with PNG chart exports; Washington and Idaho research delivered as a 7-page summary and an 11-page full report"
+      - "traffic_accident: built a Tableau Public dashboard translating model findings into a visual narrative for non-technical stakeholders"
+      - "already claimable: Reporting; already approved: Business Intelligence, Data Presentation"
+    approved: true
+    note: Added 2026-12-18 for ZOLL's IT Application Intern, R21061 ("Report development for all phases of the software development lifecycle"). Reports he built himself (a Power BI report, auto-generated PDF fact sheets, a written client report); no SSRS, Crystal Reports or other enterprise reporting tools, which stay gaps.
+
+  - term: Structured Outputs
+    evidence:
+      - "afterglow: \"Refine with Claude\" renders strokes to a PNG and passes them through an edge API (Cloudflare Workers + Hono) to a Claude vision model, which returns schema-validated SVG path data that animates back into the canvas"
+      - "themanager: ingests PRDs/SRS via Gemma 4 and auto-generates kanban boards with structured user stories"
+      - "already approved: LLM APIs, Prompt Design"
+    approved: true
+    note: Added 2026-12-18 for CORSAIR's Data Scientist Intern, job 9062 ("Hands-on experience with LLM APIs (e.g., Claude, OpenAI), including prompt design and structured outputs"). LLM calls in his own projects that return schema-validated or structured data; no claim about any provider's structured-output API mode.
+
+  - term: AI Tools
+    evidence:
+      - "echocoach: used the Claude API as an automated judge to score every response on a 4-axis rubric (a from-scratch LLM-as-judge evaluation harness), then ran statistical significance testing on the scores"
+      - "themanager: 7-agent AI pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turning specs into executable code; ingests PRDs/SRS via Gemma 4 and auto-generates kanban boards with structured user stories"
+      - "ai_agent_discovery: RAG discovery platform with semantic search via LangChain over local Ollama embeddings and ChromaDB vector storage"
+      - "chess_ai: local LLMs via Ollama (Llama 3.2, Mistral)"
+      - "skills: Claude API, Gemini API, Ollama, LangChain, RAG, prompt engineering; already approved: Generative AI, LLM APIs, AI Automation, AI Coding Tools"
+    approved: true
+    note: Added 2026-12-18 for Santander's 2027 Data & Analytics Summer Intern, Req1642833 ("data analysis (Power BI, SQL), AI tools (preferred)") and Envita Solutions' Data Analyst Operations Intern, R-1938 ("Comfort using Microsoft CoPilot and other AI tools to support analysis and documentation"). The postings' name for the LLM tools he built with in his own projects (Claude API, Gemini API, Gemma, Ollama, LangChain); Microsoft Copilot itself is not claimed and stays a gap.
+
+  - term: Impact Analysis
+    evidence:
+      - "pnwer: a public-data-only web platform helping PNWER assess how U.S.-Canada trade, tariffs, and the USMCA affect its 10 member states and provinces, amid new tariffs of up to 50%"
+      - "pnwer: an interactive dashboard where a user picks a sector or business and a jurisdiction to see trade volume, jobs, GDP, tariff costs, and an \"if USMCA ends\" scenario projection"
+      - "already approved: Scenario Analysis"
+    approved: true
+    note: Added 2026-12-18 for Envita Solutions' Data Analyst Operations Intern, R-1938 ("Impact analysis support for ground level projects"). The posting's name for PNWER's tariff and USMCA impact assessment (tariff costs and an "if USMCA ends" projection per sector and jurisdiction); no other impact analysis work is claimed.
+
+  - term: Conversational AI
+    evidence:
+      - "echocoach: built and shipped a full-stack voice-driven AI interview coach solo in a 6-day hackathon, integrating OpenAI Whisper (speech-to-text), ElevenLabs (text-to-speech) and an LLM into a real-time coaching conversation loop"
+      - "echocoach: fallback-first logic and retry handling around every LLM and voice API call, so a failed transcription or rate-limited call degraded gracefully instead of breaking the conversation mid-sentence; a persistent weakness graph (Cognee) routed each new session toward topics the user had struggled with"
+      - "skills: Voice AI (OpenAI Whisper, ElevenLabs, Cognee); already approved: Conversational Design, Large Language Models"
+    approved: true
+    note: Added 2026-12-18 for CCC Intelligent Solutions' R&D & Data Science Internship Spring 2027, job 0015098 (Requirements, hands-on experience across multiple areas including "Conversational AI / avatars"). The posting's name for his own voice AI coach (speech-to-text, an LLM and text-to-speech in a real-time conversation loop); avatars and any commercial chatbot or virtual-agent platform stay gaps.
+
+  - term: Decision Trees
+    evidence:
+      - "kalini_sde: predictive maintenance with Random Forest (an ensemble of decision trees) and Logistic Regression at 85% accuracy, cutting downtime 20% and saving $50K quarterly"
+      - "traffic_accident: benchmarked 3 baselines and tuned XGBoost (gradient-boosted decision trees) via GridSearchCV targeting Recall >0.70 and F1 >0.65 (ROC-AUC 0.818)"
+      - "skills: Random Forest, Gradient Boosting, XGBoost, LightGBM (Machine Learning & AI)"
+    approved: true
+    note: 'Added 2026-12-18 for Proofpoint''s Software Engineer Intern, R15177 ("Familiarity with machine learning techniques, such as neural networks and decision trees"). The posting''s name for the tree-based models he trained (Random Forest, XGBoost); no single standalone decision tree model is claimed.'
+
+  - term: Business Analysis
+    evidence:
+      - "pnwer: an interactive dashboard where a user picks a sector or business and a jurisdiction to see trade volume, jobs, GDP, tariff costs, and an \"if USMCA ends\" scenario projection, helping PNWER assess how trade, tariffs and the USMCA affect its 10 member states and provinces"
+      - "pnwer: conducted Washington and Idaho research across all industries (trade, tariffs, industry landscape, politics, and PNWER's existing ties), delivered as a 7-page summary and 11-page full report with 14 follow-up questions for the client"
+      - "themanager: ingests PRDs/SRS via Gemma 4 and auto-generates kanban boards with structured user stories"
+      - "already approved: Impact Analysis, Scenario Analysis, Data Analysis, Stakeholder Communication"
+    approved: true
+    note: 'Added 2026-12-19 for Santander''s 2027 Digital Product Management & Transformation Summer Intern, Req1642856 ("support digital product management and transformation initiatives through research, business analysis, and cross-functional collaboration"). The posting''s name for PNWER''s sector and jurisdiction impact analysis and industry research for its client, plus requirements turned into user stories in theManager; no business analyst job title or role is claimed.'
+
+  - term: Image Processing
+    evidence:
+      - "perceptnet: YOLO v8 + FPN camera branch on RGB camera images, fused with a PointPillars LiDAR branch for real-time 3D detection (OpenCV in its technologies); ~77% Car mAP@0.7 on KITTI"
+      - "wardrobe: computer-vision closet scanner using Apple Vision + Core ML for on-device segmentation, background removal and classification (6 categories) of clothing photos; 85% reduction in manual tagging effort; Vision-based pose validation for virtual try-on"
+      - "afterglow: MediaPipe Tasks HandLandmarker pipeline on camera frames in a Web Worker; a small CNN trained on a Quick, Draw! subset and exported to ONNX"
+      - "transitlens: on-device scene understanding with a MobileNetV3-Small TFLite classifier (<50ms), ML Kit text recognition and a TFLite object detector"
+      - "already approved: Object Detection, Image Segmentation; already claimable: Computer Vision"
+    approved: true
+    note: Added 2026-12-19 for Element Biosciences' AI Intern, job 6293625004 ("applying image processing techniques"; "Apply image processing techniques to analyze biological images"). Camera frames and photos in his own projects (detection, segmentation, background removal, classification); no biological, microscopy or sequencing image work is claimed.
+
+  - term: State Estimation
+    evidence:
+      - "perceptnet: AB3DMOT tracker (3D Kalman filter + Hungarian algorithm) with persistent track IDs over fused camera + LiDAR detections; MOTA >75%"
+      - "afterglow: signal-processing layer of One Euro, Kalman and EMA filters behind a common interface, smoothing hand-landmark positions before an explicit gesture state machine; filter jitter and lag measured on replayed fixture sessions"
+      - "already approved: Sensor Fusion, Sensor Processing; already claimable: Kalman filter"
+    approved: true
+    note: Added 2026-12-19 for Boston Dynamics' Software Intern, Controls (Logistics Robotics, Stretch Team), R3549 ("Kinematics, dynamics, and state estimation"). Kalman-filter estimates of tracked objects' and hand landmarks' states in his own projects; no robot state estimation (IMU, odometry, joint encoders), kinematics or dynamics work is claimed.

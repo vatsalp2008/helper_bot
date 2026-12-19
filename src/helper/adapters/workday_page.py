@@ -693,8 +693,11 @@ def _span(my: Optional[MonthYear]) -> str:
 DEGREE_ALIASES = {
     "master": ("masters", "master's", "master's degree", "master", "ms", "m s", "msc", "m sc", "graduate",
                "postgraduate", "post graduate", "master of science"),
+    # "College / University Degree" beside "Masters / Post-Graduate Degree" is a bachelor's (Takeda, 2026-12-18: no
+    # choice matched "Bachelor of Engineering" and the required Degree stayed empty)
     "bachelor": ("bachelors", "bachelor's", "bachelor's degree", "bachelor", "be", "b e", "bs", "b s", "btech",
-                 "b tech", "bachelor of engineering", "undergraduate", "4 year degree", "four year degree"),
+                 "b tech", "bachelor of engineering", "undergraduate", "4 year degree", "four year degree",
+                 "college university degree", "college degree", "university degree", "undergraduate degree"),
 }
 
 
@@ -727,6 +730,10 @@ def degree_score(degree: str, option: str) -> float:
     mine, theirs = _DEGREE_OF.search(degree), _DEGREE_OF.search(core or name)
     if _OTHER_DEGREES.search(core or name) and not _OTHER_DEGREES.search(degree):
         return min(score, 0.5)  # a professional degree (MBA, law, medicine) is never his
+    # a two-year or school-level choice is below his degrees: "Junior College Degree" matched "college degree" for his
+    # Bachelor of Engineering (2026-12-18)
+    if re.search(r"(?i)\bjunior college|\bcommunity college|\bassociate|\bhigh school|\bdiploma\b|\bcertificate", core or name):
+        return min(score, 0.5)
     if theirs and mine and theirs.group(1).lower() != mine.group(1).lower():
         # another field of the same level: only when nothing closer is offered (KLA has no Master of Science, so
         # "Masters of Technology (Masters)"; 2026-11-16), and only a science or engineering one. "Bachelor of Arts
