@@ -147,6 +147,10 @@ def is_submit_request(url: str, method: str) -> bool:
     return False  # helper never clicks Apply here yet; is_confirmation reads the page after Vatsal's click
 
 
+_CLASSIC_LISTING_RE = re.compile(r"(?i)[?&]career_ns=job_listing\b")
+_CLASSIC_APPLY = "button[id^='applyButton_'], a[id^='applyButton_']"
+
+
 def _stage(page: Any) -> str:
     if _visible(page, "#fbclc_userName"):
         return "create"
@@ -159,6 +163,10 @@ def _stage(page: Any) -> str:
     if _visible(page, '[id$="_submitBtn"]') or _visible(page, '[id$="_attachIcon"]'):
         return "form"
     if not is_sf_host(page.url) and _apply_link(page) is not None:
+        return "posting"
+    # a classic SuccessFactors posting on its own host (career2.successfactors.eu/career?career_ns=job_listing&...):
+    # its Apply buttons are applyButton_top/_bottom (Corbion, 2026-12-19); the application's own Apply is _submitBtn
+    if _CLASSIC_LISTING_RE.search(page.url) and _visible(page, _CLASSIC_APPLY):
         return "posting"
     return "unknown"
 
@@ -255,6 +263,9 @@ def _one_page(page: Any, ctx: FlowContext, out: FlowResult, n: int) -> bool:
     if captcha_visible(page):
         return _hand_over(page, ctx, "SuccessFactors is showing a CAPTCHA check. Solve it in the window; helper never "
                                      "does (rule 6), and carries on when the page moves.") == "timeout"
+    # the cookie banner shows up on any page, not only the posting: on Corbion's and Teleflex's Create an Account page
+    # it covered the Create Account button, and helper's click hit the banner (2026-12-19)
+    _close_popups(page)
     stage = _stage(page)
     _dump(page, n)
     if stage == "posting":
@@ -515,7 +526,8 @@ def _accept_privacy(page: Any) -> None:
             label = (b.inner_text() or b.get_attribute("value") or "").strip()
         except Exception:
             continue
-        if re.fullmatch(r"(?i)accept|i accept|agree|i agree", label):
+        # Teleflex's privacy notice says "Acknowledge" (beside Decline and Print, 2026-12-19)
+        if re.fullmatch(r"(?i)accept|i accept|agree|i agree|acknowledge|i acknowledge", label):
             b.click(timeout=5000)
             page.wait_for_timeout(800)
             return

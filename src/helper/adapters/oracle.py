@@ -424,6 +424,38 @@ def _dump(page: Any, n: int | str) -> None:
         pass
 
 
+_ADDRESS_PARTS = ("address_line2", "address_city", "address_state", "address_zip", "address_county")
+
+
+def _street_last(answers: list[Any]) -> list[Any]:
+    """Address Line 1 after City, State, ZIP and County: Oracle's address search fills those from the suggestion
+    picked, and filling them afterwards emptied the street again (every CORSAIR window, 2026-12-19)."""
+    if not any(getattr(a, "key", None) in _ADDRESS_PARTS for a in answers):
+        return answers
+    street = [a for a in answers if getattr(a, "key", None) == "address_street"]
+    rest = [a for a in answers if getattr(a, "key", None) != "address_street"]
+    if not street:
+        return answers
+    last = max(i for i, a in enumerate(rest) if getattr(a, "key", None) in _ADDRESS_PARTS)
+    return rest[:last + 1] + street + rest[last + 1:]
+
+
+def _save_gaps(page: Any, gaps: list[str], out: FlowResult) -> None:
+    """Required fields still empty at SUBMIT: the page and why each fill failed go to the run folder (never to the
+    output, as an address search's reason names his street). Every CORSAIR window stopped on Address Line 1 with
+    nothing to say why (2026-12-19)."""
+    if DEBUG_DIR is None:
+        return
+    _dump(page, "gaps")
+    why = [{"label": r.label, "field": r.field, "ok": r.ok, "value": r.value if not r.ok or r.label in gaps else None,
+            "detail": r.detail} for r in out.results if not r.ok or r.label in gaps]
+    try:
+        (DEBUG_DIR / "oracle_gaps.json").write_text(json.dumps({"gaps": gaps, "failed": why}, indent=1),
+                                                    encoding="utf-8")
+    except Exception:
+        pass
+
+
 PAGINATION_WAIT_MS = 6000
 _QUICK_MANUAL = "a.quick-apply-flow__manually--link"  # "Let's make this quick": fill it out by hand
 
@@ -555,7 +587,8 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
     answers = ctx.plan(questions) if questions else []
     if answers:
         ctx.ask_claude(answers, lambda: _page_moved(page, before, ctx))
-        out.results += generic.fill_form(root, answers, ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
+        out.results += generic.fill_form(root, _street_last(answers), ctx.resume_pdf, country=None, city=None,
+                                         pause=ctx.pause)
         out.answers += answers
     out.results += _upload_documents(page, ctx, answers)
     out.results += _fill_links(page, ctx)
@@ -569,8 +602,13 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
         # Oracle names what it refuses only after SUBMIT: helper looks for required fields still empty first (Honeywell,
         # Ralliant and Fortinet, 2026-11-20: "ready" while City, County, ZIP or a required question were empty)
         gaps = [g for g in _required_gaps(page) if g not in {a.label for a in missing}]
+        again = [a for a in answers if a.label in gaps and a.value and a.type != "file"]
+        if again:  # a box filled, then emptied by a later one (CORSAIR's Address Line 1, 2026-12-19): once more
+            out.results += generic.fill_form(root, again, ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
+            gaps = [g for g in _required_gaps(page) if g not in {a.label for a in missing}]
         if gaps:
             note += " These required fields look empty: " + "; ".join(gaps[:8]) + "."
+            _save_gaps(page, gaps, out)
         failed = [r.label + (f" ({r.detail})" if r.detail else "") for r in out.results
                   if not r.ok and r.field.startswith("oracle:")]
         if failed:

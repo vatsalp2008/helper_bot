@@ -1241,3 +1241,15 @@ def test_a_posting_closed_to_existing_visa_holders_excludes_him() -> None:  # Da
     e = check("This position is not open for Visa sponsorship or to existing Visa holders.", title="Junior Developer")
     assert levels(e)["visa_excluded"] == "blocker" and e.blocked
     assert "visa_excluded" not in levels(check("Visa holders are welcome to apply.", title="Junior Developer"))
+
+
+def test_the_internship_s_dates_beside_an_offer_upon_graduation_are_no_window() -> None:  # Teleflex, 2026-12-19
+    teleflex = check("This internship runs full-time over the Summer (May 2027 - August 2027), with strong potential "
+                     "for part-time extension through the Fall semester and full-time offer upon graduation for "
+                     "candidates who demonstrate strong performance. Currently pursuing a Bachelor's or Master's degree "
+                     "in Computer Science, with at least one academic term remaining after the internship.")
+    assert teleflex.grad_date == "December 2027"
+    assert "grad_window" not in levels(teleflex)
+    # a real window in the same sentence as "upon graduation" still counts
+    window = check("Must graduate between May 2027 and August 2027 and start full-time upon graduation.")
+    assert window.grad_date == "May 2027"

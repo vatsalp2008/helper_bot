@@ -16,7 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 from ..htmltext import html_to_text
 from ..models import FormQuestion, Job
@@ -452,6 +452,25 @@ def as_spelled(name: str, text: str) -> str:
     return max(sorted(set(found)), key=found.count) if found else name.title()
 
 
+def paycor_employer(page_title: str) -> str:
+    """Paycor Recruiting's page title names the employer: "Careers | Atlas Oil" (recruitingbypaycor.com, 2026-12-19)."""
+    m = re.match(r"(?i)\s*careers?\s*[|:-]\s*(\S.*?)\s*$", page_title or "")
+    return m.group(1) if m else ""
+
+
+def sf_classic_title(url: str, title: str, company: str, text: str) -> tuple[str, str]:
+    """A classic SuccessFactors posting (career8.successfactors.com/career?company=teleflex&career_job_req_id=14912):
+    the employer is the link's company, not the host's "Career8", and the heading "Career Opportunities: Software
+    Engineering Intern (Summer 2027) (14912)" is the role with the site's words and the requisition number around it
+    (Teleflex and Corbion, 2026-12-19)."""
+    param = (parse_qs(urlparse(url).query).get("company") or [""])[0]
+    if re.fullmatch(r"[A-Za-z]{3,24}", param) and (not company or re.fullmatch(r"(?i)career\d*", company.strip())):
+        company = as_spelled(param, text)
+    title = re.sub(r"(?i)^\s*career opportunities\s*:\s*", "", title)
+    title = re.sub(r"\s*\(\d{3,}\)\s*$", "", title)
+    return title, company
+
+
 def label_employer(label: str, text: str) -> str:
     """The employer a career site's host names, without the site's own words: careers-crocsinc.jobs.hr.cloud.sap is
     Crocs, not "Careers Crocsinc" (2026-12-14). A glued "inc" goes when the posting names the bare brand."""
@@ -569,6 +588,10 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
         title, company = comeet_title(title, company)
     if host.endswith("jobvite.com"):  # Jobvite is the hiring site: its h1 is "McKinstry Careers" (2026-12-04)
         title, company = jobvite_title(data, title, company)
+    if host.endswith("recruitingbypaycor.com"):  # Paycor is the hiring site: "Careers | Atlas Oil" (2026-12-19)
+        company = paycor_employer(data["title"]) or company
+    if re.match(r"career\d*\.successfactors\.|career\d*\.sapsf\.", host):
+        title, company = sf_classic_title(page.url, title, company, data["text"])
     company = shout_to_title(company)  # "MEYER DISTRIBUTING" on Paylocity (2026-11-30)
     if not title.strip() or " ".join(title.split()).lower() == " ".join(company.split()).lower():
         title = labelled_title(data["text"]) or title  # Avature's h1 is the employer (Synopsys, 2026-12-14)
@@ -771,7 +794,8 @@ def _click_apply(page: Any, new_tab: bool = False) -> Optional[Any]:
     """Follow the page's Apply link or button (reading only: nothing is typed) and return the page to read next.
     With new_tab, a link that opens a new tab is clicked the way a person would (job boards often only allow that)
     and the new tab is returned."""
-    for el in page.locator("a, button, [role=button]").all()[:400]:
+    # Paycor Recruiting's "Apply for this job" is a div that submits a hidden form (Atlas Oil, 2026-12-19)
+    for el in page.locator("a, button, [role=button], div.gnewtonApplyBtn").all()[:400]:
         try:
             if not el.is_visible() or not _APPLY_RE.match(el.inner_text(timeout=500) or ""):
                 continue

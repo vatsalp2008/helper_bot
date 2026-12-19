@@ -576,8 +576,12 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
     # "Current rising junior (grad dates between Dec 2027 - May 2029)" (Boston Scientific, 2026-12-08)
     grad = re.compile(r"(?i)\bgraduat\w*|\bgrad\.?\s+dates?\b|\bclass of\b|\bdegree (?:completion|conferral)"
                       r"|\bdegrees? (?:completed|conferred|awarded|earned)\b|\b\d{4}\s+grads?\b")
+    # "This internship runs full-time over the Summer (May 2027 - August 2027), with ... full-time offer upon
+    # graduation" (Teleflex, 2026-12-19): an offer after graduation says nothing about when the degree ends, and the
+    # internship's own dates were read as a graduation window (May 2027 instead of December 2027)
+    after_graduation = re.compile(r"(?i)\b(?:upon|after|following|post-?|at)\s+(?:your\s+)?graduation\b")
     for s in sentences:
-        if not grad.search(s):
+        if not grad.search(after_graduation.sub(" ", s)):
             continue
         found = False
         for m in re.finditer(rf"(?i)\b(?:between|from)\s+({_WHEN})\s+(?:and|to|through|-|–)\s+({_WHEN})"

@@ -1654,3 +1654,19 @@ def test_an_address_search_gets_the_street_then_his_city_without_the_unit(browse
     assert results[0].ok, results[0].detail
     assert page.input_value("#a1") == "1200 Example Ave NE, Springfield, Washington, 00000"
     page.close()
+
+
+def test_a_classic_successfactors_posting_names_its_company_and_role() -> None:  # Teleflex and Corbion, 2026-12-19
+    from helper.adapters.generic import paycor_employer, sf_classic_title
+
+    url = "https://career8.successfactors.com/career?career_ns=job_listing&company=teleflex&career_job_req_id=14912"
+    title, company = sf_classic_title(url, "Career Opportunities: Software Engineering Intern (Summer 2027) (14912)",
+                                      "Career8", "Teleflex is a global provider ... At Teleflex, we ...")
+    assert (title, company) == ("Software Engineering Intern (Summer 2027)", "Teleflex")
+    url = "https://career2.successfactors.eu/career?career_ns=job_listing&company=corbion&career_job_req_id=6505"
+    assert sf_classic_title(url, "Career Opportunities: Data Lab Intern (6505)", "Career2", "About Corbion")[1] == "Corbion"
+    # a code in the link isn't a name, and a real name stays
+    assert sf_classic_title(url.replace("corbion", "C0001P"), "Data Lab Intern", "Career2", "")[1] == "Career2"
+    assert sf_classic_title(url, "Data Lab Intern", "Corbion N.V.", "")[1] == "Corbion N.V."
+    assert paycor_employer("Careers | Atlas Oil") == "Atlas Oil"
+    assert paycor_employer("AI Projects Intern") == ""

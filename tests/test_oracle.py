@@ -658,3 +658,17 @@ def test_a_field_of_study_list_without_his_field_takes_computer_science() -> Non
     assert oracle._entry_value("Major", ["Computer Engineering", "Computer Science"], "education",
                                school) == "Computer Engineering"
     assert oracle._entry_value("Field of Study", [], "education", school) == "Computer Engineering"  # a text box
+
+
+def test_the_street_is_filled_after_the_other_address_parts() -> None:
+    # CORSAIR (2026-12-19): City, State, ZIP and County filled after the address search emptied Address Line 1
+    from types import SimpleNamespace
+
+    from helper.adapters.oracle import _street_last
+
+    keys = ["address_country", "address_street", "address_line2", "address_city", "address_zip", "years", "address_county"]
+    answers = [SimpleNamespace(key=k) for k in keys]
+    assert [a.key for a in _street_last(answers)] == ["address_country", "address_line2", "address_city", "address_zip",
+                                                      "years", "address_county", "address_street"]
+    alone = [SimpleNamespace(key="address_street"), SimpleNamespace(key="years")]
+    assert _street_last(alone) == alone

@@ -1800,3 +1800,36 @@ synonyms:
       - "already approved: Sensor Fusion, Sensor Processing; already claimable: Kalman filter"
     approved: true
     note: Added 2026-12-19 for Boston Dynamics' Software Intern, Controls (Logistics Robotics, Stretch Team), R3549 ("Kinematics, dynamics, and state estimation"). Kalman-filter estimates of tracked objects' and hand landmarks' states in his own projects; no robot state estimation (IMU, odometry, joint encoders), kinematics or dynamics work is claimed.
+
+  - term: Econometrics
+    evidence:
+      - "experimentiq: statistical engine with DiD/PSM via DoWhy/EconML (difference-in-differences and propensity score matching, standard econometric causal-inference methods), plus power analysis, Welch's t-test, Mann-Whitney U, CUPED and sequential testing over 10M+ simulated events"
+      - "master Skills section: DoWhy, EconML, DiD, PSM, Statsmodels"
+      - "already approved: Statistical Inference, Statistical Modeling, Quantitative Analysis"
+    approved: true
+    note: Added 2026-12-19 for KeyBank's Quant Graduate Intern, R-43985 ("Working knowledge of SAS, R, Python or other advanced statistical/econometric analysis software"; "Advanced knowledge of statistics/econometrics"). Causal-inference econometrics (DiD, PSM) in his own ExperimentIQ platform; no time-series econometric models, credit models, SAS or Stata work is claimed.
+
+  - term: Report Writing
+    evidence:
+      - "pnwer: Washington and Idaho research delivered to the client as a 7-page summary and an 11-page full report with 14 follow-up questions"
+      - "pnwer: wrote the team's technical documentation, including a decision log of 28 architecture and design tradeoffs and a setup guide"
+      - "already approved: Technical Writing"
+    approved: true
+    note: Added 2026-12-19 for PKFOD's Cybersecurity Intern (Summer 2027), CYBER004606 ("Support the team in cybersecurity, risk assessments and report writing"). The posting's name for his written client reports and project documentation; no security assessment, audit or risk assessment reports are claimed.
+
+  - term: Logical Security
+    evidence:
+      - "swarm: OAuth token vault with per-Bee scope isolation, OIDC-based SSO, a default-deny compliance architecture with a permanent deny-list, PII redaction and SHA-256 hash-chain audit logging (18 audit event types)"
+      - "ecommerce_platform: JWT authentication; Terraform-provisioned scoped IAM roles per service and a VPC with segmented subnets/security groups"
+      - "wardrobe: CryptoKit AES-GCM encryption"
+      - "already approved: Access Control, Identity and Access Management, Authorization, Data Privacy, Secure Coding"
+    approved: true
+    note: Added 2026-12-19 for PKFOD's Cybersecurity Intern (Summer 2027), CYBER004606 ("some knowledge and academic/work experience on logical security domains"). Software safeguards (authentication, scoped access, encryption, audit logs) built into his own projects; no IT audit or testing of logical access controls, and no information security coursework, is claimed.
+
+  - term: Adversarial Testing
+    evidence:
+      - "scenarioforge: adversarial scenario generation + closed-loop perception evaluation for AV safety validation, 50+ scenarios across 8 categories in CARLA with OpenSCENARIO 2.0 and calibrated sensor noise models (23% mAP degradation in fog, 3 critical closed-loop failure modes, SOTIF-aligned failure taxonomy)"
+      - "perceptnet: robustness checked under LiDAR dropout (<8% mAP drop)"
+      - "already approved: AI Validation, Model Validation, Scenario Analysis"
+    approved: true
+    note: Added 2026-12-19 for Accenture's AI/ML Computational Scientist - Advanced Degree Intern - NAELFY27, R00382863 ("one to three years of experience in AI agent security, safely evaluation, adversarial testing and attack simulation"). Adversarial scenario testing of his own perception models in simulation; no LLM red-teaming, prompt-injection testing or attack simulation is claimed.

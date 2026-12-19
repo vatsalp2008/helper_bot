@@ -666,3 +666,21 @@ def test_a_new_account_whose_passcode_never_came_is_not_noted(page: Any, tmp_pat
     assert "create" in _recorded(page)
     assert any("No passcode email came" in s for s in said)
     assert result.account != "created" and noted == []
+
+
+def test_a_classic_posting_on_successfactors_own_host_is_a_posting(page: Any) -> None:
+    # Corbion (2026-12-19): career2.successfactors.eu/career?career_ns=job_listing&... with applyButton_top/_bottom
+    body = ("<body><h1>Career Opportunities: Data Lab Intern (6505)</h1><button id='applyButton_top' "
+            "onclick='return false;'>Apply</button><p>At Corbion ...</p></body>")
+    page.route("https://career2.sfmock.example/**", lambda route: route.fulfill(status=200, content_type="text/html",
+                                                                               body=body))
+    url = "https://career2.sfmock.example/career?career_ns=job_listing&company=corbion&career_job_req_id=6505"
+    page.goto(url)
+    original = sf.is_sf_host
+    sf.is_sf_host = lambda u: True  # type: ignore[assignment]  # the mock host stands for successfactors.eu
+    try:
+        assert sf._stage(page) == "posting"
+        page.goto(url.replace("career_ns=job_listing", "career_ns=job_application"))
+        assert sf._stage(page) == "unknown"
+    finally:
+        sf.is_sf_host = original  # type: ignore[assignment]

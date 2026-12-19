@@ -724,16 +724,17 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         # then (Vatsal, 2026-12-19: "only if u enter ',seattle' after the address ... a dropdown appears with the
         # zipcode"); then the bare street, then the street with city and ZIP
         tries = list(dict.fromkeys(([f"{bare}, {city}"] if city else []) + [bare] + ([f"{bare} {hint}"] if hint else [])))
-        ok, shown = False, ""
+        ok, shown, seen = False, "", []
         for words in tries:
             ok, shown = _choose_suggestion(root, field, words, bare, must_have=hint)
             if ok:
                 break
+            seen.append(shown)
         if not ok:
             field.fill(street)  # never leave the search words in the box
-            if shown.startswith("no suggestion showed"):  # a plain box: the street typed is the answer
-                return True, street, ""
-        return ok, shown if ok else a.value, "" if ok else shown
+            if all(s.startswith("no suggestion showed") for s in seen):  # a plain box: the street typed is the answer
+                return True, street, "typed; " + " / ".join(seen)
+        return ok, shown if ok else a.value, "" if ok else " / ".join(seen)
     if a.key == "location_city" and (field.get_attribute("aria-autocomplete") == "list"
                                      or field.get_attribute("role") == "combobox"):
         # a place search that wants one of its suggestions picked (Rippling's Location, 2026-11-18)

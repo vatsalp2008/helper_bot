@@ -2138,3 +2138,13 @@ def test_a_workday_salary_box_gets_the_number() -> None:  # Copart, 2026-12-19: 
     wd = FormQuestion(**{**box.model_dump(), "field_name": "workday:ded8cb16da7310017a52dbdc6c020009"})
     assert one(wd, profile=profile).value == "80000"
     assert one(q("What is your desired compensation?", "text"), profile=profile).value != "80000"
+
+
+def test_a_zip_extension_box_gets_only_the_plus_four() -> None:  # CORSAIR's Oracle, 2026-12-19: it got the 5-digit ZIP
+    extension = one(q("Postal Code Extension", "text", required=False, name="generic:longPostalCode"))
+    assert extension.value is None
+    assert one(q("ZIP+4", "text", required=False)).value is None
+    assert one(q("Postal Code", "text")).value == PROFILE.tier1.address.postal_code
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier1.address.postal_code = "12345-6789"
+    assert one(q("Postal Code Extension", "text", required=False), profile=profile).value == "6789"

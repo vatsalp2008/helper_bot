@@ -1941,6 +1941,11 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value(t1.address.state, "profile address", aliases=(name,),
                      candidates=(name, t1.address.state) if name else ())
     if key == "address_zip":
+        if re.search(r"(?i)\b(extension|ext\.?|plus\s*4|\+\s*4)\s*$|\b(zip|postal)\s*(code\s*)?(extension|\+\s*4)\b",
+                     q.label):
+            # the ZIP+4's last four digits: CORSAIR's Oracle "Postal Code Extension" got the 5-digit ZIP (2026-12-19)
+            plus4 = re.search(r"-\s*(\d{4})\s*$", t1.address.postal_code or "")
+            return Value(plus4.group(1), "profile address") if plus4 else Value(None, "", note="no ZIP+4 extension")
         return Value(t1.address.postal_code, "profile address", searched=searched_place(key, q, t1.address))
     if key == "address_country":
         us = _norm(t1.address.country or "") in ("united states", "united states of america", "usa", "us")
