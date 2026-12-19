@@ -97,6 +97,9 @@ _ALERT_SUBJECT = re.compile(r"job alert|new jobs\b|new job\(s\)|jobs? (that )?ma
 # Subjects that are about an application even when no company is recognized.
 _JOB_WORDS = re.compile(r"application|applying|applied|candida|interview|assessment|coding challenge|"
                         r"your interest|next steps?|offer letter|hackerrank|codesignal", re.I)
+# a person's email from a company he applied to counts when its subject is about hiring (Nintendo, 2026-12-17)
+_HIRING_SUBJECT = re.compile(r"(?i)\bresume\b|\bcv\b|\bposition\b|\brole\b|\bintern(ship)?\b|opportunit|"
+                             r"\bphone (screen|call)\b|\bcall\b|\bschedul|\bavailability\b|\bchat\b|\bconnect\b")
 # A company's own mail counts when it comes from hiring: "Acme Recruiting", careers@, talent@, university@...
 _RECRUITING = re.compile(r"career|recruit|talent|hiring|\bjobs?\b|universit|campus|\bhr\b|people|staffing|acquisition",
                          re.I)
@@ -393,7 +396,12 @@ def relevant(mail: Mail, index: dict[str, list[sqlite3.Row]]) -> tuple[str, set[
     job = bool(_JOB_WORDS.search(mail.subject))
     from_companies = companies_in(mail.sender_name, index, labels) | platform_employers(mail, index)
     recruiting = bool(_RECRUITING.search(f"{mail.sender_name} {mail.sender_addr.partition('@')[0]}"))
-    if not (ats or job or (from_companies and recruiting)):
+    # a recruiter writing from her own address at a company he applied to: Nintendo's "Your resume" from
+    # <first.last>@ntd.nintendo.com asked to schedule a call (2026-12-17) and was counted as not about jobs
+    personal = bool(from_companies) and bool(_HIRING_SUBJECT.search(mail.subject)) \
+        and not re.search(r"(?i)no-?reply|notification|alert|account|security|order|newsletter|marketing",
+                          mail.sender_addr.partition("@")[0])
+    if not (ats or job or (from_companies and recruiting) or personal):
         return "no", set()
     if _CODE_WORDS.search(mail.subject):
         return "code", set()

@@ -421,3 +421,16 @@ def test_an_application_verify_email_reaches_claude_with_its_code_hidden() -> No
     assert "4821" not in hidden and "[code hidden]" in hidden and "Verify My Application" in hidden
     assert "4821" not in inbox.hide_codes("Your verification code is 4821.")
     assert inbox.hide_codes("Requisition R-114845 Data Engineer I") == "Requisition R-114845 Data Engineer I"
+
+
+def test_a_recruiters_own_email_about_hiring_reaches_claude(repo: Path) -> None:
+    # Nintendo (2026-12-17): "Your resume" from a recruiter's own address at the company asked to schedule a call, and
+    # was counted as not about jobs; the company's order and security mail still stays out
+    paths, cfg, ids = _setup(repo)
+    source = FakeSource([
+        _mail("Jane Doe <jane.doe@acme.com>", "Your resume", "I'd like to schedule a short call.", mid="<call@acme>"),
+        _mail("Acme <orders@acme.com>", "Your order has shipped", "Tracking inside.", mid="<order@acme>"),
+        _mail("Acme Security <security@acme.com>", "New sign-in to your account", "Was this you?", mid="<sec@acme>"),
+    ])
+    inp = read_json(run_dir(paths, _start(paths, cfg, source)) / inbox.INPUT)
+    assert {e["message_id"] for e in inp["emails"]} == {"<call@acme>"}
