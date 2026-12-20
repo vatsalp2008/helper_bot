@@ -604,7 +604,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("eeo_gender", r"\bgender\b|^\s*sex\s*\??\s*$", 0.9),
     ("eeo_veteran", r"\bveteran\b", 0.9),
     ("eeo_disability", r"\bdisabilit", 0.9),
-    ("eeo_other", r"\bpronoun|\bsexual orientation\b|\blgbt|\btransgender\b", 0.95),
+    # "Which sexual orientations do you most identify with?" (Netflix, 2026-12-20)
+    ("eeo_other", r"\bpronoun|\bsexual orientations?\b|\blgbt|\btransgender\b", 0.95),
     ("work_location", r"\bwhich (\w+ )?(office|hub|location|city)\b|\b(prefer|preference)\w*\b.*\b(location|office|hub|site"
                       r"|city)\b|\bwork (location|arrangement)\b", 0.95),
     ("address_zip", r"\bzip\b|\bpostal\b", 0.9),
@@ -810,6 +811,11 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
         if key in ("full_name", "first_name", "last_name", "preferred_first_name") and re.search(
                 r"(?i)\b(employee|referr\w*|recruiter|relative|supervisor|manager)'s\b|\b(referr\w*|referring)\b", text):
             continue  # someone else's name is never his (Xometry's referrer box, 2026-12-04; Built's, 2026-12-07)
+        if key in ("full_name", "first_name", "last_name", "preferred_first_name") and re.search(
+                r"(?i)degree|education|school|institution|employer|organi[sz]ation|company|position|certificat",
+                q.field_name or ""):
+            continue  # TalentLink's degree box is "Name (Required)" under Degree Information, named
+            # education_history_..._degree_name: it got his name (Spectrum Brands, 2026-12-20)
         if key in ("email", "phone") and re.search(
                 r"(?i)\b(supervisor|manager|reference|referee|emergency contact)'?s?\b", text):
             continue  # "Supervisor Name, Title, Email and Phone Number" is someone else's (Medical Associates, 2026-12-18)
@@ -1867,8 +1873,10 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         # Some forms split "not a veteran" from "a veteran, just not a protected one"; "Not a protected veteran"
         # takes the first, never an option that says you are a veteran.
         negative = re.match(r"\s*(i am )?not\b", eeo.veteran_status or "", re.I)
+        # "I am neither a protected or non-protected US veteran" is the never-served choice (Netflix, 2026-12-20)
         return Value(eeo.veteran_status, "profile eeo.veteran_status", confidence=eeo_conf,
-                     aliases=("not a protected veteran", "not a veteran", "i am not"),
+                     aliases=("not a protected veteran", "not a veteran", "i am not")
+                     + (("i am neither a protected", "neither a protected or non-protected") if negative else ()),
                      candidates=("I am not a veteran", "I am not a protected veteran", eeo.veteran_status or "")
                      if negative else ())
     if key == "eeo_disability":

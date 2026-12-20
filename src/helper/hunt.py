@@ -49,24 +49,36 @@ PLACEHOLDER_COMPANIES = ("", "?", "unknown")
 
 
 def named_job(paths: Paths, cfg: Any, job: Any, url: str, company: Optional[str] = None) -> Any:
-    """The job with its employer named: `--company` when given, else the list's company when the posting page named
-    none (UKG boards without a footer link came out "Unknown" and would have put that in the letter; Werner, AFL,
-    Encore, 2026-11-20)."""
-    if company:
-        return job.model_copy(update={"company": company})
-    if (job.company or "").strip().lower() not in PLACEHOLDER_COMPANIES:
-        return job
-    listed = _listed_company(paths, cfg, url)
-    return job.model_copy(update={"company": listed}) if listed else job
+    """The job with its employer and role named: `--company` when given, else the list's company when the posting
+    page named none (UKG boards without a footer link came out "Unknown" and would have put that in the letter; Werner,
+    AFL, Encore, 2026-11-20), and the list's title when the page's was only "Jobs" (TalentLink, 2026-12-20)."""
+    from .adapters.generic import PLACEHOLDER_TITLE
+
+    update: dict[str, str] = {"company": company} if company else {}
+    no_company = not company and (job.company or "").strip().lower() in PLACEHOLDER_COMPANIES
+    no_title = not (job.role_title or "").strip() or bool(PLACEHOLDER_TITLE.match(job.role_title or ""))
+    if no_company or no_title:
+        listed = _listed(paths, cfg, url) or {}
+        if no_company and listed.get("company"):
+            update["company"] = listed["company"]
+        if no_title and listed.get("title"):
+            update["role_title"] = listed["title"]
+    return job.model_copy(update=update) if update else job
 
 
 @_quiet
-def _listed_company(paths: Paths, cfg: Any, url: str) -> Optional[str]:
+def _listed(paths: Paths, cfg: Any, url: str) -> Optional[dict[str, str]]:
+    """The list's company and title for this link, leaving out placeholders."""
+    from .adapters.generic import PLACEHOLDER_TITLE
+
     conn = _open(paths, cfg)
     try:
         row = queue.find(conn, url)
-        name = (row["company"] or "").strip() if row is not None else ""
-        return name if name.lower() not in PLACEHOLDER_COMPANIES else None
+        if row is None:
+            return None
+        name, title = (row["company"] or "").strip(), (row["title"] or "").strip()
+        return {"company": name if name.lower() not in PLACEHOLDER_COMPANIES else "",
+                "title": title if not PLACEHOLDER_TITLE.match(title) else ""}
     finally:
         conn.close()
 

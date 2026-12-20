@@ -1900,6 +1900,11 @@ def test_a_referring_employees_name_is_never_his_own() -> None:  # Xometry, 2026
     # his own name boxes still are
     assert key_for(q("First and Last Name", "text"))[0] == "full_name"
     assert key_for(q("Full Name", "text"))[0] == "full_name"
+    # TalentLink's "Name (Required)" under Degree Information is the degree's name (Spectrum Brands, 2026-12-20)
+    degree = q("Name", "text", name="education_history_school_or_institution_degree_degree_name")
+    assert key_for(degree)[0] != "full_name"
+    assert key_for(q("Name", "text", name="employment_history_employer_organization_name"))[0] != "full_name"
+    assert key_for(q("Name", "text", name="applicant_name"))[0] == "full_name"
 
 
 def test_pay_per_degree_level_and_the_box_under_how_did_you_hear() -> None:  # TerraPower, Tanium, 2026-12-04
@@ -1937,6 +1942,19 @@ def test_a_bare_choose_one_naming_veteran_statuses_is_the_veteran_question() -> 
     vet = one(q("Choose One", "radio", choices), profile=profile)
     assert (vet.key, vet.value) == ("eeo_veteran", "I AM NOT A PROTECTED VETERAN")
     assert one(q("Choose One", "radio", ["Red", "Blue"])).key is None  # any other bare pick stays unknown
+
+
+def test_netflix_self_id_wording() -> None:  # 2026-12-20: both went to Claude
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.eeo.veteran_status = "Not a protected veteran"
+    vet = one(q("Are you a US veteran, and if so, do you belong to any of the categories of protected statuses listed "
+                "here?", "select", ["I AM A US VETERAN IN A NON-PROTECTED STATUS", "I AM A US VETERAN IN A PROTECTED "
+                "STATUS", "I AM NEITHER A PROTECTED OR NON-PROTECTED US VETERAN", "I CHOOSE NOT TO DISCLOSE"]),
+              profile=profile)
+    assert (vet.key, vet.value) == ("eeo_veteran", "I AM NEITHER A PROTECTED OR NON-PROTECTED US VETERAN")
+    orientation = one(q("Which sexual orientations do you most identify with? Please select all that apply.",
+                        "multi_select", ["Asexual", "Bisexual", "Heterosexual", "I choose not to disclose", "Queer"]))
+    assert (orientation.key, orientation.value) == ("eeo_other", "I choose not to disclose")
 
 
 def test_geico_and_cisco_questions() -> None:  # 2026-12-08

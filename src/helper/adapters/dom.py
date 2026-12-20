@@ -613,6 +613,13 @@ def wait_for_upload(root: Any, name: str, timeout_ms: int = UPLOAD_WAIT_MS) -> b
         return False
 
 
+def _holds_file(box: Any) -> bool:
+    try:
+        return bool(box.evaluate("e => !!(e.files && e.files.length)"))
+    except Exception:
+        return True  # can't tell: the earlier behavior (count it as taken) stands
+
+
 UPLOAD_FINISH_MS = 60000
 # Ashby shows the file's name at once, beside a spinner (svg.loadingSvg) and a greyed-out Replace button, until the file
 # is up: Submit clicked meanwhile sent nothing, and the form sat there unsent (CodeRabbit and Austin Sensing, 2026-12-07)
@@ -636,7 +643,10 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         if _choose_through_trigger(root, box, upload):
             return True, upload.name, ""
         box.set_input_files(str(upload))
-        wait_for_upload(root, upload.name)
+        if not wait_for_upload(root, upload.name) and not _holds_file(box):
+            # the page never showed the file and its box let it go: Netflix's resume box ignored it, and helper
+            # counted the resume as uploaded until the form refused the submit (2026-12-20)
+            return False, upload.name, "the page didn't take the file (it never showed its name)"
         if not upload_finished(root):
             return False, upload.name, "the upload didn't finish"
         return True, upload.name, ""

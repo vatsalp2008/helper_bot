@@ -123,6 +123,7 @@ REUSED_AFTER_DAYS = 180  # a Greenhouse posting first published this long ago an
 WORKDAY_TERMS = ("intern", "new grad", "early career", "entry level", "university")  # ~5 searches a company site
 SMARTRECRUITERS_TERMS = ("intern", "graduate", "entry", "associate")
 YOU_APPLY = {"smartrecruiters", "taleo", "ukg",  # helper never fills these (rule 8): `helper assist`
+             "adp",  # ADP's page form is its talent community sign-up, not the application (2026-12-20)
              "lever"}  # Lever's bot check rejects submits from helper's window (TRI, Quest; Vatsal, 2026-11-17)
 
 
@@ -275,9 +276,15 @@ def wanted(title: str, location: str, url: str = "") -> bool:
         return False
     if not (EARLY.search(title) and FIELD.search(title)):
         return False
-    if location and NOT_US.search(location) and not re.search(r"(?i)united states|\bUSA\b|\bUS\b", location):
+    # a list of places is in the U.S. when one of them is: Proofpoint's "Draper, UT; Toronto, Canada; Pittsburgh, PA"
+    # was dropped for its Toronto (2026-12-07)
+    return not location or any(_us_place(part) for part in re.split(r"\s*;\s*|\s+\|\s+", location) if part.strip())
+
+
+def _us_place(location: str) -> bool:
+    if NOT_US.search(location) and not re.search(r"(?i)united states|\bUSA\b|\bUS\b", location):
         return False
-    return not location or bool(US.search(location))
+    return bool(US.search(location))
 
 
 def _ts(value: Any) -> Optional[datetime]:
@@ -483,8 +490,19 @@ def _age_days(cell: str, today: date) -> Optional[int]:
     return None
 
 
+# A list that dates rows by the employer's posting day ("Dec 18") adds many of them a day or two later: Unanet,
+# Tepa, Teleflex and Sephora appeared dated Dec 18 after the Dec 19 searches, so "0 or 1 days old" never saw them
+# (2026-12-20). Rows up to 3 days old are read; ones an earlier search saw are known and dropped by dedupe.
+MD_DATED_MAX_AGE_DAYS = 3
+
+
+def _is_dated(cell: str) -> bool:
+    return not re.fullmatch(r"\d+\s*(?:mo|d|h|m|w)", _md_plain(cell).lower())
+
+
 def parse_md_list(text: str, source: str, today: Optional[date] = None) -> tuple[list[Found], list[str]]:
-    """A markdown table list: rows aged 0 or 1 days, and every Apply link (to learn feeds), as parse_list does."""
+    """A markdown table list: rows aged 0 or 1 days (3 when dated), and every Apply link (to learn feeds), as
+    parse_list does."""
     today = today or datetime.now(timezone.utc).date()
     found, links = [], []
     cols: dict[str, int] = {}
@@ -521,7 +539,7 @@ def parse_md_list(text: str, source: str, today: Optional[date] = None) -> tuple
         if name and name != "↳":
             company = name
         age = _age_days(cell("age"), today)
-        if age is None or age > 1:
+        if age is None or age > (MD_DATED_MAX_AGE_DAYS if _is_dated(cell("age")) else 1):
             continue
         title = _TITLE_MARKS.sub("", _md_plain(cell("title"))).strip()
         posted = today - timedelta(days=age)
@@ -738,6 +756,13 @@ def real_company(page: Optional[str], listed: str) -> str:
     return listed
 
 
+def real_title(page: Optional[str], listed: str) -> str:
+    """The page's role title, unless it gave none: TalentLink's page title is "Jobs" (Spectrum Brands, 2026-12-20)."""
+    from .adapters.generic import PLACEHOLDER_TITLE
+
+    return page if page and page.strip() and not PLACEHOLDER_TITLE.match(page) else listed
+
+
 def check_all(paths: Paths, cfg: Any, found: list[Found], limit: int = 100) -> None:
     """The same checks as `helper apply --dry-run`, for up to `limit` postings; the real company, title and location
     replace what the feed showed."""
@@ -767,7 +792,7 @@ def check_all(paths: Paths, cfg: Any, found: list[Found], limit: int = 100) -> N
         keywords = extract_keywords(job.description_text, ctx.master, ctx.vocab, ctx.project_sets, ctx.families)
         e = check_eligibility(job, cfg, caps=caps, applications=applications, profile=profile, keywords=keywords)
         f.company = real_company(job.company, f.company)
-        f.title = job.role_title or f.title
+        f.title = real_title(job.role_title, f.title)
         f.location = job.location or f.location
         f.eligibility = {"recommendation": e.recommendation, "grad_date": e.grad_date,
                          "blockers": [x.message for x in e.flags if x.level == "blocker"],

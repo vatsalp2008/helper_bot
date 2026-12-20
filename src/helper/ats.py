@@ -20,6 +20,7 @@ _HOSTS: list[tuple[str, str]] = [
     ("rippling", r"(^|\.)rippling\.com$"),
     ("jazzhr", r"(^|\.)applytojob\.com$"),
     ("ukg", r"(^|\.)ultipro\.com$|(^|\.)ukg\.net$"),
+    ("adp", r"(^|\.)workforcenow\.adp\.com$|^myjobs\.adp\.com$"),
     ("bamboohr", r"(^|\.)bamboohr\.com$"),
     ("jobvite", r"(^|\.)jobvite\.com$"),
     ("avature", r"(^|\.)avature\.net$"),
@@ -69,7 +70,10 @@ def job_id_from_url(url: Optional[str]) -> Optional[str]:
     return None
 
 
-_ID_QUERY_KEYS = {"token", "gh_jid", "jobid", "job_id", "jid", "id", "req", "reqid", "requisitionid"}
+# Taleo's jobdetail.ftl?job=54700 and classic SuccessFactors' career?company=teleflex&career_job_req_id=14912 name the job
+# only in the query: without these keys every posting on one site read as one link (Chicago Transit's four, 2026-12-20)
+_ID_QUERY_KEYS = {"token", "gh_jid", "jobid", "job_id", "jid", "id", "req", "reqid", "requisitionid", "job",
+                  "career_job_req_id", "company"}
 
 
 def normalize_url(url: Optional[str]) -> Optional[str]:

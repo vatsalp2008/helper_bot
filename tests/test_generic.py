@@ -39,6 +39,13 @@ def test_which_adapter_takes_a_link() -> None:
     with pytest.raises(NeedsUser, match="helper doesn't fill UKG"):
         adapter_for(ukg)
     assert adapter_for(ukg, purpose="resume") is generic
+    # ADP's job page shows its talent community sign-up, not the application: resume-only (2026-12-20)
+    adp = ("https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html"
+           "?cid=00000000-0000-4000-8000-000000000000&jobId=500001")
+    with pytest.raises(NeedsUser, match="Talent Community") as stop:
+        adapter_for(adp)
+    assert "helper doesn't fill ADP Workforce Now" in str(stop.value) and "rule 8" not in str(stop.value)
+    assert adapter_for(adp, purpose="resume") is generic
 
 
 def test_known_systems_behind_a_company_page_are_found() -> None:
@@ -940,6 +947,34 @@ def test_the_live_form_s_empty_required_fields_and_a_covering_cookie_banner(brow
     page.close()
 
 
+def test_an_upload_box_s_format_hint_isn_t_a_file_and_an_ignored_upload_fails(browser: Any, tmp_path: Path,
+                                                                               monkeypatch: Any) -> None:
+    """Netflix's Eightfold form (2026-12-20): the resume box ignored the file helper set, its hint ".pdf, .doc,
+    .docx, .txt" read as an uploaded file's name, and auto-submit clicked a form that answered "cannot be left blank"."""
+    import functools
+
+    from helper.adapters import dom
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content('<form><div id="cvbox"><label>Upload your resume/CV *</label><div>Drag &amp; drop file</div>'
+                     '<div>.pdf, .doc, .docx, .txt</div><input type="file" required style="display:none" '
+                     'onchange="this.value=\'\'"><button type="button">Select file</button></div></form>')
+    assert generic.empty_required(page.main_frame) == ["Upload your resume/CV"]
+    answer = PlannedAnswer(field="generic:cv", label="Upload your resume/CV", type="file", required=True, kind="file",
+                           key="resume", value=None, confidence=1.0, source="resume")
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    monkeypatch.setattr(dom, "wait_for_upload", functools.partial(dom.wait_for_upload, timeout_ms=500))
+    ok, _, detail = dom._fill_one(page.main_frame, page.locator("#cvbox"), answer, pdf, None, str)
+    assert not ok and "didn't take the file" in detail
+    # a page that shows the uploaded file's name has it
+    page.evaluate("() => { const d = document.createElement('div'); d.textContent = 'AlexExample_Resume.pdf';"
+                  " document.querySelector('#cvbox').appendChild(d); }")
+    assert generic.empty_required(page.main_frame) == []
+    page.close()
+
+
 def test_a_cookie_banner_drawn_with_the_form_is_declined_before_its_dropdowns_are_read(browser: Any) -> None:
     """Workable draws its form and its cookie notice after the page loads, so the first decline found nothing and
     the notice's backdrop blocked the clicks that open the dropdowns: "Notice Period" was read with no choices
@@ -1610,6 +1645,31 @@ def test_a_breezy_link_to_its_form_reads_the_posting_and_skips_the_honeypot(brow
     page.close()
 
 
+def test_a_talentlink_posting_follows_apply_for_requisition_to_its_form(browser: Any) -> None:  # Spectrum Brands
+    # 2026-12-20: the posting's only way on is "Apply for requisition", a link to apply5.lumessetalentlink.com's
+    # form; it wasn't taken for an Apply link, so the fill found no form and filled nothing
+    posting = ('<html><head><title>Jobs</title></head><body><div><div>US20269</div>'
+               + "<p>We are seeking an AI and automation intern to build prototypes in Python.</p>" * 8
+               + '<a href="https://apply5.lumessetalentlink.com/apply-app/pages/application-form?jobId=Q7-1" '
+                 'target="_blank">Apply for requisition</a></div></body></html>')
+    form = ('<html><body><form><div><label for="fn">Legal First Name (Required)</label><input id="fn" name="first_name">'
+            '</div><div><label for="ln">Legal Last Name (Required)</label><input id="ln" name="last_name"></div>'
+            '<div><label for="em">Email (Required)</label><input id="em" name="email" type="email"></div>'
+            '</form><input type="submit" value="Submit"></body></html>')
+    page = browser.new_page()
+    page.context.route("https://emea5-foc.lumessetalentlink.com/**", lambda route: route.fulfill(  # the new tab too
+        status=200, content_type="text/html", body=posting))
+    page.context.route("https://apply5.lumessetalentlink.com/**", lambda route: route.fulfill(
+        status=200, content_type="text/html", body=form))
+    page.goto("https://emea5-foc.lumessetalentlink.com/syndicated/lay/jsoutputinitrapido.cfm?ID=Q7&nPostingTargetID=1")
+    scan = generic.scan_page(page)
+    assert scan.apply_url == "https://apply5.lumessetalentlink.com/apply-app/pages/application-form?jobId=Q7-1"
+    assert [q.label for q in scan.questions] == ["Legal First Name", "Legal Last Name", "Email"]
+    page.goto("https://emea5-foc.lumessetalentlink.com/syndicated/lay/jsoutputinitrapido.cfm?ID=Q7&nPostingTargetID=1")
+    assert generic.find_form(page, timeout_ms=1000) is not None and "apply5." in page.url
+    page.close()
+
+
 def test_fetching_a_breezy_form_link_reads_its_posting_page() -> None:
     asked: list[str] = []
 
@@ -1670,3 +1730,36 @@ def test_a_classic_successfactors_posting_names_its_company_and_role() -> None: 
     assert sf_classic_title(url, "Data Lab Intern", "Corbion N.V.", "")[1] == "Corbion N.V."
     assert paycor_employer("Careers | Atlas Oil") == "Atlas Oil"
     assert paycor_employer("AI Projects Intern") == ""
+
+
+def test_a_talentlink_page_names_no_employer_or_role(browser: Any) -> None:  # Spectrum Brands, 2026-12-20
+    # its title is "Jobs" and its host "emea5-foc": read as company "Emea5 Foc", role "Jobs"; the list's names stand
+    from helper.find import real_title
+
+    body = ('<html><head><title>Jobs</title></head><body><main><div>Jobs</div><div>US20269</div>'
+            + "<p>Acme's Enabling Functions help power the business. We are seeking an AI intern.</p>" * 8
+            + "</main></body></html>")
+    page = browser.new_page()
+    page.route("https://emea5-foc.lumessetalentlink.com/**", lambda route: route.fulfill(
+        status=200, content_type="text/html", body=body))
+    page.goto("https://emea5-foc.lumessetalentlink.com/syndicated/lay/jsoutputinitrapido.cfm?ID=Q7BF&nPostingTargetID=1")
+    title, company, _ = generic.read_posting(page)
+    assert (title, company) == ("", "")
+    page.close()
+    assert real_title("Unknown role", "AI & Automation Development Intern") == "AI & Automation Development Intern"
+    assert real_title("Jobs", "Data Intern") == "Data Intern"
+    assert real_title("Software Engineer Intern", "SWE Intern") == "Software Engineer Intern"
+
+
+def test_an_adp_posting_reads_its_role_from_the_job_header() -> None:  # Milwaukee Bucks, 2026-12-19
+    from helper.adapters.generic import adp_title
+
+    text = ("Join Our Talent Community\nIf you are unable to complete this application due to a disability, contact "
+            "this employer to ask for an accommodation or an alternative application process.\nPlatform Developer "
+            "Intern\nIntern\nService Worker\nSpringfield, WI, US\n2 days ago\nRequisition ID: 1798\nApply\n"
+            "Job Title: Platform Developer Intern (Summer)\nSummary: build the team's web apps.")
+    assert adp_title("Career Center | Recruitment", text) == "Platform Developer Intern"
+    # no header: the description's own "Job Title:" line; a real page title stays
+    assert adp_title("Career Center | Recruitment", text.replace("Requisition ID", "Req")) == \
+        "Platform Developer Intern (Summer)"
+    assert adp_title("Data Analyst Intern", text) == "Data Analyst Intern"

@@ -36,6 +36,10 @@ def test_only_early_career_tech_roles_in_the_us() -> None:
     assert not wanted("Software Engineer Intern", "Toronto, ON, Canada")
     assert not wanted("Software Engineer (Platform Team)", "Palo Alto, CA")  # not early career
     assert wanted("Software Engineer Intern", "Toronto, Canada; New York, NY, United States")
+    # a list of places with a U.S. one in it (Proofpoint, 2026-12-07); a list of places abroad stays out
+    assert wanted("Software Engineer Intern", "Draper, UT; Toronto, Canada; Pittsburgh, PA")
+    assert wanted("Software Engineer Intern", "London, UK | Austin, TX")
+    assert not wanted("Software Engineer Intern", "Toronto, Canada; Vancouver, BC")
 
 
 def test_a_state_written_out_is_in_the_us() -> None:  # Garmin, 2026-11-22: "Salem, Oregon" read as outside the U.S.
@@ -260,6 +264,22 @@ def test_dedupe_keeps_new_postings_behind_a_page_address_every_job_shares() -> N
     assert dedupe([moved], known_urls={"https://job-boards.greenhouse.io/acme/jobs/4606014005"}, known_ids=set()) == []
 
 
+def test_dedupe_keeps_jobs_named_only_in_a_taleo_or_classic_successfactors_query() -> None:  # Chicago Transit, 2026-12-20
+    taleo = [Found(url=f"https://chicagotransit.taleo.net/careersection/jobdetail.ftl?job={n}",
+                   company="Chicago Transit Authority", title=t, location="Chicago, IL", ats="taleo", source="list: x")
+             for n, t in (("54700", "Transit Data Analyst Intern"), ("54633", "Safety Computer Asset/Data Analysis Intern"),
+                          ("54689", "Safety Data Analyst Intern"), ("54702", "Project and Data Analytics Intern"))]
+    assert [f.url for f in dedupe(taleo, known_urls=set(), known_ids=set())] == [f.url for f in taleo]
+    assert dedupe(taleo[:1], known_urls={taleo[0].url}, known_ids=set()) == []
+    sf = "https://career8.successfactors.com/career?career_ns=job_listing&company={}&career_job_req_id={}"
+    known = {sf.format("teleflex", "14912")}
+    new = [Found(url=sf.format("teleflex", "14913"), company="Teleflex", title="Data Intern", location="NC",
+                 ats="successfactors", source="list: x"),
+           Found(url=sf.format("acme", "14912"), company="Acme", title="SWE Intern", location="NC",
+                 ats="successfactors", source="list: x")]
+    assert [f.url for f in dedupe(new, known_urls=known, known_ids=set())] == [f.url for f in new]
+
+
 def test_noise_from_the_first_live_run_is_filtered() -> None:  # 2026-11-16
     assert not wanted("Water Resources Engineer – Entry Level (Hybrid)", "Minneapolis, MN")
     assert not wanted("Associate Scientist, Combination Product Characterization", "USA - New Jersey - Rahway")
@@ -312,7 +332,9 @@ VANSH = ("| Company | Role | Location | Application/Link | Date Posted |\n| --- 
          f'| **Gamma** | Software Engineer, New Grad 🇺🇸 | Remote | <a href="https://go.vansh.nyc/24A?s=A"><img src="a.png" '
          f'width="118" alt="Apply"></a> | {_md_date(0)} |\n'
          f'| **Delta** | Data Engineer | Austin, TX | <a href="https://go.vansh.nyc/24B?s=A"><img src="a.png" width="118" '
-         f'alt="Apply"></a> | {_md_date(5)} |\n')
+         f'alt="Apply"></a> | {_md_date(5)} |\n'
+         f'| **Epsilon** | ML Intern | Austin, TX | <a href="https://go.vansh.nyc/24C?s=A"><img src="a.png" width="118" '
+         f'alt="Apply"></a> | {_md_date(3)} |\n')
 
 
 def test_markdown_lists_give_fresh_rows_and_teach_feeds() -> None:  # speedyapply and vanshb03, Vatsal 2026-12-17
@@ -324,9 +346,11 @@ def test_markdown_lists_give_fresh_rows_and_teach_feeds() -> None:  # speedyappl
     assert found[0].posted_at == (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
     assert "https://jobs.ashbyhq.com/beta/1b2c3d4e-0000-4000-8000-000000000001" in links  # a 9-day-old row teaches Beta
     found, links = parse_md_list(VANSH, "list: vanshb03/New-Grad-2027")
+    # a dated row added late (3 days back) is still read; a 5-day-old one only teaches its feed (2026-12-20)
     assert [(f.company, f.title, f.url) for f in found] == [
-        ("Gamma", "Software Engineer, New Grad", "https://go.vansh.nyc/24A?s=A")]  # looked up later
-    assert links == ["https://go.vansh.nyc/24A?s=A", "https://go.vansh.nyc/24B?s=A"]
+        ("Gamma", "Software Engineer, New Grad", "https://go.vansh.nyc/24A?s=A"),  # looked up later
+        ("Epsilon", "ML Intern", "https://go.vansh.nyc/24C?s=A")]
+    assert links == ["https://go.vansh.nyc/24A?s=A", "https://go.vansh.nyc/24B?s=A", "https://go.vansh.nyc/24C?s=A"]
 
 
 def test_short_links_are_looked_up_once_and_kept() -> None:
@@ -336,7 +360,8 @@ def test_short_links_are_looked_up_once_and_kept() -> None:
     learned: dict[str, dict[str, dict[str, str]]] = {"short_links": {}}
     asked: list[str] = []
     targets = {"https://go.vansh.nyc/24A?s=A": "https://job-boards.greenhouse.io/gamma/jobs/9?utm_source=v",
-               "https://go.vansh.nyc/24B?s=A": "https://jobs.lever.co/delta/0b1c2d3e-1111-4111-8111-000000000002"}
+               "https://go.vansh.nyc/24B?s=A": "https://jobs.lever.co/delta/0b1c2d3e-1111-4111-8111-000000000002",
+               "https://go.vansh.nyc/24C?s=A": "https://job-boards.greenhouse.io/epsilon/jobs/11"}
 
     def locate(url: str) -> str:
         asked.append(url)
@@ -344,11 +369,13 @@ def test_short_links_are_looked_up_once_and_kept() -> None:
 
     today = datetime.now(timezone.utc).date()
     ((rows, links),) = resolve_short_links([parse_md_list(VANSH, "list: v")], learned, locate, today)
-    assert [(f.url, f.ats) for f in rows] == [("https://job-boards.greenhouse.io/gamma/jobs/9", "greenhouse")]
+    assert [(f.url, f.ats) for f in rows] == [("https://job-boards.greenhouse.io/gamma/jobs/9", "greenhouse"),
+                                              ("https://job-boards.greenhouse.io/epsilon/jobs/11", "greenhouse")]
     assert links == ["https://job-boards.greenhouse.io/gamma/jobs/9",
-                     "https://jobs.lever.co/delta/0b1c2d3e-1111-4111-8111-000000000002"]
+                     "https://jobs.lever.co/delta/0b1c2d3e-1111-4111-8111-000000000002",
+                     "https://job-boards.greenhouse.io/epsilon/jobs/11"]
     ((rows, _),) = resolve_short_links([parse_md_list(VANSH, "list: v")], learned, locate, today)
-    assert len(asked) == 2 and rows[0].url == "https://job-boards.greenhouse.io/gamma/jobs/9"  # the second time: kept
+    assert len(asked) == 3 and rows[0].url == "https://job-boards.greenhouse.io/gamma/jobs/9"  # the second time: kept
     # at most `cap` new ones per search, today's rows first; a fresh row not looked up yet waits for the next search
     learned = {"short_links": {}}
     ((rows, links),) = resolve_short_links([parse_md_list(VANSH, "list: v")], learned, locate, today, cap=0)

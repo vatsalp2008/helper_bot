@@ -1833,3 +1833,12 @@ synonyms:
       - "already approved: AI Validation, Model Validation, Scenario Analysis"
     approved: true
     note: Added 2026-12-19 for Accenture's AI/ML Computational Scientist - Advanced Degree Intern - NAELFY27, R00382863 ("one to three years of experience in AI agent security, safely evaluation, adversarial testing and attack simulation"). Adversarial scenario testing of his own perception models in simulation; no LLM red-teaming, prompt-injection testing or attack simulation is claimed.
+
+  - term: HTML5
+    evidence:
+      - "master Skills section: HTML (Frontend Development), a confirmed hands-on skill (Vatsal, 2026-12-03)"
+      - "nutritrack: responsive food tracking web app with a glassmorphism UI, real-time nutritional dashboard, category filtering and micro-interactions"
+      - "pnwer: designed and built a live public-data web platform end to end, with an interactive map dashboard and 360 fact sheets"
+      - "already approved: Web Development, Web Application Development, Web UI Design"
+    approved: true
+    note: Added 2026-12-20 for the Milwaukee Bucks' Digital Platforms Developer Intern, Requisition ID 1798 ("Experience with HTML5, CSS and modern JavaScript frameworks"). HTML5 is the current HTML standard, the master Skills section's own HTML; nothing beyond his HTML is claimed.

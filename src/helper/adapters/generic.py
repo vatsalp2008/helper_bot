@@ -31,8 +31,9 @@ _KNOWN = re.compile(
     r"|https?://jobs\.ashbyhq\.com/[\w.%-]+/[0-9a-f-]{36}[^\s\"'<>]*"
     r"|https?://[\w-]+\.wd\d+\.myworkdayjobs\.com/[^\s\"'<>]*/job/[^\s\"'<>]+"
     r"|https?://wd\d+\.myworkdaysite\.com/[^\s\"'<>]*recruiting/[^\s\"'<>]+/job/[^\s\"'<>]+", re.I)
-# Breezy's button says "Apply To Position" (NationsBenefits, 2026-12-17)
-_APPLY_RE = re.compile(r"(?i)^\s*(apply|apply now|apply (for|to) (this )?(job|position|role)|apply here"
+# Breezy's button says "Apply To Position" (NationsBenefits, 2026-12-17); TalentLink's posting links to its form with
+# "Apply for requisition" (Spectrum Brands, 2026-12-20)
+_APPLY_RE = re.compile(r"(?i)^\s*(apply|apply now|apply (for|to) (this )?(job|position|role|requisition)|apply here"
                        r"|start (your )?application|i'?m interested)\s*$")
 _WALL_RE = re.compile(r"(?i)\b(sign in|log in|login|create (an |your )?account|register)\b")
 
@@ -458,6 +459,29 @@ def paycor_employer(page_title: str) -> str:
     return m.group(1) if m else ""
 
 
+_ADP_HEADER_SKIP = re.compile(r"(?i)^(join our talent community|if you are unable to complete this application\b)")
+
+
+# A page title that names no role: a hiring site's "Jobs" (TalentLink, 2026-12-20). find.real_title and
+# hunt.named_job keep the list's title instead.
+PLACEHOLDER_TITLE = re.compile(r"(?i)^\s*(?:jobs?|careers?|job search|search jobs|vacancies|openings|unknown role)\s*$")
+
+
+def adp_title(title: str, text: str) -> str:
+    """ADP Workforce Now's page title is the site's "Career Center | Recruitment" (its "Recruit" read as a recruiting
+    role, so the Milwaukee Bucks' Digital Platforms Developer Intern was skipped as not a fit, 2026-12-19). The role
+    is the first line of the job's header, above its "Requisition ID"; else the description's "Job Title:" line."""
+    if title.strip() and not re.search(r"(?i)\bcareer center\b|\brecruitment\b", title):
+        return title
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    header = next((lines[:i] for i, line in enumerate(lines[:15]) if re.match(r"(?i)requisition id\b", line)), [])
+    for line in header:
+        if not _ADP_HEADER_SKIP.match(line) and len(line) <= 120:
+            return line
+    m = re.search(r"(?im)^[ \t]*job title:[ \t]*(\S[^\n]*?)[ \t]*$", text)
+    return m.group(1) if m else title
+
+
 def sf_classic_title(url: str, title: str, company: str, text: str) -> tuple[str, str]:
     """A classic SuccessFactors posting (career8.successfactors.com/career?company=teleflex&career_job_req_id=14912):
     the employer is the link's company, not the host's "Career8", and the heading "Career Opportunities: Software
@@ -592,6 +616,12 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
         company = paycor_employer(data["title"]) or company
     if re.match(r"career\d*\.successfactors\.|career\d*\.sapsf\.", host):
         title, company = sf_classic_title(page.url, title, company, data["text"])
+    if host.endswith("workforcenow.adp.com"):  # ADP is the hiring site: its host and title name no employer or role
+        title, company = adp_title(title, data["text"]), ""  # the list's (or --company's) employer stands
+    if host.endswith("talentlink.com"):  # Lumesse/Saba TalentLink's host ("emea5-foc") and title ("Jobs") name no
+        company = ""  # employer or role: the list's (or --company's) stand (Spectrum Brands, 2026-12-20)
+    if PLACEHOLDER_TITLE.match(title):
+        title = ""
     company = shout_to_title(company)  # "MEYER DISTRIBUTING" on Paylocity (2026-11-30)
     if not title.strip() or " ".join(title.split()).lower() == " ".join(company.split()).lower():
         title = labelled_title(data["text"]) or title  # Avature's h1 is the employer (Synopsys, 2026-12-14)
@@ -1226,7 +1256,8 @@ b => {
     : (e.value || '').trim() !== '';
   if (els.some(has)) return true;
   if (b.querySelector('[aria-checked=true], [aria-selected=true][role=option]')) return true;
-  if (/\.(pdf|docx?|rtf|odt)\b/i.test(b.innerText || '')) return true;  // an upload shows its file's name
+  // an upload shows its file's name; the box's own hint (".pdf, .doc, .docx, .txt") names no file (Netflix, 2026-12-20)
+  if (/[\w)\]-]\.(pdf|docx?|rtf|odt)\b/i.test(b.innerText || '')) return true;
   const combo = b.getAttribute('role') === 'combobox' ? b : b.querySelector('[role=combobox]');
   const shown = combo && !combo.matches('input') ? (combo.innerText || '').trim() : '';
   return !!shown && !/^(select|choose|--|search)/i.test(shown);

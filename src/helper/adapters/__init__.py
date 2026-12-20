@@ -9,7 +9,10 @@ from ..errors import NeedsUser
 
 # SuccessFactors left this list on 2026-12-03 (Vatsal: "yes build successfactors support")
 MANUAL = {"smartrecruiters": "SmartRecruiters", "taleo": "Taleo",
-          "ukg": "UKG"}  # UKG Pro (recruiting.ultipro.com): Apply needs an account (CAS, Melaleuca, 2026-11-20)
+          "ukg": "UKG",  # UKG Pro (recruiting.ultipro.com): Apply needs an account (CAS, Melaleuca, 2026-11-20)
+          # the form on ADP's job page is its "Join Our Talent Community" sign-up, not the application, and helper
+          # doesn't know its Apply steps yet (Milwaukee Bucks, Maya Hotels, 2026-12-20)
+          "adp": "ADP Workforce Now"}
 
 
 def adapter_for(url: str, purpose: str = "apply") -> ModuleType:
@@ -52,8 +55,10 @@ def adapter_for(url: str, purpose: str = "apply") -> ModuleType:
 
 
 def manual_stop(site: str, url: str) -> NeedsUser:
-    return NeedsUser(f"helper doesn't fill {site} applications: they need an account at each company, and helper never "
-                     "creates one there (rule 8; the account exceptions cover Workday, iCIMS and SuccessFactors only). Apply in your "
-                     "own browser. "
+    why = ("the form on ADP's job page is its \"Join Our Talent Community\" sign-up, not the application, and helper "
+           "doesn't know ADP's Apply steps yet" if site == "ADP Workforce Now" else
+           "they need an account at each company, and helper never creates one there (rule 8; the account exceptions "
+           "cover Workday, iCIMS and SuccessFactors only)")
+    return NeedsUser(f"helper doesn't fill {site} applications: {why}. Apply in your own browser. "
                      f"helper still builds the tailored resume and cover letter from this posting: `helper resume {url}`. "
                      "After you apply, `helper mark <id> applied` logs it.")

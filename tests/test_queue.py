@@ -375,6 +375,7 @@ def test_a_built_lever_run_goes_to_apply_manually(repo: Path) -> None:  # Vatsal
     from helper.find import YOU_APPLY
 
     assert "lever" in YOU_APPLY and "ukg" in YOU_APPLY  # UKG: Apply needs an account (rule 8)
+    assert "adp" in YOU_APPLY  # ADP: its page form is the talent community sign-up (2026-12-20)
 
 
 def test_a_window_closed_while_a_flow_waits_shows_on_the_list(repo: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -467,6 +468,11 @@ def test_a_page_that_names_no_employer_takes_the_list_company(repo: Path) -> Non
     named = page.model_copy(update={"company": "Acuity"})
     assert hunt.named_job(paths, cfg, named, url).company == "Acuity"  # a page's own name stays
     assert hunt.named_job(paths, cfg, page, "https://example.com/not-listed").company == "Unknown"
+    # a page whose title was only "Jobs" (TalentLink, 2026-12-20) takes the list's title; a real one stays
+    untitled = page.model_copy(update={"role_title": "Unknown role"})
+    assert hunt.named_job(paths, cfg, untitled, url).role_title == "AI Intern (Summer 2027)"
+    retitled = page.model_copy(update={"role_title": "AI Engineering Intern"})
+    assert hunt.named_job(paths, cfg, retitled, url).role_title == "AI Engineering Intern"
 
 
 def test_a_site_down_for_maintenance_keeps_the_posting_for_a_later_fill(repo: Path) -> None:
