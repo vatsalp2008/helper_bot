@@ -155,6 +155,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                    r"\b(permit|allow)\b.{0,100}\b(AI|artificial intelligence)\b|"
                    r"\bprocess\w* (your|my) (personal )?(data|information)\b.{0,80}\b(AI|artificial intelligence)\b",
      0.9),
+    # "I, hereby declare that all the information contained in this form will be true to the best of my knowledge..."
+    # (Siemens' Avature, 2026-12-20): a declaration box he ticks with every application, like the acknowledgments
+    ("terms_consent", r"\bhereby (declare|certify)\b.{0,80}\binformation\b.{0,80}\b(true|accurate|correct)\b", 0.9),
     ("terms_consent", r"\b(read and accept|accept the|acknowledge (the|that)|agree to the)\b.{0,100}\b(privacy|terms|notice|"
                       r"policy|conditions)\b|\b(privacy|data protection) (notice|policy)\b.{0,60}\b(accept|acknowledge|"
                       r"agree|consent)\b|\bconfirm\b.{0,40}\b(read|agree)\b.{0,60}\b(privacy|notice|nda|"
@@ -376,8 +379,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "List those country(ies):" under "Do you hold citizenship(s) with country(ies) other than the US?" (Draper,
     # 2026-11-25): the profile's citizenship
     ("citizenship_country", r"^\W*(please )?(list|name|specify) (those|these|the|all|each|your)? ?countr(y|ies)\b", 0.9),
-    ("citizenship_country", r"^\W*nationality\W*$|\bcountry of citizenship\b|\bcitizenship country\b|\bcountry (of|where you hold) "
-                            r"citizenship\b|\bwhat is your citizenship\b|^\W*citizenship\W*$|"
+    ("citizenship_country", r"^\W*nationality\W*$|\bcountry of citizenship\b|\bcitizenship country\b|"
+                            # Siemens' Avature, 2026-12-20: "Country/Region of citizenship" went to the address's
+                            # country ("^country"), the U.S., on a form that asked his citizenship
+                            r"\bcountry(\s*/\s*region)? (of|where you hold) (citizenship|nationality)\b|\bwhat is your citizenship\b|^\W*citizenship\W*$|"
                             r"\bcountr(y|ies)\b[^.?]{0,40}\b(hold|have|held)\b[^.?]{0,15}\bcitizenships?\b|"
                             # "What country are you a citizen or dual-citizen of?" (Trimble, 2026-12-01)
                             r"\bwhat countr(y|ies) (are|is) you\b[^.?]{0,20}\bcitizens?\b", 0.9),
@@ -387,7 +392,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "Are you authorized to lawfully work for Roku...?" (Roku), "Do you have a legal right to live and work in the
     # US?" (Ensign-Bickford, 2026-12-10)
     ("work_authorization", r"\b(legally )?(authori[sz]ed|eligible|permitted) to (lawfully |legally )?work\b"
-                           r"|\bwork authori[sz]ation\b|\bright to (live and )?work\b", 0.95),
+                           r"|\bwork authori[sz]ation\b|\bright to (live and )?work\b"
+                           # "Are you legally eligible for employment in the United States?" (Siemens, 2026-12-20)
+                           r"|\blegally (eligible|authori[sz]ed) for employment\b", 0.95),
     ("us_citizen", r"\bcitizen\b|\bpermanent resident\b|\bgreen card\b|\bU\.?\s?S\.? persons?\b", 0.9),
     # "Please confirm the number of hours per week you can work and be present in the office..." (Snowflake,
     # 2026-11-19) asks for a number: the on-site rule's "Yes" went into a numbers-only box, which refused it

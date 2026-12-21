@@ -166,12 +166,18 @@ def test_drafts_can_count_as_approved_for_auto_submit(ready: Path) -> None:  # V
 def test_a_run_opens_one_window_at_a_time(tmp_path: Path) -> None:  # Vatsal, 2026-12-19: "dont repeat windows"
     import os
     import subprocess
+    import time
 
     from helper.apply import _claim_run
     from helper.errors import HelperError
 
-    other = subprocess.Popen(["sleep", "30"])
+    fake = tmp_path / "bin" / "helper"  # a process whose command reads like `.venv/bin/helper fill run-1`
+    fake.parent.mkdir()
+    fake.write_text("#!/bin/sh\nsleep 30\n", encoding="utf-8")
+    fake.chmod(0o755)
+    other = subprocess.Popen([str(fake), "fill", "run-1"])
     try:
+        time.sleep(0.3)
         (tmp_path / "fill.pid").write_text(str(other.pid), encoding="utf-8")
         with pytest.raises(HelperError, match="already open"):
             _claim_run(tmp_path, "run-1")
@@ -180,3 +186,21 @@ def test_a_run_opens_one_window_at_a_time(tmp_path: Path) -> None:  # Vatsal, 20
         other.wait()
     _claim_run(tmp_path, "run-1")  # its process is gone: the run is free again
     assert (tmp_path / "fill.pid").read_text(encoding="utf-8") == str(os.getpid())
+
+
+def test_a_claim_whose_process_id_now_belongs_to_another_program_is_stale(tmp_path: Path) -> None:
+    import os
+    import subprocess
+
+    from helper.apply import _claim_run
+
+    # 2026-12-20: a stopped fill left its claim, and a Chrome helper process (its profile in ~/.helper/) got that id
+    other = subprocess.Popen(["sleep", "30", "--user-data-dir=/Users/x/.helper/browser-profile"],
+                             stderr=subprocess.DEVNULL)
+    try:
+        (tmp_path / "fill.pid").write_text(str(other.pid), encoding="utf-8")
+        _claim_run(tmp_path, "run-1")
+        assert (tmp_path / "fill.pid").read_text(encoding="utf-8") == str(os.getpid())
+    finally:
+        other.kill()
+        other.wait()

@@ -2166,3 +2166,21 @@ def test_a_zip_extension_box_gets_only_the_plus_four() -> None:  # CORSAIR's Ora
     profile = PROFILE.model_copy(deep=True)
     profile.tier1.address.postal_code = "12345-6789"
     assert one(q("Postal Code Extension", "text", required=False), profile=profile).value == "6789"
+
+
+def test_country_or_region_of_citizenship_is_his_citizenship_not_his_address() -> None:
+    # Siemens' Avature, 2026-12-20: "Country/Region of citizenship" went to the address's country, the U.S.
+    for label in ("Country/Region of citizenship * Select an option", "Country / Region of citizenship",
+                  "Country/Region of nationality"):
+        assert key_for(q(label, "select", ["Freedonia", "United States"]))[0] == "citizenship_country", label
+    assert key_for(q("Country / Region of residence", "select", ["Freedonia", "United States"]))[0] == "address_country"
+
+
+def test_siemens_eligibility_and_declaration_wording() -> None:  # Siemens' Avature, 2026-12-20
+    assert key_for(q("Are you legally eligible for employment in the United States?", "radio", ["Yes", "No"]))[0] \
+        == "work_authorization"
+    box = ("I, hereby declare that all the information contained in this form will be true to the best of my "
+           "knowledge. I understand that withholding or misrepresenting information may lead to any offer of "
+           "employment being withdrawn and my employment contract being terminated at any given time during any "
+           "subsequent employment. *")
+    assert key_for(q(box, "boolean", [box]))[0] == "terms_consent"

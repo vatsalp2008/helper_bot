@@ -257,8 +257,9 @@ def _medical_cpt(sentence: str) -> bool:
     """A sentence whose CPT is the medical code set: it names other medical codes and nothing about student visas."""
     return bool(_MEDICAL_CODES_RE.search(sentence)) and not _STUDENT_VISA_RE.search(sentence)
 _NO_SPONSOR_RE = re.compile(
-    # "without requiring company sponsorship to obtain or keep U.S. work authorization" (Regal Rexnord, 2026-12-17)
-    r"(?i)\bwithout (?:the need for |requiring |needing |requiring the need for )?(?:current or future |future |"
+    # "without requiring company sponsorship to obtain or keep U.S. work authorization" (Regal Rexnord, 2026-12-17);
+    # "without the need for future or current sponsorship" (Siemens' Strategic Student Program, 2026-12-20)
+    r"(?i)\bwithout (?:the need for |requiring |needing |requiring the need for )?(?:current or future |future or current |future |"
     r"employer |company )?(?:visa |immigration )?sponsorship|\bnot require (?:visa |immigration )?sponsorship"
     # "now or in the future" counts only beside sponsorship or work authorization: "...your family's needs, now and in
     # the future" was the only evidence for Kontoor's no-sponsorship warning (2026-12-17)

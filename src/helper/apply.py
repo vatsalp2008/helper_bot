@@ -27,7 +27,7 @@ from .browser import browser_session, captcha_visible, checkbox_captcha, make_pa
 from . import mailcodes
 from .config import Paths, env_value, load_yaml
 from .errors import HelperError, NeedsUser, WaitingForClaude, problems, window_closed
-from .models import AnswersFile, Config, Job, Profile
+from .models import AnswersFile, Config, Job, Profile, RunState
 from .runs import load_state, read_json, rel, run_dir, save_state, set_step, write_json
 from .validate import RunOptions, load_context
 
@@ -441,6 +441,25 @@ def _say(text: str) -> None:
         on_fill_message(_HUNT["paths"], _HUNT["cfg"], _HUNT["run_id"], text)
 
 
+# helper's own command, `.venv/bin/helper fill ...` or `python -m helper ...`; not a Chrome whose profile folder is
+# ~/.helper/browser-profile
+_HELPER_COMMAND = re.compile(r"(?:^|\s)(?:\S*/)?helper(?:\s|$)|\s-m\s+helper(?:\.\S+)?(?:\s|$)")
+
+
+def _runs_helper(pid: int) -> bool:
+    """The process holding a run's claim is still helper. A fill that was killed (a stopped task runs no exit
+    handlers) leaves its claim behind, and the system soon gives that process id to something else: a Chrome helper
+    process had it a minute later, and the run's window couldn't be opened again (2026-12-20)."""
+    import subprocess
+
+    try:
+        command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True,
+                                 timeout=5).stdout
+    except Exception:
+        return True  # can't tell: the claim stands
+    return bool(_HELPER_COMMAND.search(command))
+
+
 def _claim_run(folder: Path, run_id: str) -> None:
     """One window per run: a second `helper fill` of a run whose window is still open is refused (Vatsal, 2026-12-19:
     "dont repeat windows. that blocks applications": two windows of one job, or of one Oracle account, sign each
@@ -461,7 +480,7 @@ def _claim_run(folder: Path, run_id: str) -> None:
             alive = False
         except PermissionError:
             alive = True
-        if alive:
+        if alive and _runs_helper(other):
             raise HelperError(f"a window for {run_id} is already open (helper process {other}). Use that window, or "
                               f"close it first (stop that fill) and run `helper fill {run_id}` again.")
     lock.write_text(str(os.getpid()), encoding="utf-8")
@@ -549,8 +568,20 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
         if words:  # nothing to fill or send: the window closes now, not after a day
             _say(f"This posting is closed: {words}. Nothing was sent.")
             return _posting_closed(paths, cfg, state, words, [], quoted=False)
+        signed = _avature_sign_in(paths, state, page) if form is not None and site_kind(job.ats) == "generic" else None
+        if signed:
+            _say("Signed in to your account on this site with the application login.")
+            try:
+                page.wait_for_load_state("networkidle", timeout=20000)
+            except Exception:
+                pass
+            form = adapter.find_form(page)
+        elif signed is False:  # never the create-account choices beside it, and never a second try (rule 8)
+            _say("The sign-in with the application login didn't go through, and helper never tries it again (rule 8). "
+                 "Sign in in the window yourself and fill the application; helper still watches for the confirmation.")
+            form = None
         wall = getattr(adapter, "login_wall", None)
-        if form is None and wall is not None and wall(page):
+        if form is None and signed is None and wall is not None and wall(page):
             # Vatsal signs in himself (rule 8: helper never creates the account), then helper reads the form from the
             # page and fills it (D. E. Shaw, 2026-12-01: "de shaw is open, start filling it")
             _say("This site asks you to sign in before its form; helper never creates accounts there (rule 8). Sign "
@@ -1487,6 +1518,77 @@ def _fill_summary(results: list[Any], failed_required: list[Any], wait: float) -
     lines.append("Review everything in the browser window, then click Submit yourself. helper never clicks it "
                  f"(review mode). It watches for the confirmation for up to {wait:g} minutes.")
     return "\n".join(lines)
+
+
+# Avature's "Already registered?" sign-in, beside its create-account choices (Upload file, Self-complete): the one
+# visible password box, with an email or user name box in the same form
+_AVATURE_LOGIN_JS = r"""() => {
+  const shown = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const pw = [...document.querySelectorAll('input[type=password]')].filter(shown);
+  if (pw.length !== 1) return false;
+  const box = pw[0].closest('form') || pw[0].closest('section, fieldset, div');
+  return !!(box && [...box.querySelectorAll('input[type=email], input[type=text], input:not([type])')].some(shown));
+}"""
+
+
+def _avature_sign_in(paths: Paths, state: RunState, page: Any) -> Optional[bool]:
+    """Sign in on an Avature site where Vatsal has an account (accounts.yaml, avature: "avature:<host>"), with the
+    application email and the long password (Siemens, 2026-12-20: "login with my account"; its password is
+    APPLICATION_PASSWORD_LONG), instead of the create-account choices beside it. None when this isn't such a page;
+    True when the sign-in went through; False when it didn't. Tried once per run, never again (rule 8)."""
+    host = (urlparse(page.url).hostname or "").lower()
+    if f"avature:{host}" not in set(_accounts_file(paths).get("avature", [])):
+        return None
+    try:
+        if not page.evaluate(_AVATURE_LOGIN_JS):
+            return None
+    except Exception:
+        return None
+    failed = set(_accounts_file(paths).get("avature_sign_in_failed", []))
+    if state.options.get("avature_sign_in_tried") or f"avature:{host}" in failed:  # one try per site until he looks
+        return False
+    email, password = env_value(paths, "WORKDAY_EMAIL"), env_value(paths, "APPLICATION_PASSWORD_LONG")
+    if not (email and password):
+        return None
+    from .adapters.generic import decline_cookies
+
+    decline_cookies(page)  # Siemens' cookie notice lay over Log in, and the click never reached it (2026-12-20)
+    state.options["avature_sign_in_tried"] = True
+    save_state(paths, state)
+    secret = page.locator("input[type=password]:visible").first
+    box = secret.locator("xpath=ancestor::form[1]")
+    if not box.count():
+        box = page.locator("body")
+    try:
+        login = box.locator("input[type=email]:visible")
+        if not login.count():  # the sign-in's one text box ("Email", named username)
+            login = box.locator("input[type=text]:visible, input:not([type]):visible")
+        login.first.fill(email, timeout=5000)
+        secret.fill(password, timeout=5000)
+        button = box.locator("button[type=submit]:visible, input[type=submit]:visible").first
+        if not button.count():
+            button = box.get_by_role("button", name=re.compile(r"(?i)^\s*(log ?in|sign ?in)\s*$")).first
+        button.click(timeout=5000)
+    except Exception:  # the click never landed, so nothing was sent: no sign-in was refused
+        return False
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:  # signed in: the sign-in box goes away
+        try:
+            if not page.locator("input[type=password]:visible").count():
+                break
+        except Exception:
+            break
+        page.wait_for_timeout(500)
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=15000)
+        signed = not page.locator("input[type=password]:visible").count()
+    except Exception:
+        signed = False
+    if not signed:  # the other windows of this site don't try it either: a wrong password tried again can lock it
+        data = _accounts_file(paths)
+        data["avature_sign_in_failed"] = sorted(failed | {f"avature:{host}"})
+        _write_accounts_file(paths, data)
+    return signed
 
 
 def _open_form(page: Any, adapter: Any, url: str, wait: float, poll: float, seen: dict[str, bool]) -> Optional[Any]:

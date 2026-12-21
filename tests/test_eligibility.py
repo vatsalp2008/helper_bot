@@ -104,6 +104,17 @@ def test_named_visa_exclusions_block(text: str) -> None:
     assert e.flags[0].evidence
 
 
+@pytest.mark.parametrize("text", [
+    "Authorized to work in the United States without the need for current or future sponsorship by the company",
+    # Siemens' Strategic Student Program: Software Engineering Intern (PES), 2026-12-20: the same rule, words swapped
+    "Authorized to work in the United States without the need for future or current sponsorship by the company",
+])
+def test_no_sponsorship_in_either_word_order_is_a_warning(text: str) -> None:
+    e = check(text)
+    assert levels(e)["no_sponsorship"] == "warning"
+    assert e.recommendation == "build"
+
+
 def test_ambiguous_no_sponsorship_is_flagged_and_built() -> None:
     e = check("Applicants must be authorized to work in the U.S. without sponsorship now or in the future.")
     assert levels(e)["no_sponsorship"] == "warning"

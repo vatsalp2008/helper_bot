@@ -1763,3 +1763,119 @@ def test_an_adp_posting_reads_its_role_from_the_job_header() -> None:  # Milwauk
     assert adp_title("Career Center | Recruitment", text.replace("Requisition ID", "Req")) == \
         "Platform Developer Intern (Summer)"
     assert adp_title("Data Analyst Intern", text) == "Data Analyst Intern"
+
+
+AVATURE_LOGIN = """<html><body><h2>Login / Registration</h2>
+<form id="login" method="post" action="/login"><h3>Already registered?</h3>
+  <label for="em">Email</label><input id="em" name="username" type="text">
+  <label for="pw">Password</label><input id="pw" name="password" type="password">
+  <button type="submit">Log in</button></form>
+<div><h3>Create an account using any of the following options:</h3>
+  <button data-registermethod="file">Upload file</button><button>Self-complete</button>
+  <input type="file" style="display:none"></div></body></html>"""
+AVATURE_APPLICATION = """<html><body><h2>Personal information</h2><form>
+  <label for="fn">First name</label><input id="fn" name="first"><label for="e2">Email</label>
+  <input id="e2" type="email" name="email"><label for="ph">Phone</label><input id="ph" name="phone">
+</form></body></html>"""
+
+
+def test_an_avature_site_with_his_account_is_signed_in_once_not_registered(
+        browser: Any, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    import helper.apply as apply_mod
+    from helper.config import Paths
+
+    # Siemens' Avature, 2026-12-20: "login with my account" (the long application password), not a new account
+    paths = Paths(repo)
+    (repo / "data" / "accounts.yaml").write_text("avature:\n- avature:jobs.mockco.test\n", encoding="utf-8")
+    monkeypatch.setenv("WORKDAY_EMAIL", "candidate@example.com")
+    monkeypatch.setenv("APPLICATION_PASSWORD_LONG", "a-long-test-password")
+    monkeypatch.setattr(apply_mod, "save_state", lambda *a, **k: None)
+    posted: list[str] = []
+
+    def serve(route: Any) -> None:
+        if route.request.method == "POST":
+            posted.append(route.request.post_data or "")
+            route.fulfill(status=200, content_type="text/html", body=AVATURE_APPLICATION)
+        else:
+            route.fulfill(status=200, content_type="text/html", body=AVATURE_LOGIN)
+
+    page = browser.new_page()
+    page.route("https://jobs.mockco.test/**", serve)
+    page.goto("https://jobs.mockco.test/en_US/externaljobs/Apply/1")
+    state = SimpleNamespace(options={})
+    assert apply_mod._avature_sign_in(paths, state, page) is True
+    assert len(posted) == 1 and "candidate%40example.com" in posted[0] and "a-long-test-password" in posted[0]
+    assert state.options["avature_sign_in_tried"] and page.get_by_text("Personal information").count()
+
+    page.goto("https://jobs.mockco.test/en_US/externaljobs/Apply/1")  # never a second try in the same run (rule 8)
+    assert apply_mod._avature_sign_in(paths, state, page) is False and len(posted) == 1
+
+    other = browser.new_page()  # a site with no account of his: left to the usual flow, nothing typed
+    other.route("https://jobs.other.test/**", serve)
+    other.goto("https://jobs.other.test/en_US/externaljobs/Apply/1")
+    assert apply_mod._avature_sign_in(paths, SimpleNamespace(options={}), other) is None
+    assert other.locator("#pw").input_value() == "" and len(posted) == 1
+
+
+def test_a_failed_avature_sign_in_stops_every_window_of_that_site(
+        browser: Any, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    import helper.apply as apply_mod
+    from helper.config import Paths
+
+    paths = Paths(repo)
+    (repo / "data" / "accounts.yaml").write_text("avature:\n- avature:jobs.mockco.test\n", encoding="utf-8")
+    monkeypatch.setenv("WORKDAY_EMAIL", "candidate@example.com")
+    monkeypatch.setenv("APPLICATION_PASSWORD_LONG", "a-wrong-test-password")
+    monkeypatch.setattr(apply_mod, "save_state", lambda *a, **k: None)
+    posted: list[str] = []
+
+    def refuse(route: Any) -> None:  # the site says no and shows its sign-in again
+        if route.request.method == "POST":
+            posted.append(route.request.post_data or "")
+        route.fulfill(status=200, content_type="text/html", body=AVATURE_LOGIN)
+
+    page = browser.new_page()
+    page.route("https://jobs.mockco.test/**", refuse)
+    page.goto("https://jobs.mockco.test/en_US/externaljobs/Apply/1")
+    assert apply_mod._avature_sign_in(paths, SimpleNamespace(options={}), page) is False
+    second = browser.new_page()  # another run's window at the same site: no second attempt
+    second.route("https://jobs.mockco.test/**", refuse)
+    second.goto("https://jobs.mockco.test/en_US/externaljobs/Apply/2")
+    assert apply_mod._avature_sign_in(paths, SimpleNamespace(options={}), second) is False
+    assert len(posted) == 1 and second.locator("#pw").input_value() == ""
+
+
+def test_an_avature_sign_in_closes_a_cookie_notice_lying_over_log_in_first(
+        browser: Any, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    import helper.apply as apply_mod
+    from helper.config import Paths
+
+    # Siemens, 2026-12-20: "We value your privacy" covered the page, and the click on Log in never landed
+    paths = Paths(repo)
+    (repo / "data" / "accounts.yaml").write_text("avature:\n- avature:jobs.mockco.test\n", encoding="utf-8")
+    monkeypatch.setenv("WORKDAY_EMAIL", "candidate@example.com")
+    monkeypatch.setenv("APPLICATION_PASSWORD_LONG", "a-long-test-password")
+    monkeypatch.setattr(apply_mod, "save_state", lambda *a, **k: None)
+    banner = ('<div role="dialog" aria-label="Cookie consent" id="cookies" style="position:fixed;inset:0;'
+              'background:rgba(0,0,0,.6);z-index:9"><p>We value your privacy. Cookies help us.</p>'
+              '<button onclick="document.getElementById(\'cookies\').remove()">Reject Cookies</button>'
+              '<button>Accept All Cookies</button></div>')
+    posted: list[str] = []
+
+    def serve(route: Any) -> None:
+        if route.request.method == "POST":
+            posted.append(route.request.post_data or "")
+            route.fulfill(status=200, content_type="text/html", body=AVATURE_APPLICATION)
+        else:
+            route.fulfill(status=200, content_type="text/html", body=AVATURE_LOGIN.replace("<body>", "<body>" + banner))
+
+    page = browser.new_page()
+    page.route("https://jobs.mockco.test/**", serve)
+    page.goto("https://jobs.mockco.test/en_US/externaljobs/Apply/1")
+    assert apply_mod._avature_sign_in(paths, SimpleNamespace(options={}), page) is True and len(posted) == 1
