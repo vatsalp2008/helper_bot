@@ -1468,3 +1468,11 @@ def test_a_college_or_university_degree_choice_is_his_bachelor_s() -> None:  # T
     # a two-year or school-level choice never stands in for his degrees
     for low in ("Junior College Degree", "Associates Degree (AS)", "High School Diploma"):
         assert degree_score("Bachelor of Engineering", low) < 0.85, low
+    # Roche (2026-12-22): "Diploma" beside his level is still his degree, and never the other level's
+    roche = ["Primary Education Degree", "High School Diploma", "Professional / Technical Degree", "Associates Degree",
+             "Further Education Degree", "Bachelors Degree", "Master / Higher University Degree / Diploma",
+             "Ph.D / M.D. / Doctor", "Post University Degree/MBA"]
+    assert best("Master of Science", roche) == "Master / Higher University Degree / Diploma"
+    assert degree_score("Master of Science", "Master / Higher University Degree / Diploma") >= 0.85
+    assert best("Bachelor of Engineering", roche) == "Bachelors Degree"
+    assert degree_score("Bachelor of Engineering", "Master / Higher University Degree / Diploma") < 0.85

@@ -19,6 +19,9 @@ CONFIRMATION_RE = re.compile(
     # CodeRabbit's Ashby banner: "Hi there, we have received your application." (2026-11-25)
     r"|we(?:'|’)ve received your application|we have (?:successfully )?received your application"
     r"|successfully submitted"
+    # Disney's Phenom page after Submit: "Thanks Vatsal! We have all of the information we need. We will be in touch
+    # with you soon!" (2026-12-22: both runs were logged submitted_unverified though Vatsal's submits went through)
+    r"|we have all (?:of )?the information we need"
 )
 
 

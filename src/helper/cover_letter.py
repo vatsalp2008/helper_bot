@@ -505,11 +505,14 @@ def _without_role_title(text: str, title: str) -> str:
     was for (Cymer, 2026-11-20). Only the title's multi-word parts go; the same words anywhere else still count. A
     slash joins words too: "Firmware/Embedded Software Engineer Intern" kept 'firmware' (a gap) in (Neros, 2026-11-21)."""
     title = re.sub(r"\s*[\(\[].*?[\)\]]", " ", title)
-    parts = {title.strip(), *(p.strip() for p in re.split(r"\s+[-‐-―|:]\s+|\s*,\s*", title))}
+    # a colon right after a word splits the title too, and may join its words in the letter: "2027 Summer Internship
+    # Program: Deviation Data Analysis and Continuous Improvement Intern" kept 'continuous improvement' (a gap) in when
+    # the letter named the role exactly (Takeda, 2026-12-22)
+    parts = {title.strip(), *(p.strip() for p in re.split(r"\s+[-‐-―|:]\s+|\s*:\s+|\s*,\s*", title))}
     for part in sorted(parts, key=len, reverse=True):
         tokens = re.findall(r"[\w'.&+#]+", part)
         if len(tokens) >= 2:
-            text = re.sub(r"(?i)(?<!\w)" + r"[\s,/\-]+".join(map(re.escape, tokens)) + r"(?!\w)", " ", text)
+            text = re.sub(r"(?i)(?<!\w)" + r"[\s,/:\-]+".join(map(re.escape, tokens)) + r"(?!\w)", " ", text)
     return text
 
 

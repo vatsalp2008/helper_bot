@@ -708,6 +708,12 @@ def test_a_phd_only_posting_pauses() -> None:  # ASML, 2026-11-16
     assert az.blocked and levels(az)["phd_only"] == "blocker"
     assert levels(check("Open to PhD-level candidates in Statistics.", title="Data Intern"))["phd_only"] == "blocker"
     assert "phd_only" not in levels(check("Master's or PhD level students in Computer Science.", title="ML Intern"))
+    # Intuitive, 2026-12-22: a pay sentence listing degrees doesn't open a PhD posting to master's students
+    intuitive = check("Required Education and Training\n- Currently enrolled as a Ph.D Student in one of the computer "
+                      "science, electrical engineering, biomedical engineering or equivalent.\nThe actual pay will be "
+                      "determined based on the degree-seeking academic program (PhD, Master's, Bachelor's, etc).",
+                      title="Computer Vision Software Engineering Intern")
+    assert intuitive.blocked and levels(intuitive)["phd_only"] == "blocker"
 
 
 def test_graduating_no_sooner_than_is_a_lower_bound() -> None:  # Micron, 2026-11-16
@@ -858,6 +864,10 @@ def test_a_june_to_august_date_range_is_a_summer_internship() -> None:  # Conste
     assert akamai.grad_date == "December 2027"
     plan = check("Our 2027 hiring plan starts in May and runs through August for the team.", title="Software Engineer")
     assert plan.grad_date == "May 2027"  # no internship named in the sentence
+    # Northwell, 2026-12-22: a comma after each month
+    northwell = check("Schedule and Location:\nIn-person role; full-time hours\nDuration: June, 2027- August, 2027",
+                      title="Software Engineer Intern, Urology")
+    assert northwell.grad_date == "December 2027"
 
 
 def test_rising_senior_and_bachelors_enrollment_wording_is_noticed() -> None:  # Attain Partners, 2026-11-18
@@ -918,6 +928,19 @@ def test_one_named_graduation_date_is_a_window() -> None:  # LexisNexis, 2026-11
     assert _grad_window(["Expected graduation date: December 2027"])[:2] == ((2027, 12), (2027, 12))
     assert _grad_window(["Expected graduation date of December 2027 or later"])[:2] == ((2027, 12), None)
     assert _grad_window(["Graduation date of May 2027, December 2027 or May 2028"])[:2] == (None, None)  # a list
+
+
+def test_months_joined_by_a_slash_are_a_graduation_window() -> None:  # Santander, 2026-12-21: built for December 2027
+    from helper.eligibility import _grad_window
+
+    santander = ("The 2027 Summer Internship Program is intended for undergraduate students with an anticipated "
+                 "graduation date of May/ June 2028")
+    assert _grad_window([santander])[:2] == ((2028, 5), (2028, 6))
+    assert _grad_window(["An undergraduate student in a four-year program with an expected graduation date of "
+                         "May/June 2028"])[:2] == ((2028, 5), (2028, 6))
+    assert levels(check(santander, title="2027 Digital Product Management Summer Intern"))["grad_window"] == "blocker"
+    fits = check("Expected graduation date of May/June 2027.", title="Software Engineering Intern")
+    assert "grad_window" not in levels(fits) or levels(fits)["grad_window"] != "blocker"
 
 
 def test_a_month_of_a_year_is_a_graduation_date() -> None:  # Staples, 2026-12-01: "May of 2028" read as no window
@@ -1215,6 +1238,14 @@ def test_a_form_question_that_rules_out_f1_students_is_a_blocker() -> None:
     asked = form("Are you a U.S. citizen, a U.S. permanent resident, or a protected person?",
                  "Are you a U.S. citizen or permanent resident?")
     assert "us_person_required" not in levels(asked)
+    # Shield AI (2026-12-22): an optional form question said the role needs a Secret clearance and U.S. citizenship
+    shield = form("This position requires an Active or the eligibility to obtain a U.S. DoW Secret Security Clearance "
+                  "(U.S. Citizenship Required).")
+    assert levels(shield)["citizenship_required"] == "blocker" and levels(shield)["clearance_required"] == "blocker"
+    # questions about his own status state no rule
+    own = form("Are you a U.S. citizen?", "Do you currently hold an active security clearance?",
+               "Do you require sponsorship to work in the U.S.?")
+    assert not {"citizenship_required", "clearance_required"} & set(levels(own))
 
 
 def test_an_associate_s_or_bachelor_s_and_company_sponsorship_are_noted() -> None:  # Regal Rexnord, 2026-12-17

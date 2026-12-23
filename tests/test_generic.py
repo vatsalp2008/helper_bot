@@ -937,6 +937,36 @@ def test_the_live_form_s_empty_required_fields_and_a_covering_cookie_banner(brow
                      '<button onclick="window.cookies=\'accepted\'; this.parentNode.remove()">ACCEPT</button>'
                      '<button onclick="window.cookies=\'declined\'; this.parentNode.remove()">DECLINE</button></div>')
     assert generic.decline_cookies(page) and page.evaluate("() => window.cookies") == "declined"
+    # Coherent's Oracle site (2026-12-22): OneTrust's preference center over Next, with only "Confirm My Choices":
+    # the optional categories are switched off before confirming
+    page.set_content('<button id="next">Next</button>'
+                     '<div id="onetrust-consent-sdk"><div class="onetrust-pc-dark-filter" style="position:fixed;'
+                     'inset:0;background:rgba(0,0,0,.5)"></div><div id="onetrust-pc-sdk" style="position:fixed;'
+                     'top:10px;left:10px;width:300px;height:300px;background:#fff">'
+                     '<input type="checkbox" checked disabled id="necessary">'
+                     '<input type="checkbox" checked id="performance"><input type="checkbox" id="targeting">'
+                     '<button class="save-preference-btn-handler onetrust-close-btn-handler" onclick="window.cookies='
+                     "[...document.querySelectorAll('#onetrust-pc-sdk input')].map(c => c.checked ? 1 : 0).join('');"
+                     "document.getElementById('onetrust-consent-sdk').remove()\">Confirm My Choices</button>"
+                     '</div></div>')
+    assert generic.decline_cookies(page) and page.evaluate("() => window.cookies") == "100"
+    assert not generic.decline_cookies(page)
+    # its banner first, over the backdrop, with only "Cookie Preferences" and "Accept All Cookies": the preferences
+    # are opened and declined there, never "Accept All"
+    page.set_content('<button id="next">Next</button>'
+                     '<div id="onetrust-consent-sdk"><div class="onetrust-pc-dark-filter" style="position:fixed;'
+                     'inset:0;background:rgba(0,0,0,.5)"></div>'
+                     '<div id="onetrust-banner-sdk" style="position:fixed;bottom:0;left:0;width:400px;height:80px;'
+                     'background:#fff"><p>We use cookies.</p><button id="onetrust-pc-btn-handler" onclick="document.'
+                     "getElementById('onetrust-pc-sdk').style.display='block'\">Cookie Preferences</button>"
+                     '<button id="onetrust-accept-btn-handler" onclick="window.cookies=\'accepted\'">Accept All '
+                     'Cookies</button></div>'
+                     '<div id="onetrust-pc-sdk" style="display:none;position:fixed;top:10px;left:10px;width:300px;'
+                     'height:300px;background:#fff"><input type="checkbox" checked id="performance">'
+                     '<button class="save-preference-btn-handler" onclick="window.cookies=document.getElementById('
+                     "'performance').checked ? 'kept' : 'declined';document.getElementById('onetrust-consent-sdk')"
+                     '.remove()">Confirm My Choices</button></div></div>')
+    assert generic.decline_cookies(page) and page.evaluate("() => window.cookies") == "declined"
     page.set_content(_COVERED_FORM)
     assert generic.decline_cookies(page)
     page.fill("#fn", "Alex")
@@ -1189,6 +1219,80 @@ def test_an_address_search_picks_the_suggestion_for_the_typed_street(browser: An
       </script>""")
     ok, picked, why = dom._choose_from_listbox(page.main_frame, page.locator("#a1"), "1200 Example Ave NE")
     assert ok and picked == "1200 Example Ave NE, Springfield, ST 00000, United States", why
+    page.close()
+
+
+def test_a_multi_select_pick_is_read_from_its_label_and_its_list_closes(browser: Any) -> None:
+    # Disney's PrimeVue MultiSelect (2026-12-18, 2026-12-22): its hidden input stays empty and the pick shows in its
+    # label, so helper said "the dropdown still shows 'nothing'" and the empty-field check named it too
+    from helper.adapters import dom, generic
+
+    page = browser.new_page()
+    page.set_content("""<style>.p-hidden-accessible{border:0;clip:rect(0 0 0 0);height:1px;margin:-1px;
+        overflow:hidden;padding:0;position:absolute;width:1px}</style>
+      <div id="blk"><label id="rl">Which of these potential reasons were important to your decision to apply? *</label>
+      <div class="p-multiselect" data-pc-name="multiselect" id="ms">
+        <div class="p-hidden-accessible"><input id="msi" type="text" readonly role="combobox" aria-haspopup="listbox"
+          aria-expanded="false" aria-controls="ms_list" aria-labelledby="rl"></div>
+        <div class="p-multiselect-label-container"><div class="p-multiselect-label p-placeholder" id="lab">Select
+        </div></div><div class="p-multiselect-trigger">v</div></div></div>
+      <script>
+        const ms = document.getElementById('ms'), input = document.getElementById('msi');
+        const lab = document.getElementById('lab');
+        const opts = ['Opportunity for career advancement', 'Compensation', 'Company reputation'];
+        const picked = new Set();
+        let panel = null;
+        const close = () => { if (panel) { panel.remove(); panel = null; input.setAttribute('aria-expanded', 'false'); } };
+        const render = () => { lab.textContent = picked.size ? [...picked].join(', ') : 'Select';
+                               lab.classList.toggle('p-placeholder', !picked.size); };
+        const open = () => {
+          panel = document.createElement('div'); panel.className = 'p-multiselect-panel';
+          panel.innerHTML = '<ul id="ms_list" role="listbox" aria-multiselectable="true">' + opts.map(o =>
+            `<li role="option" aria-selected="${picked.has(o)}"><div class="p-checkbox"></div><span>${o}</span></li>`
+          ).join('') + '</ul>';
+          panel.querySelectorAll('li').forEach(li => li.addEventListener('click', ev => {
+            ev.stopPropagation(); const t = li.innerText.trim();
+            picked.has(t) ? picked.delete(t) : picked.add(t);
+            li.setAttribute('aria-selected', picked.has(t)); render(); }));
+          document.body.appendChild(panel); input.setAttribute('aria-expanded', 'true');
+        };
+        ms.addEventListener('click', () => panel ? close() : open());
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+      </script>""")
+    assert not page.locator("#blk").evaluate(generic._FILLED_JS)
+    ok, picked, why = dom._choose_from_listbox(page.main_frame, page.locator("#msi"), "Opportunity for career advancement")
+    assert ok and picked == "Opportunity for career advancement", why
+    assert page.locator(".p-multiselect-panel").count() == 0  # the list closed, so it covers nothing below
+    assert page.locator("#blk").evaluate(generic._FILLED_JS)
+    page.close()
+
+
+def test_a_search_list_that_redraws_late_is_read_again_after_typing(browser: Any) -> None:
+    # Oracle's Postal Code, City and County (INL, Coherent, 2026-12-22): the list keeps its first options for a moment
+    # after typing, and helper read those and found no match
+    from helper.adapters import dom
+
+    page = browser.new_page()
+    page.set_content("""<label for="c1">County</label>
+      <input id="c1" role="combobox" aria-autocomplete="list" aria-haspopup="grid" aria-controls="c1-listbox">
+      <div id="c1-listbox" role="grid"></div>
+      <script>
+        const box = document.getElementById('c1'), list = document.getElementById('c1-listbox');
+        const all = ['Abbeville, SC', 'Acadia, LA', 'Accomack, VA', 'Ada, ID', 'Kent, DE', 'Kern, CA', 'King, TX',
+                     'King, WA', 'Kings, NY'];
+        const show = items => {
+          list.innerHTML = items.map(t => `<div role="row"><div role="gridcell">${t}</div></div>`).join('');
+          list.querySelectorAll('[role=gridcell]').forEach(c => c.addEventListener('click', () => {
+            box.value = c.textContent; list.innerHTML = ''; }));
+        };
+        box.addEventListener('click', () => show(all.slice(0, 4)));
+        let timer;
+        box.addEventListener('input', () => { clearTimeout(timer);
+          timer = setTimeout(() => show(all.filter(t => t.toLowerCase().startsWith(box.value.toLowerCase()))), 900); });
+      </script>""")
+    ok, picked, why = dom._choose_from_listbox(page.main_frame, page.locator("#c1"), "King, WA")
+    assert ok and picked == "King, WA", why
+    assert page.locator("#c1").input_value() == "King, WA"
     page.close()
 
 
@@ -1879,3 +1983,63 @@ def test_an_avature_sign_in_closes_a_cookie_notice_lying_over_log_in_first(
     page.route("https://jobs.mockco.test/**", serve)
     page.goto("https://jobs.mockco.test/en_US/externaljobs/Apply/1")
     assert apply_mod._avature_sign_in(paths, SimpleNamespace(options={}), page) is True and len(posted) == 1
+def test_an_eightfold_page_hands_over_to_the_workday_posting_it_applies_through(monkeypatch):
+    """NVIDIA (2026-12-22): jobs.nvidia.com/careers/job/893399494207 was the Workday posting JR2031573 he had applied
+    to the day before; its Apply button opens Workday by script, so the page itself has no link to it."""
+    from helper.adapters.generic import eightfold_apply_link, fetch_job
+    from helper.models import Job
+
+    workday = ("https://mockco.wd5.myworkdayjobs.com/MockcoExternal/job/US-CA-Santa-Clara/"
+               "System-Software-Engineer_JR2031573")
+
+    class Resp:
+        def __init__(self, data: Any, status: int = 200) -> None:
+            self.status_code, self._data = status, data
+
+        def json(self) -> Any:
+            return self._data
+
+    class Session:
+        def __init__(self) -> None:
+            self.asked: list[tuple[str, dict]] = []
+
+        def get(self, url: str, params: Any = None, timeout: int = 0) -> Resp:
+            self.asked.append((url, dict(params or {})))
+            known = {("jobs.mockco.com", "893399494207"): workday + "/apply?source=Eightfold",
+                     ("mockco.eightfold.ai", "77"): None, ("mockco.eightfold.ai", "78"): workday + "/apply"}
+            key = (urlparse(url).hostname, (params or {}).get("position_id"))
+            if key not in known:
+                return Resp({"status": 404, "data": {}}, 404)
+            action = {"status": "link_off"} if known[key] is None else {"applyUrl": known[key]}
+            return Resp({"status": 200, "data": {"atsJobId": "JR2031573", "positionUserActions": {"applyAction": action}}})
+
+    from urllib.parse import urlparse
+
+    session = Session()
+    assert eightfold_apply_link("https://jobs.mockco.com/careers/job/893399494207", session) == workday
+    assert session.asked[-1] == ("https://jobs.mockco.com/api/pcsx/position_details",
+                                 {"position_id": "893399494207", "domain": "mockco.com", "hl": "en"})
+    # Eightfold's own host says which company in the link; a position applied to on Eightfold's own form has no link
+    assert eightfold_apply_link("https://mockco.eightfold.ai/careers?pid=77&domain=mockco.com", session) is None
+    assert session.asked[-1][1]["domain"] == "mockco.com"
+    assert eightfold_apply_link("https://mockco.eightfold.ai/careers?pid=77", session) is None
+    assert session.asked[-1][1]["domain"] == "mockco.com"  # no domain in the link: the company's own .com
+    session.asked.clear()
+    assert eightfold_apply_link("https://mockco.eightfold.ai/careers/job/78", session) == workday
+    assert eightfold_apply_link("https://jobs.mockco.com/careers/job/1", session) is None  # not a position
+    assert eightfold_apply_link("https://example.com/jobs/893399494207", session) is None  # not Eightfold's shape
+
+    handed: list[str] = []
+
+    def workday_job(link: str) -> Job:
+        handed.append(link)
+        return Job(url=link, ats="workday", company="Mockco", role_title="System Software Engineer",
+                   job_id="JR2031573", description_text="Build CI systems.", source="workday_api", fetched_at="now")
+
+    monkeypatch.setattr(generic, "_handed_over", workday_job)
+
+    def no_scan(url: str) -> Any:
+        raise AssertionError("the Eightfold page itself isn't read once its Workday posting is known")
+
+    job = fetch_job("https://jobs.mockco.com/careers/job/893399494207", session=session, scan=no_scan)
+    assert handed == [workday] and (job.ats, job.job_id) == ("workday", "JR2031573")

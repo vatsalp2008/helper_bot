@@ -111,7 +111,7 @@ class Found:
 
 
 def block(page: Any, key: str) -> Any:
-    return page.locator(f"[data-helper-key={json.dumps(key)}]")
+    return page.locator(f"[data-helper-key={json.dumps(key, ensure_ascii=False)}]")
 
 
 # --------------------------------------------------------------------------- where the flow is
@@ -568,11 +568,11 @@ def entry_ids(page: Any, kind: str) -> list[str]:
 
 
 def _by_id(page: Any, element_id: str) -> Any:
-    return page.locator(f"[id={json.dumps(element_id)}]")
+    return page.locator(f"[id={json.dumps(element_id, ensure_ascii=False)}]")
 
 
 def _field_of(page: Any, element_id: str) -> Any:
-    return page.locator(f"[data-automation-id^='formField-']:has([id={json.dumps(element_id)}])").first
+    return page.locator(f"[data-automation-id^='formField-']:has([id={json.dumps(element_id, ensure_ascii=False)}])").first
 
 
 def _value(page: Any, element_id: str) -> str:
@@ -585,7 +585,7 @@ def _value(page: Any, element_id: str) -> str:
 
 def _add_entry(page: Any, section: str, kind: str) -> Optional[str]:
     before = set(entry_ids(page, kind))
-    group = page.locator(f"[role=group][aria-labelledby={json.dumps(section)}]")
+    group = page.locator(f"[role=group][aria-labelledby={json.dumps(section, ensure_ascii=False)}]")
     button = group.locator("button[data-automation-id=add-button]")
     if not button.count():
         return None
@@ -601,7 +601,7 @@ def has_section(page: Any, section: str, kind: str, title: str | re.Pattern[str]
     and school as "NOT filled: no room to add it". A section that is there but has no Add button still says so."""
     if entry_ids(page, kind):
         return True
-    if page.locator(f"[id={json.dumps(section)}], [role=group][aria-labelledby={json.dumps(section)}]").count():
+    if page.locator(f"[id={json.dumps(section, ensure_ascii=False)}], [role=group][aria-labelledby={json.dumps(section, ensure_ascii=False)}]").count():
         return True
     name = title if isinstance(title, re.Pattern) else re.compile(rf"^\s*{re.escape(title)}\s*$", re.I)
     return bool(page.get_by_role("heading", name=name).count())
@@ -732,7 +732,15 @@ def degree_score(degree: str, option: str) -> float:
         return min(score, 0.5)  # a professional degree (MBA, law, medicine) is never his
     # a two-year or school-level choice is below his degrees: "Junior College Degree" matched "college degree" for his
     # Bachelor of Engineering (2026-12-18)
-    if re.search(r"(?i)\bjunior college|\bcommunity college|\bassociate|\bhigh school|\bdiploma\b|\bcertificate", core or name):
+    # a choice that names only the other level is never his: "Master / Higher University Degree / Diploma" matched
+    # "university degree" for his Bachelor of Engineering
+    level, other = ("master", "bachelor") if degree.lower().startswith("master") else ("bachelor", "master")
+    if re.search(rf"(?i)\b{other}", core or name) and not re.search(rf"(?i)\b{level}", core or name):
+        return min(score, 0.5)
+    # a choice that names his level as well is his: Roche's "Master / Higher University Degree / Diploma" (2026-12-22:
+    # the required Degree stayed empty)
+    if re.search(r"(?i)\bjunior college|\bcommunity college|\bassociate|\bhigh school|\bdiploma\b|\bcertificate", core or name) \
+            and not re.search(r"(?i)\b(?:master|bachelor)", core or name):
         return min(score, 0.5)
     if theirs and mine and theirs.group(1).lower() != mine.group(1).lower():
         # another field of the same level: only when nothing closer is offered (KLA has no Master of Science, so
@@ -1036,7 +1044,7 @@ def fill_certifications(page: Any, certs: list[dict[str, Any]], pause: Callable[
     """Add each certificate the company's certification list has, with its ID and issue date. Workday lists are
     company-specific: a certificate the list doesn't have is left out (its empty entry is removed again)."""
     section = "Certifications-section"
-    if not certs or not page.locator(f"[role=group][aria-labelledby={json.dumps(section)}]").count():
+    if not certs or not page.locator(f"[role=group][aria-labelledby={json.dumps(section, ensure_ascii=False)}]").count():
         return []
     added, missing, missed_issuers = [], [], set()
     for n, cert in enumerate(certs):

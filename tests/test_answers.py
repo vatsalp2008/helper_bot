@@ -2184,3 +2184,73 @@ def test_siemens_eligibility_and_declaration_wording() -> None:  # Siemens' Avat
            "employment being withdrawn and my employment contract being terminated at any given time during any "
            "subsequent employment. *")
     assert key_for(q(box, "boolean", [box]))[0] == "terms_consent"
+
+
+def test_entergy_s_address1_and_numbered_countries() -> None:  # Entergy's SuccessFactors, 2026-12-21
+    assert one(q("Address1:")).value == PROFILE.tier1.address.street
+    # "If yes, please provide your country or countries of Citizenship below. Country 1: Country 2: Country 3:" is no
+    # address country: it isn't guessed (it went in as "United States" three times)
+    countries = ["India", "United States", "Canada"]
+    for n in (1, 2, 3):
+        a = one(q(f"Country {n}:", "select", countries, required=False))
+        assert a.value is None and a.kind != "confirm"
+    assert one(q("Country:", "select", countries)).value == "United States"
+    # Seagate's "Residence Country" (2026-12-21) is the address country, also in a long list that shows only its first
+    # countries until searched
+    assert one(q("Residence Country", "select", countries)).value == "United States"
+    assert one(q("Country of Residence", "select", countries)).value == "United States"
+
+
+def test_lockheeds_n_a_follow_ups_get_n_a() -> None:  # Lockheed Martin's Eightfold form, 2026-12-22
+    # the former-employee ID box got his email from "LM email address", and the accommodation details "No disability"
+    former = ('If you answered "Yes" and are a former LM employee: Enter the LM Person/Employee ID you received while '
+              'working with us. If you answered "Yes" and were a contractor or vendor: Enter the name of the company '
+              'that paid you when you provided services to Lockheed Martin (you must have had an LM email address or '
+              'badge). If you answered "No", enter N/A.')
+    details = ("Please list the details of your request. If no disability or religious accommodation is required, "
+               "please type N/A.")
+    for label, required in ((former, False), (details, True)):
+        a = one(q(label, required=required))
+        assert (a.key, a.kind, a.value) == ("if_yes_na", "auto", "N/A"), label
+    # a security prescreen question that mentions other positions isn't the talent-pool consent
+    prescreen = one(q("If you are applying for a position that requires U.S. Government Security Clearance, are you "
+                      "willing to complete a Security Prescreen Questionnaire? Your No answer has no bearing on whether "
+                      "or not you will be considered for other positions.", "select", ["Yes", "No"]))
+    assert prescreen.key != "keep_for_other_roles"
+
+
+def test_an_internship_start_and_end_question_gets_both() -> None:  # Tapestry at X, 2026-12-22: only the start date
+    a = one(q("When are you available to start and end the internship?"))
+    assert a.kind == "auto" and a.value == ("I can start as early as May 1, 2027 and can stay for the full length of "
+                                            "the internship.")
+    assert one(q("What is your earliest start date?")).value == "May 1, 2027"  # a start-only question is unchanged
+
+
+def test_an_application_privacy_consent_described_below_its_label_is_accepted() -> None:  # Tapestry at X, 2026-12-22
+    desc = ("By clicking the “I Accept” button you expressly give your consent for the collection and use of "
+            "your information as described at https://www.google.com/about/careers/privacy/.")
+    a = one(q("Application consent for X", "select", ["I Accept"], required=False, description=desc))
+    assert (a.key, a.kind, a.value) == ("terms_consent", "auto", "I Accept")
+    # an optional consent with no privacy wording could be a marketing opt-in: not ticked
+    assert one(q("Marketing consent", "select", ["I Accept"], required=False,
+                 description="Send me news and job alerts.")).key != "terms_consent"
+
+
+def test_northwells_healthcare_record_questions_are_no() -> None:  # Northwell's Oracle form, 2026-12-22
+    for label in ("Have you ever been sanctioned as a result of alleged fraud and abuse Medicare or Medicaid fraud or "
+                  "abuse or other federal or state healthcare programs?",
+                  "Is your license (clinical, driver's etc.) currently, or has it ever been, the subject of "
+                  "investigation by licensing authorities, and/or surrendered, restricted, deemed inactive, suspended "
+                  "or revoked?",
+                  "Are you currently on the federal government’s exclusion list for any reason, including having "
+                  "defaulted on a Health Education Assistance Loan (HEAL)?",
+                  "Are you the subject of a pending action or proceeding involving fraud or abuse in Medicare, "
+                  "Medicaid or other federal healthcare programs?"):
+        a = one(q(label, "radio", ["Yes", "No"]))
+        assert (a.key, a.kind, a.value) == ("clean_record", "auto", "No"), label
+    # a sanctioned-country question isn't about his record
+    assert one(q("Are you a national of a sanctioned country?", "radio", ["Yes", "No"])).key != "clean_record"
+    # he's over 18, so an under-18 work permit question with N/A its only choice gets N/A
+    permit = one(q("If hired and under 18, can you furnish a work permit?", "select", ["N/A"]))
+    assert (permit.kind, permit.value) == ("auto", "N/A")
+    assert one(q("Are you at least 18 years of age?", "radio", ["Yes", "No"])).value == "Yes"

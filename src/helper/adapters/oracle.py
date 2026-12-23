@@ -139,11 +139,32 @@ def fuller_employer(company: str, text: str) -> str:
 _SITE_WORDS_RE = re.compile(r"(?i)\s*[-|:]?\s*\b(?:careers?|jobs?)(?:\s+(?:site|page|portal))?\s*$")
 
 
+# "Search Jobs - INL Interns" is Idaho National Laboratory's intern site (2026-12-22: the run, the list and the
+# tracker read "Search Jobs - INL Interns")
+_SITE_LEAD_RE = re.compile(r"(?i)^\s*(?:search jobs|job search|careers?|jobs?)\s*[-|:–]\s*")
+_SITE_AUDIENCE_RE = re.compile(r"(?i)\s+(?:interns?|internships?|students?|early careers?)\s*$")
+
+
 def _without_site_words(name: str) -> str:
     """An Oracle site named for the employer's careers site isn't the employer's name: "Akamai Career Site" is Akamai
     (2026-12-15: the tracker, the list and Notion read "Akamai Career Site"). A name that is only those words stays."""
-    bare = _SITE_WORDS_RE.sub("", name or "").strip()
+    bare = _SITE_WORDS_RE.sub("", _SITE_AUDIENCE_RE.sub("", _SITE_LEAD_RE.sub("", name or ""))).strip()
     return bare or name
+
+
+def spelled_out(name: str, text: str) -> str:
+    """A short acronym is the posting's own spelled-out name when it introduces it: "Idaho National Laboratory (INL)"
+    makes "INL" Idaho National Laboratory, so the cover letter and the tracker name the employer."""
+    if not re.fullmatch(r"[A-Z]{2,5}", name or ""):
+        return name
+    for m in re.finditer(rf"\b((?:[A-Z][\w&'-]*\s+(?:(?:of|for|and|the|&)\s+)?){{1,6}})\(\s*{re.escape(name)}\s*\)",
+                         text or ""):
+        words = m.group(1).split()
+        while words and "".join(w[0] for w in words if w[0].isupper()) != name and len(words) > 1:
+            words = words[1:]  # "Join Idaho National Laboratory (INL)": the name is its last words
+        if words and "".join(w[0] for w in words if w[0].isupper()) == name:
+            return " ".join(words)
+    return name
 
 
 def fetch_job(url: str, session: Optional[Any] = None) -> Job:
@@ -159,8 +180,11 @@ def fetch_job(url: str, session: Optional[Any] = None) -> Job:
         job.location = details.location or job.location
         job.description_text, job.description_html = details.text, details.html
     # "JPMC Candidate Experience page": the site's name with the employer in front (2026-11-23)
-    job.company = fuller_employer(_without_site_words(generic.site_employer(job.company) or job.company),
-                                  job.description_text)
+    site = generic.site_employer(job.company) or job.company
+    bare = _without_site_words(site)
+    job.company = fuller_employer(bare, job.description_text)
+    if bare != site:  # a site's label ("Search Jobs - INL Interns"), not the employer's own name
+        job.company = spelled_out(job.company, job.description_text)
     job.ats, job.job_id, job.apply_url = "oracle", job.job_id or ref.job_id, ref.apply_url
     # the boxes a posting page shows are Oracle's email step (Email Address, the honeypot, the privacy box; Honeywell,
     # 2026-11-20), not the application's questions, which come page by page during the fill
@@ -711,7 +735,7 @@ def _fill_inline_entries(root: Any, ctx: FlowContext, out: FlowResult, questions
     for q in inline:
         kind = kinds[q.field_name]
         entries = _entries(ctx, kind)
-        if not entries or generic._shown_value(root.locator(f"[data-helper-key={json.dumps(q.field_name)}]")):
+        if not entries or generic._shown_value(root.locator(f"[data-helper-key={json.dumps(q.field_name, ensure_ascii=False)}]")):
             continue
         value = _entry_value(q.label, q.options, kind, entries[0])
         if value is not None:
@@ -909,7 +933,7 @@ def _locked(root: Any, key: str) -> bool:
     """A box Oracle locked with its value in it: the email it verified with the code (Vertiv and Ralliant, 2026-11-20:
     filling it waited 30 seconds for a box that never takes typing, then "These required fields look empty")."""
     try:
-        return bool(root.locator(f"[data-helper-key={json.dumps(key)}]").first.evaluate(_LOCKED_JS))
+        return bool(root.locator(f"[data-helper-key={json.dumps(key, ensure_ascii=False)}]").first.evaluate(_LOCKED_JS))
     except Exception:
         return False
 
@@ -1006,7 +1030,7 @@ def _fill_entry_form(page: Any, ctx: FlowContext, kind: str, entry: Any, only_em
 
     answers = []
     for q in generic.discover(root):
-        block = form.locator(f"[data-helper-key={json.dumps(q.field_name)}]")
+        block = form.locator(f"[data-helper-key={json.dumps(q.field_name, ensure_ascii=False)}]")
         if not block.count():
             continue
         if only_empty and generic._shown_value(block):

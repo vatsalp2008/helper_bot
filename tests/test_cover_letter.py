@@ -238,6 +238,29 @@ def test_a_title_joined_by_a_slash_can_be_named(ready: Path) -> None:  # Neros, 
     assert any("'Firmware' is a gap" in str(e) for e in report.errors), report.errors
 
 
+def test_a_title_with_a_colon_can_be_named(ready: Path) -> None:  # Takeda, 2026-12-22
+    # "2027 Summer Internship Program: Deviation Data Analysis and Continuous Improvement Intern": the colon kept
+    # 'continuous improvement' (a gap) in the text, so the letter had to misspell the title and was warned to name it
+    paths = Paths(ready)
+    ctx = load_context(paths, load_config(paths), RunOptions(projects_per_resume=5, bullets_per_item=2,
+                                                             grad_date="December 2027"))
+    items = [ctx.master.item(i) for i in [e.entry_id for e in TAILOR.experience] + [p.project_id for p in TAILOR.projects]]
+    profile = Profile.model_validate(yaml.safe_load((FIXTURES / "profile_sample.yaml").read_text(encoding="utf-8")))
+    tailor = TAILOR.model_copy(deep=True)
+    tailor.keyword_audit.gaps.append("Continuous Improvement")
+    title = "2027 Summer Internship Program: Deviation Data Analysis and Continuous Improvement Intern"
+    posting = job().model_copy(update={"role_title": title})
+    named = CoverLetterOutput.model_validate({**LETTER, "paragraphs": [
+        f"I'm writing to apply for the {title} role. " + P[0], *P[1:]]})
+    report = validate_letter(named, ctx, items, posting, tailor, profile)
+    assert not any("is a gap" in str(e) for e in report.errors), report.errors
+    assert not any("name the role" in str(w) for w in report.warnings), report.warnings
+    claimed = CoverLetterOutput.model_validate({**LETTER, "paragraphs": [
+        named.paragraphs[0], P[1] + " I led continuous improvement work too.", *P[2:]]})
+    report = validate_letter(claimed, ctx, items, posting, tailor, profile)
+    assert any("'Continuous Improvement' is a gap" in str(e) for e in report.errors), report.errors
+
+
 def test_the_run_s_graduation_date_can_be_named(ready: Path) -> None:  # Rockwell, 2026-11-23
     # "graduating in December 2027" had 'December' refused as a name not in the resume's items
     paths = Paths(ready)

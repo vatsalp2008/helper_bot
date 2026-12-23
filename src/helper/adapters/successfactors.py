@@ -29,13 +29,16 @@ from urllib.parse import parse_qs, urlparse
 
 from ..browser import captcha_visible, checkbox_captcha
 from ..errors import HelperError
+from ..answers import us_state_name
 from ..models import FormQuestion, Job
 from .. import mailcodes
 from . import common, generic
 from .icims import Credentials, FlowContext  # noqa: F401  (the same shapes, so apply.py drives every flow alike)
 from .workday import FlowResult
 
-HOST_RE = re.compile(r"(?i)(^|\.)(successfactors|sapsf)\.(com|eu)$")
+# SAP NS2 runs SuccessFactors for U.S. regulated companies on its own cloud: Entergy's sign-in and Create an Account
+# pages are on career-hcm20.ns2cloud.com (2026-12-21: helper took it for another site and left the account to him)
+HOST_RE = re.compile(r"(?i)(^|\.)(successfactors|sapsf)\.(com|eu)$|^career[\w-]*\.ns2cloud\.com$")
 MAX_PAGES = 12
 DEBUG_DIR: Optional[Path] = None  # set per run by apply.py: each page's markup goes there
 
@@ -149,6 +152,12 @@ def is_submit_request(url: str, method: str) -> bool:
 
 _CLASSIC_LISTING_RE = re.compile(r"(?i)[?&]career_ns=job_listing\b")
 _CLASSIC_APPLY = "button[id^='applyButton_'], a[id^='applyButton_']"
+
+
+# a career site's words for a posting that's gone, asked only on a page that is none of the known stages
+_CLOSED_RE = re.compile(r"(?i)\b(?:sorry, )?this (?:position|job|posting|requisition|job posting) (?:has been filled|"
+                        r"is no longer (?:available|open|accepting applications)|has (?:been )?(?:closed|expired))\b"
+                        r"|\bthe (?:job|position) you are (?:looking for|trying to apply for) is no longer available\b")
 
 
 def _stage(page: Any) -> str:
@@ -278,6 +287,11 @@ def _one_page(page: Any, ctx: FlowContext, out: FlowResult, n: int) -> bool:
         return not _passcode(page, ctx, out)
     if stage == "form":
         return _form(page, ctx, out)
+    gone = _CLOSED_RE.search(_text(page))
+    if gone:  # Churchill Downs (2026-12-22): a refill found "Sorry, this position has been filled." and waited a day
+        out.closed = " ".join(gone.group(0).split())
+        ctx.say(f"This posting is closed: SuccessFactors says '{out.closed}'. Nothing was sent.")
+        return True
     return _hand_over(page, ctx, "helper doesn't recognise this SuccessFactors page. Go on to the application in the "
                                  "window; helper carries on when the page moves.") == "timeout"
 
@@ -375,6 +389,8 @@ def _sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
 
 
 _ALREADY_RE = re.compile(r"(?i)\balready (exists|registered|in use)\b|\balready have an account\b|\bis already\b")
+# on a page Create Account led to, only words that say the account exists (not any "is already")
+_EXISTS_PAGE_RE = re.compile(r"(?i)\baccount already exists\b|\balready an account\b|\balready registered\b")
 
 
 def _his_create(page: Any, ctx: FlowContext, out: FlowResult, message: str) -> bool:
@@ -455,7 +471,7 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     prefs = _visible(page, "input[name=fbclc_searPref]")
     if prefs:
         common.tick(prefs[0])
-    _accept_privacy(page)
+    accepted = _accept_privacy(page)
     before = signature(page)
     button = _visible(page, "#fbclc_createAccountButton")
     if not button:
@@ -470,6 +486,12 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
                     "and questions below them too.")
             return not _form(page, ctx, out)
         return _his_create(page, ctx, out, "click Create Account in the window.")
+    if not accepted:
+        # its required data privacy statement isn't accepted: Create Account would only say "Terms of Use (required)"
+        return _his_create(page, ctx, out, "SuccessFactors' Create an Account form is filled in, but its data privacy "
+                                           "statement didn't open for helper. Click \"Read and accept the data privacy "
+                                           "statement\", then Accept, then Create Account. helper carries on when the "
+                                           "page moves.")
     out.done.add("created")  # one attempt, whatever happens
     if checkbox_captcha(page):
         return _his_create(page, ctx, out, "SuccessFactors' Create an Account form has an \"I'm not a robot\" box. The "
@@ -484,19 +506,29 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
                                            "filled in: check the Terms of Use (accept them if they're still open), then "
                                            "click Create Account yourself. helper never retries it and carries on when "
                                            "the page moves.")
-    if _moved(page, before) == "same":
-        text = _text(page)
-        if _ALREADY_RE.search(text):
-            out.done.add("exists")
-            link = _visible(page, "a:has-text('sign in'), a:has-text('Sign in'), a:has-text('Sign In')")
-            if link:
-                link[0].click(timeout=10000)
-                page.wait_for_timeout(1500)
-                return True
-        errors = common.visible_errors(root)
+    moved = _moved(page, before)
+    text = _text(page)
+    # Seagate (2026-12-21) answers Create Account with a page of its own, "Account Already Exists ... Click Sign In",
+    # whose Sign In is a button: helper took the new page for an account it had made and stopped on it
+    if (moved == "same" and _ALREADY_RE.search(text)) or (moved == "changed" and _EXISTS_PAGE_RE.search(text)):
+        out.done.add("exists")
+        link = _visible(page, "a:has-text('sign in'), a:has-text('Sign in'), a:has-text('Sign In'), "
+                              "button:has-text('Sign In')")
+        if link:
+            link[0].click(timeout=10000)
+            page.wait_for_timeout(1500)
+            return True
+    if moved == "same" or _stage(page) == "create":
+        # still the Create an Account page, so no account was made: Churchill Downs (2026-12-21) opened its data
+        # privacy statement over the form ("Terms of Use (required)"), and helper noted an account that didn't exist.
+        # Accepting the statement is helper's (Vatsal, 2026-11-28); Create Account stays one click, so it's his now
+        accepted = _click_accept(page, seconds=3)
+        errors = [e for e in common.visible_errors(root) if not (accepted and "terms of use" in e.lower())]
         why = f" ({'; '.join(errors[:2])})" if errors else ""
-        return _hand_over(page, ctx, f"SuccessFactors didn't create the account{why}. Finish it in the window; helper "
-                                     "never retries it.") != "timeout"
+        note = " helper accepted the data privacy statement it opened." if accepted else ""
+        return _his_create(page, ctx, out, f"SuccessFactors didn't make the account on Create Account{why}.{note} Check "
+                                           "the form, then click Create Account. helper never clicks it twice and "
+                                           "carries on when the page moves.")
     if _stage(page) == "passcode":
         # the account counts once its emailed passcode is taken: Crocs' was noted at Create, its code never came, and
         # the next window's sign-in was refused, "Invalid email address or password" (2026-12-14)
@@ -512,25 +544,41 @@ def _note_created(out: FlowResult, ctx: FlowContext) -> None:
     ctx.on_account("created")
 
 
-def _accept_privacy(page: Any) -> None:
-    """"Read and accept the data privacy statement": a dialog with Accept (Vatsal accepts these, 2026-11-28)."""
+def _accept_privacy(page: Any) -> bool:
+    """"Read and accept the data privacy statement": a dialog with Accept (Vatsal accepts these, 2026-11-28). False
+    when the form asks for it and helper couldn't accept it."""
     if "has been accepted" in _text(page):
-        return
+        return True
     link = _visible(page, "#dataPrivacyId")
     if not link:
-        return
+        return True
     link[0].click(timeout=10000)
-    page.wait_for_timeout(1500)
-    for b in _visible(page, "button, input[type=button]"):
-        try:
-            label = (b.inner_text() or b.get_attribute("value") or "").strip()
-        except Exception:
-            continue
-        # Teleflex's privacy notice says "Acknowledge" (beside Decline and Print, 2026-12-19)
-        if re.fullmatch(r"(?i)accept|i accept|agree|i agree|acknowledge|i acknowledge", label):
-            b.click(timeout=5000)
-            page.wait_for_timeout(800)
-            return
+    # the dialog can take seconds: Churchill Downs' long notice opened after the old fixed 1.5-second pause, Accept was
+    # never clicked, and Create Account only said "Terms of Use (required)" (2026-12-21)
+    return _click_accept(page)
+
+
+# Teleflex's privacy notice says "Acknowledge" (beside Decline and Print, 2026-12-19). Never the cookie banner's
+# "Accept All Cookies"
+_ACCEPT_RE = re.compile(r"(?i)accept|i accept|agree|i agree|acknowledge|i acknowledge")
+
+
+def _click_accept(page: Any, seconds: float = 10) -> bool:
+    """Click an open dialog's Accept once it shows (up to `seconds`). False when none appeared."""
+    deadline = time.monotonic() + seconds
+    while True:
+        for b in _visible(page, "button, input[type=button]"):
+            try:
+                label = (b.inner_text() or b.get_attribute("value") or "").strip()
+            except Exception:
+                continue
+            if _ACCEPT_RE.fullmatch(label):
+                b.click(timeout=5000)
+                page.wait_for_timeout(800)
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        page.wait_for_timeout(500)
 
 
 _CONTINUE_RE = re.compile(r"(?i)^\s*(continue|verify|submit|next)\s*$")
@@ -612,8 +660,11 @@ _FIELDS_JS = r"""() => {
     seen[key] = (seen[key] || 0) + 1;
     if (seen[key] > 1) key += '#' + seen[key];
     el.setAttribute('data-sf-key', key);
+    // a box's own limit (Churchill Downs' "Why do you think you will be successful...?" takes 200 characters,
+    // 2026-12-21: a 634-character draft didn't fit)
     out.push(Object.assign({key, kind, label, required, section, name, id: el.id || '',
-      value: kind === 'radio' ? '' : (el.value || ''), disabled: !!el.disabled}, extra || {}));
+      value: kind === 'radio' ? '' : (el.value || ''), disabled: !!el.disabled,
+      max: el.maxLength > 0 ? el.maxLength : null}, extra || {}));
   };
   // one query, so the fields come in page order: a job's or a school's fields are read as one entry
   // SuccessFactors' dates are UI5 web components (<ui5-date-picker-...>, the box inside their shadow DOM; Hyundai,
@@ -676,7 +727,7 @@ def _expand(page: Any) -> None:
 
 
 def _el(page: Any, key: str) -> Any:
-    return page.main_frame.locator(f"[data-sf-key={json.dumps(key)}]").first
+    return page.main_frame.locator(f"[data-sf-key={json.dumps(key, ensure_ascii=False)}]").first
 
 
 def _list_options(page: Any, field: dict[str, Any]) -> list[str]:
@@ -688,7 +739,7 @@ def _list_options(page: Any, field: dict[str, Any]) -> list[str]:
     options: list[str] = []
     for attempt in range(2):  # a list still closing from the last pick can swallow the click (Grainger, 2026-12-04)
         try:
-            page.main_frame.locator(f"[id={json.dumps(field['base'] + '_selectButton')}]").click(timeout=5000)
+            page.main_frame.locator(f"[id={json.dumps(field['base'] + '_selectButton', ensure_ascii=False)}]").click(timeout=5000)
             page.wait_for_timeout(900)
             options = list(page.main_frame.evaluate(js, field["id"]))
             if not options:  # no aria-controls: the list that just opened
@@ -724,7 +775,7 @@ def _pick(page: Any, field: dict[str, Any], option: str, search: Optional[str] =
         try:
             if attempt:
                 field = _current_fields(page).get(field.get("key", ""), field)  # the page may have redrawn
-            box = root.locator(f"[id={json.dumps(field['id'])}]")
+            box = root.locator(f"[id={json.dumps(field['id'], ensure_ascii=False)}]")
             if box.is_disabled():
                 return False
             if search:
@@ -733,7 +784,7 @@ def _pick(page: Any, field: dict[str, Any], option: str, search: Optional[str] =
                 box.press_sequentially(search, delay=60)
                 page.wait_for_timeout(1200)
             else:
-                root.locator(f"[id={json.dumps(field['base'] + '_selectButton')}]").click(timeout=5000)
+                root.locator(f"[id={json.dumps(field['base'] + '_selectButton', ensure_ascii=False)}]").click(timeout=5000)
                 page.wait_for_timeout(500)
             deadline = time.monotonic() + 3
             found = False
@@ -748,6 +799,13 @@ def _pick(page: Any, field: dict[str, Any], option: str, search: Optional[str] =
             if not found:
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(700)
+                if search:
+                    # the typed search stays in the box: Seagate's "Other" after "Others" wasn't found read as already
+                    # chosen, and nothing was picked (2026-12-21)
+                    try:
+                        box.fill("")
+                    except Exception:
+                        pass
                 continue
             root.locator("[data-sf-pick='1']").first.click(timeout=5000)
             deadline = time.monotonic() + 3
@@ -828,7 +886,8 @@ def _questions(page: Any) -> tuple[list[FormQuestion], dict[str, dict[str, Any]]
             label=f["label"], field_name="sf:" + f["key"],
             type={"select": "select", "radio": "radio", "textarea": "textarea", "date": "date"}.get(f["kind"], "text"),
             required=bool(f["required"]), options=options, section="eeoc" if _EEO_RE.search(f["label"]) else "questions",
-            searchable=f["kind"] == "select" and len(options) >= 90))
+            searchable=f["kind"] == "select" and len(options) >= 90,
+            max_length=f.get("max") if f["kind"] in ("text", "textarea") else None))
     return questions, fields, [b for b in seen.get("broken", []) if b]
 
 
@@ -949,16 +1008,23 @@ def _upload(page: Any, label: str, path: Path) -> Optional[bool]:
             return None
         before = root.locator("input[type=file]").count()
         root.locator("[data-sf-attach='1']").first.click(timeout=5000)
-        page.wait_for_timeout(1200)
+        # the letter's dialog can take longer than the resume's to add its file box (Acuity, Churchill Downs, BMW,
+        # 2026-12-21): waiting 1.2 seconds left the letter unattached, or set it on the resume's old box
         inputs = root.locator("input[type=file]")
+        deadline = time.monotonic() + 10
+        page.wait_for_timeout(1200)
+        while inputs.count() <= before and time.monotonic() < deadline:
+            page.wait_for_timeout(500)
         if inputs.count() == 0:
+            _dump(page, f"upload_{label.split('/')[0].replace(' ', '_').lower()}")
             return False
-        inputs.nth(inputs.count() - 1 if inputs.count() > before else 0).set_input_files(str(path))
-        deadline = time.monotonic() + 20
+        inputs.nth(inputs.count() - 1).set_input_files(str(path))
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             page.wait_for_timeout(1000)
             if path.name in _text(page, 20000):
                 return True
+        _dump(page, f"upload_{label.split('/')[0].replace(' ', '_').lower()}")
         return False
     except Exception:
         return False
@@ -1031,9 +1097,64 @@ def _set_pick(page: Any, field: Optional[dict[str, Any]], value: Optional[str], 
     return ok
 
 
-_OTHER_SCHOOL = r"^if you select .?others"  # the box for a school the list doesn't have (not School's own label)
+# the box for a school the list doesn't have (not School's own label): "If you select 'Others' in School, ..." or
+# Seagate's "If you selected Other, please enter your school name"
+_OTHER_SCHOOL = r"^if you select(ed)? .?others?\b"
 _SCHOOL = r"^(school|institution)"  # "School (If you select 'GED'...)", Westinghouse's "Institution/School"
 _SCHOOL_WORDS = {"university", "college", "institute", "of", "the", "school", "and", "at", "state"}
+
+
+def _school_words(name: str) -> frozenset[str]:
+    """A school's name as a set of words, without a place after it: "University of Mumbai", "Mumbai University" and
+    "University of Mumbai - Mumbai" are the same school; "SNDT Women's University, Mumbai" isn't."""
+    head = re.split(r",| - | – |\(", name or "")[0]
+
+    def word(w: str) -> str:  # lists shorten or misspell: "Northeastern Univiversity" (Entergy, 2026-12-22), "Univ"
+        if w.startswith("univ"):
+            return "university"
+        return next((full for full in ("college", "institute", "technology") if len(w) >= 4 and full.startswith(w)), w)
+
+    return frozenset(word(w) for w in re.findall(r"[a-z0-9']+", head.lower()) if w not in {"of", "the", "and", "at"})
+
+
+def _search_options(page: Any, field: dict[str, Any], search: str) -> list[str]:
+    """The choices a long list shows for typed words (then the box is emptied again)."""
+    js = r"""(id) => { const e = document.getElementById(id); const ctl = e && e.getAttribute('aria-controls');
+      const scope = (ctl && document.getElementById(ctl)) || document;
+      return [...scope.querySelectorAll('li, [role=option]')].filter(i => i.offsetParent || i.getClientRects().length)
+        .map(i => (i.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean); }"""
+    root = page.main_frame
+    try:
+        box = root.locator(f"[id={json.dumps(field['id'], ensure_ascii=False)}]")
+        if box.is_disabled():
+            return []
+        box.click(timeout=5000)
+        box.fill("")
+        box.press_sequentially(search, delay=60)
+        page.wait_for_timeout(1500)
+        options = list(root.evaluate(js, field["id"]))
+    except Exception:
+        options = []
+    try:
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(500)
+        root.locator(f"[id={json.dumps(field['id'], ensure_ascii=False)}]").fill("")
+    except Exception:
+        pass
+    return [o for o in dict.fromkeys(options) if o.lower() != "no selection"]
+
+
+def _note_school_options(school: str, options: list[str]) -> None:
+    """What a school list showed when nothing matched, for the next fix (runs/<id>/sf_school_options.json)."""
+    if DEBUG_DIR is None:
+        return
+    try:
+        path = DEBUG_DIR / "sf_school_options.json"
+        seen = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        seen[school] = options[:60]
+        path.write_text(json.dumps(seen, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def _sections(page: Any) -> list[str]:
@@ -1126,12 +1247,31 @@ def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
             _set_text(page, _field(row, r"graduation year"), str(entry.end.year), results, "Graduation Year", True)
         # Hyundai's "Education Level"; Grainger's "What is the highest level of education you have completed, if
         # any?" asked in each school's row, so each row gets its own degree, with Degree Completed beside it
-        level = _field(row, r"education level|highest level of education")
+        # Seagate's row (2026-12-21) says "Degree" and "Country" where Hyundai's says "Education Level" and "Location";
+        # its School Name list stays empty until the country is picked
+        level = _field(row, r"education level|highest level of education|^degree\b(?!\s*completed)")
         if level is not None:
             _set_pick(page, level, _level(entry.degree, _list_options(page, _current_fields(page).get(level["key"], level))),
                       results, "Education Level")
-        _set_pick(page, _field(row, r"^location"), _country(getattr(entry, "location", None)), results, "Location")
+        country = _country(getattr(entry, "location", None))
+        # a long country list shows only its first entries until typed into (Seagate's: India wasn't among them)
+        _set_pick(page, _field(row, r"^(location|country)"), country, results, "Location", search=country)
         page.wait_for_timeout(800)
+        # Seagate's "School State"; Entergy's (2026-12-22) "State" and "City" before its School list
+        state = _field(row, r"^(school )?state\b")
+        if state is not None and not state.get("value"):
+            if state["kind"] != "select":
+                _set_text(page, state, (getattr(entry, "location", None) or "").split(",")[-1].strip()
+                          if country == "United States" else None, results, "State")
+            elif country == "United States":
+                code = (getattr(entry, "location", None) or "").split(",")[-1].strip()
+                _set_pick(page, state, us_state_name(code) or code, results, "School State")
+            elif country:  # a school abroad: the list's own "not in the U.S." choice, if it has one
+                options = _list_options(page, _current_fields(page).get(state["key"], state))
+                abroad = next((o for o in options if re.search(r"(?i)not applicable|outside|international|non.?u\.?s|"
+                                                               r"^n/?a$|^other", o)), None)
+                _set_pick(page, state, abroad, results, "School State")
+        _set_text(page, _field(row, r"^city\b"), _city(getattr(entry, "location", None)), results, "City")
         school = _field(row, _SCHOOL)
         if school is not None and not school_of(row):
             if school["kind"] != "select":  # a plain box (Grainger, 2026-12-04)
@@ -1140,8 +1280,18 @@ def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
                 words = [w for w in re.findall(r"[A-Za-z]+", entry.school) if w.lower() not in _SCHOOL_WORDS]
                 search = max(words, key=len) if words else entry.school
                 if not _set_pick(page, school, entry.school, [], "School", search=search):
-                    if _set_pick(page, school, "Others", results, "School", search="Other"):
+                    # the same school under the list's own wording ("Mumbai University"; Entergy's India list had no
+                    # "University of Mumbai" and no Other, 2026-12-22)
+                    shown = _search_options(page, _current_fields(page).get(school["key"], school), search)
+                    same = [o for o in shown if _school_words(o) == _school_words(entry.school)]
+                    if len(same) == 1 and _set_pick(page, school, same[0], [], "School", search=search):
+                        results.append(common.FieldResult(f"sf:{school['key']}", "School", True, same[0]))
+                    # "Others" (Hyundai) or "Other" (Seagate, 2026-12-21), then the school's name in the box for it
+                    elif _set_pick(page, school, "Others", [], "School", search="Other") \
+                            or _set_pick(page, school, "Other", results, "School", search="Other"):
                         _set_text(page, _field(row, _OTHER_SCHOOL), entry.school, results, "School name")
+                    else:
+                        _note_school_options(entry.school, shown)
                 else:
                     results.append(common.FieldResult(f"sf:{school['key']}", "School", True, entry.school))
         major = _field(row, r"major|area of study")
@@ -1156,6 +1306,24 @@ def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
             _set_text(page, major, entry.field_of_study, results, "Major", True)
         _set_pick(page, _field(row, r"^status"), "Completed" if finished else "In Progress", results, "Status")
         _set_pick(page, _field(row, r"^degree completed"), "Yes" if finished else "No", results, "Degree Completed")
+        # Seagate's Current Student and "Did you graduate?" (Yes, No or Current Student), and the dates
+        _set_pick(page, _field(row, r"^current student"), "No" if finished else "Yes", results, "Current Student")
+        graduated = _field(row, r"^did you graduate")
+        if graduated is not None:
+            if finished:
+                _set_pick(page, graduated, "Yes", results, "Did you graduate?")
+            elif not _set_pick(page, graduated, "Current Student", [], "Did you graduate?"):
+                _set_pick(page, graduated, "No", results, "Did you graduate?")
+        for f in row:
+            when = None
+            if f["kind"] == "date" and re.search(r"(?i)\b(start|from|begin)", f["label"]):
+                when = entry.start
+            elif f["kind"] == "date" and finished and re.search(r"(?i)\b(end|to)\b", f["label"]):
+                when = entry.end  # not a future one: Seagate didn't take December 2027 for the school he's at
+            if when is not None and not f.get("value"):
+                text = f"{when.month:02d}/01/{when.year}"
+                ok = _type(page, f["key"], text, slow=True)
+                results.append(common.FieldResult(f"sf:{f['key']}", f["label"], ok, text, "" if ok else "not taken"))
     return results
 
 

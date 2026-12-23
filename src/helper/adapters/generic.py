@@ -951,6 +951,44 @@ def workable_job(url: str, session: Optional[Any] = None) -> Optional[Job]:
 _BREEZY_APPLY_RE = re.compile(r"(?i)^(https?://[\w-]+\.breezy\.hr/p/[\w-]+)/apply/?(?:[?#].*)?$")
 
 
+# An Eightfold careers site (jobs.nvidia.com/careers/job/<id>, or <company>.eightfold.ai/careers?pid=<id>) shows the
+# posting under its own id, and its Apply button opens the Workday posting by script, so the page has no link to it.
+# The site's position data names it (NVIDIA, 2026-12-22: the list's jobs.nvidia.com link was the Workday posting
+# JR2031573 he'd applied to the day before, read as a new company-site posting)
+_EIGHTFOLD_RE = re.compile(r"^https?://([\w.-]+)/careers(?:/job/(\d+)|/?\?(?:[^#]*&)?pid=(\d+))", re.I)
+
+
+def eightfold_apply_link(url: str, session: Optional[Any] = None) -> Optional[str]:
+    """The Greenhouse, Lever, Ashby or Workday posting an Eightfold careers page applies through, from the site's
+    position data, or None (another site, no such position, or Eightfold's own form)."""
+    import requests
+
+    m = _EIGHTFOLD_RE.match(url or "")
+    if not m:
+        return None
+    host, pid = m.group(1).lower(), m.group(2) or m.group(3)
+    domain = (parse_qs(urlparse(url).query).get("domain") or [""])[0]
+    if not domain:
+        # jobs.nvidia.com is nvidia.com's site, and so is nvidia.eightfold.ai (the list's link for NVIDIA's Treasury
+        # intern, 2026-12-22: the Workday posting JR2031589 he'd applied to the day before)
+        parts = host.split(".")
+        domain = f"{parts[-3]}.com" if host.endswith(".eightfold.ai") and len(parts) >= 3 else ".".join(parts[-2:])
+    session = session or requests.Session()
+    try:
+        r = session.get(f"https://{host}/api/pcsx/position_details",
+                        params={"position_id": pid, "domain": domain, "hl": "en"}, timeout=20)
+        data = r.json().get("data") if r.status_code == 200 else None
+    except (requests.RequestException, ValueError, AttributeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    action = ((data.get("positionUserActions") or {}).get("applyAction") or {})
+    link = known_link([str(action.get("applyUrl") or "")])
+    if link and "myworkday" in link:
+        link = re.sub(r"/apply(?:/[^?#]*)?$", "", link.split("?")[0].split("#")[0])  # the posting, not its form
+    return link
+
+
 def posting_page(url: str) -> str:
     """The page that holds the posting's description, for a link that goes straight to its form."""
     m = _BREEZY_APPLY_RE.match(url or "")
@@ -972,6 +1010,8 @@ def fetch_job(url: str, session: Optional[Any] = None, scan: Callable[[str], Sca
             raise NeedsUser(f"Workable showed a \"check you are not a robot\" page for {url}, and helper never gets past "
                             "those (rule 6). Apply in your own browser (`helper assist <run_id>`).")
         return job.model_copy(update={"questions": form.questions if form is not None else []})
+    if (link := eightfold_apply_link(url, session)) and (job := _handed_over(link)) is not None:
+        return job
     result = scan(posting_page(url))
     if result.robot_check:
         raise NeedsUser(f"This posting's Apply link leads to {result.robot_check}, which shows a \"check you are not a "
@@ -1014,6 +1054,30 @@ def drop_related_jobs(text: str) -> str:
 
 _COOKIE_DECLINE_JS = r"""
 () => {
+  // OneTrust's preference center open over the page, with no Reject button (Coherent's Oracle site, 2026-12-22: its
+  // dark backdrop took the click on Next): switch the optional categories off and confirm, the same as declining
+  const pc = document.querySelector('#onetrust-pc-sdk');
+  const shown = el => { if (!el) return false; const s = getComputedStyle(el), r = el.getBoundingClientRect();
+                        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0; };
+  if (shown(pc)) {
+    const reject = pc.querySelector('.ot-pc-refuse-all-handler, #onetrust-reject-all-handler');
+    if (shown(reject)) { reject.click(); return true; }
+    const save = pc.querySelector('.save-preference-btn-handler');
+    if (shown(save)) {
+      pc.querySelectorAll('input[type=checkbox]:not([disabled])').forEach(c => { if (c.checked) c.click(); });
+      save.click();
+      return true;
+    }
+  }
+  // its banner over a dark backdrop with only "Cookie Preferences" and "Accept All Cookies" (Coherent, 2026-12-22):
+  // open the preferences, where the optional categories can be switched off
+  const banner = document.querySelector('#onetrust-banner-sdk');
+  if (shown(banner) && shown(document.querySelector('.onetrust-pc-dark-filter'))) {
+    const reject = banner.querySelector('#onetrust-reject-all-handler');
+    if (shown(reject)) { reject.click(); return true; }
+    const prefs = banner.querySelector('#onetrust-pc-btn-handler');
+    if (shown(prefs)) { prefs.click(); return 'opened'; }
+  }
   const boxes = [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal=true], [id*=cookie i], ' +
                  '[class*=cookie i], [data-ui*=cookie i], [id*=consent i], [class*=consent i]')]
     .filter(b => /cookie/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '').slice(0, 600)));
@@ -1032,10 +1096,15 @@ def decline_cookies(page: Any) -> bool:
     """Decline a cookie banner's optional cookies, so it no longer covers the form: Workable's notice laid a backdrop
     over the Submit button (Serko, 2026-11-24). Only a Decline/Reject button inside a box about cookies is clicked."""
     try:
-        clicked = bool(page.evaluate(_COOKIE_DECLINE_JS))
-        if clicked:
-            page.wait_for_timeout(500)
-        return clicked
+        for _ in range(3):  # OneTrust's preferences open first, then decline there
+            clicked = page.evaluate(_COOKIE_DECLINE_JS)
+            if clicked == "opened":
+                page.wait_for_timeout(800)
+                continue
+            if clicked:
+                page.wait_for_timeout(500)
+            return bool(clicked)
+        return False
     except Exception:
         return False
 
@@ -1170,7 +1239,7 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
             label_of[f["key"]] = label
 
     def find(a: Any) -> Any:
-        block = root.locator(f"[data-helper-key={json.dumps(a.field)}]")
+        block = root.locator(f"[data-helper-key={json.dumps(a.field, ensure_ascii=False)}]")
         wanted = " ".join(a.label.lower().split())
         # a key numbered by position can name another question on this load: Rippling's input-74 was "Do you
         # currently require Visa Sponsorship?" when planned and "Will you require ... in the future?" in the window,
@@ -1190,7 +1259,7 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
                 files = [k for found in by_label.values() for k, t in found if t == "file"]
                 keys = files if len(files) == 1 else keys
             if len(keys) == 1:
-                block = root.locator(f"[data-helper-key={json.dumps(keys[0])}]")
+                block = root.locator(f"[data-helper-key={json.dumps(keys[0], ensure_ascii=False)}]")
             elif stale:  # never another question's box: "field not found" is reported instead
                 block = root.locator('[data-helper-key="helper:no-such-field"]')
         return block
@@ -1229,7 +1298,7 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
         if getattr(a, "key", None) not in ("address_zip", "address_city", "address_county") or not a.value \
                 or a.kind in ("skip", "unknown"):
             continue
-        block = root.locator(f"[data-helper-key={json.dumps(a.field)}]")
+        block = root.locator(f"[data-helper-key={json.dumps(a.field, ensure_ascii=False)}]")
         if not block.count() or _shown_value(block):
             continue
         try:
@@ -1258,6 +1327,9 @@ b => {
   if (b.querySelector('[aria-checked=true], [aria-selected=true][role=option]')) return true;
   // an upload shows its file's name; the box's own hint (".pdf, .doc, .docx, .txt") names no file (Netflix, 2026-12-20)
   if (/[\w)\]-]\.(pdf|docx?|rtf|odt)\b/i.test(b.innerText || '')) return true;
+  // a multi-select shows its picks in its own label, never in its hidden input (Disney's PrimeVue box, 2026-12-22)
+  const multi = b.querySelector('.p-multiselect-label');
+  if (multi && !multi.matches('.p-placeholder, .p-multiselect-label-empty') && (multi.innerText || '').trim()) return true;
   const combo = b.getAttribute('role') === 'combobox' ? b : b.querySelector('[role=combobox]');
   const shown = combo && !combo.matches('input') ? (combo.innerText || '').trim() : '';
   return !!shown && !/^(select|choose|--|search)/i.test(shown);
@@ -1276,7 +1348,7 @@ def empty_required(root: Any) -> list[str]:
     for f in fields:
         if not f.get("required"):
             continue
-        block = root.locator(f"[data-helper-key={json.dumps(f['key'])}]")
+        block = root.locator(f"[data-helper-key={json.dumps(f['key'], ensure_ascii=False)}]")
         try:
             if block.count() and not block.first.is_visible():
                 continue

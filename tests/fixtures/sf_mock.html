@@ -40,6 +40,12 @@ if (!/successfactors/.test(location.hostname)) {           // the company's care
     const v = document.getElementById('otp').value; rec('passcode', v);
     if (v === '482913') { localStorage.setItem('account', '1'); location.href = '/portalcareer?_s.crb=abc'; }
     else app.append(el('p', {class: 'err', text: 'The passcode is not valid.'})); }}));
+} else if (/existsPage=1/.test(query)) {                   // Seagate (2026-12-21): Create Account's own "already exists" page
+  app.append(el('h2', {text: 'Career Opportunities: Create an Account'}));
+  app.append(el('h3', {text: 'Account Already Exists'}));
+  app.append(el('p', {text: 'There is already an account with the email alex@mockmail.test. Click Sign In to sign in to the account, or Send Password Reset Email if you have forgotten your password.'}));
+  app.append(el('button', {type: 'submit', text: 'Sign In', onclick: () => { location.href = '/career?company=mockco'; }}));
+  app.append(el('button', {type: 'submit', id: 'fbclc_resetPasswordEmail', text: 'Send Password Reset Email', onclick: () => rec('reset', true)}));
 } else if (/create=1/.test(query)) {
   app.append(el('h2', {text: 'Career Opportunities: Create an Account'}));
   const f = (id, label, type) => app.append(el('div', {}, el('label', {for: id, text: label}), el('input', {id, type: type || 'text'})));
@@ -54,12 +60,17 @@ if (!/successfactors/.test(location.hostname)) {           // the company's care
      el('input', {type: 'radio', name: 'fbclc_searPref', id: 'pref' + i}), t)));
   app.append(el('label', {}, el('input', {type: 'checkbox', id: 'fbclc_campaignEmailEnabled'}), 'Hear more about career opportunities'));
   const status = el('span', {id: 'privacyStatus'});
-  app.append(el('a', {href: 'javascript:void(0)', id: 'dataPrivacyId', text: 'Read and accept the data privacy statement.', onclick: () => {
+  const openDlg = () => { if (document.getElementById('dlg')) return;
     app.append(el('div', {class: 'dlg', id: 'dlg'}, 'Data privacy statement...',
       el('button', {id: 'dlgButton_21:', text: 'Accept', onclick: () => { status.textContent = 'Data privacy statement has been accepted.';
         localStorage.setItem('privacy', '1'); document.getElementById('dlg').remove(); }}),
-      el('button', {id: 'dlgButton_22:', text: 'Decline', onclick: () => document.getElementById('dlg').remove()})));
-  }}), status);
+      el('button', {id: 'dlgButton_22:', text: 'Decline', onclick: () => document.getElementById('dlg').remove()}))); };
+  // Churchill Downs (2026-12-21): its long notice opened after seconds ('slowPrivacy'), or not for helper at all
+  // ('deadPrivacy'); then Create Account opened it over the form with "Terms of Use (required)"
+  const link = el('a', {href: 'javascript:void(0)', id: 'dataPrivacyId', text: 'Read and accept the data privacy statement.', onclick: () => {
+    if (localStorage.getItem('slowPrivacy')) setTimeout(openDlg, 2500); else if (!localStorage.getItem('deadPrivacy')) openDlg();
+  }});
+  if (localStorage.getItem('noPrivacyLink')) app.append(status); else app.append(link, status);
   // Westinghouse (2026-12-09): something sits over the button, so a click never lands (his click goes through)
   const holder = el('div', {style: 'position:relative;display:inline-block'}); app.append(holder);
   if (localStorage.getItem('stuck')) holder.append(el('div', {id: 'cover', style: 'position:absolute;inset:0;z-index:9'}));
@@ -71,7 +82,8 @@ if (!/successfactors/.test(location.hostname)) {           // the company's care
                    privacy: !!localStorage.getItem('privacy')});
     if (localStorage.getItem('exists')) { app.append(el('p', {class: 'err', text: 'An account with this email address already exists.'}),
                                                       el('a', {href: '/career?company=mockco', text: 'Please sign in'})); return; }
-    if (!localStorage.getItem('privacy')) { app.append(el('p', {class: 'err', text: 'Please accept the data privacy statement.'})); return; }
+    if (!localStorage.getItem('privacy')) { app.append(el('p', {class: 'err', text: 'Terms of Use (required)'})); openDlg(); return; }
+    if (localStorage.getItem('existsPage')) { location.href = '/career?company=mockco&existsPage=1'; return; }
     location.href = '/career?company=mockco&passcode=1'; }}));
 } else {                                                       // sign in
   app.append(el('h2', {text: 'Career Opportunities: Sign In'}));
@@ -84,7 +96,7 @@ if (!/successfactors/.test(location.hostname)) {           // the company's care
   }
   app.append(el('button', {text: 'Sign In', onclick: () => {
     rec('signin', {email: document.getElementById('username').value, pwd: !!document.getElementById('password').value});
-    if (localStorage.getItem('account') || localStorage.getItem('exists')) location.href = '/portalcareer?_s.crb=xyz';
+    if (localStorage.getItem('account') || localStorage.getItem('exists') || localStorage.getItem('existsPage')) location.href = '/portalcareer?_s.crb=xyz';
     else app.append(el('p', {class: 'err', text: 'Invalid username or password.'})); }}));
   app.append(el('p', {}, 'Not a registered user yet? ', el('a', {href: '/career?company=mockco&create=1', text: 'Create an account'})));
 }
@@ -97,7 +109,10 @@ function renderForm() {
   const id = () => String(n++) + ':';
   const G = !!localStorage.getItem('grainger');   // Grainger's layout (2026-12-04)
   const A = !!localStorage.getItem('armstrong');  // Armstrong's section names, and a resume that adds no rows (2026-12-09)
+  const O = !!localStorage.getItem('singularOther');  // Seagate's (2026-12-21): "Other" and "If you selected Other, ..."
+  const SG = !!localStorage.getItem('seagate');  // Seagate's school rows (2026-12-21): Degree, Country, School State...
   const W = !!localStorage.getItem('westinghouse');  // Westinghouse's (2026-12-09): empty rows, City and Start Date in a job
+  const EN = !!localStorage.getItem('entergy');  // Entergy's school rows (2026-12-22): Country, State, City, School
   app.innerHTML = '';
   app.append(el('h1', {text: 'Software Engineering Intern (Summer 2027) (123)'}));
   app.append(el('p', {text: 'Thank you for your interest in our company.'}));
@@ -199,6 +214,35 @@ function renderForm() {
   const e = sections[EDU];
   for (let i = 0; i < (S.schools || 0); i++) {
     if (W) { text(e, 'sch' + i + 'school', 'Institution/School', true, 'VFLD1'); continue; }
+    if (SG) {                                                  // Seagate: the school list waits for the country
+      for (const [k, label] of [['start', 'Start Date'], ['end', 'End Date']]) { const key = 'sch' + i + k;
+        const box = el('div', {id: id() + '_datepicker', class: 'datePicker'});
+        const dp = el('ui5-date-picker-xweb-calendar-widget', {'ui5-date-picker': '', placeholder: 'MM/DD/YYYY', title: label, 'accessible-name': label, value: S[key] || ''});
+        dp.addEventListener('change', () => { S[key] = dp.getAttribute('value'); save(); }); box.append(dp);
+        e.append(el('div', {class: 'RCMFormField'}, el('label', {for: box.id, text: label}), box)); }
+      combo(e, 'sch' + i + 'major', 'Major', true, ['Computer Engineering', 'Computer Science', 'Data Science']);
+      combo(e, 'sch' + i + 'level', 'Degree', true, ["Associate's Degree", "Bachelor's Degree", "Master's Degree", 'Doctorate Degree']);
+      combo(e, 'sch' + i + 'loc', 'Country', true, Array.from({length: 120}, (_, k) => 'AAA LAND ' + k).concat(['India', 'United States']), {after: () => {
+        const s = document.querySelector('[data-school="' + i + '"]'); s.disabled = false;
+        document.getElementById(s.id.replace('_input', '_selectButton')).disabled = false; }});
+      combo(e, 'sch' + i + 'school', 'School Name', true, ['EXAMPLE STATE UNIVERSITY', 'EXAMPLE UNIVERSITY', 'Other'],
+            {disabled: () => !S['sch' + i + 'loc'], mark: String(i)});
+      text(e, 'sch' + i + 'other', 'If you selected Other, please enter your school name', false, 'VFLD5');
+      combo(e, 'sch' + i + 'state', 'School State', true, ['Massachusetts', 'Springfield State', 'Washington', 'Not Applicable']);
+      combo(e, 'sch' + i + 'student', 'Current Student', true, ['No', 'Yes']);
+      combo(e, 'sch' + i + 'grad', 'Did you graduate?', true, ['Current Student', 'No', 'Yes']);
+      continue;
+    }
+    if (EN) {                                                  // Entergy (2026-12-22): Country, State and City before School
+      combo(e, 'sch' + i + 'loc', 'Country', true, ['India', 'United States']);
+      combo(e, 'sch' + i + 'state', 'State', true, ['Alabama', 'Springfield State', 'Washington', 'Outside the U.S.']);
+      text(e, 'sch' + i + 'city', 'City', true, 'VFLD6');
+      combo(e, 'sch' + i + 'school', 'School', true, ['EXAMPLE STATE UNIVERSITY', 'EXAMPLE UNIVERSITY',  // no Other
+        'EXAMPLE INSTITUTE OF TECHNOLOGY', 'MOCK INSTITUTE OF TECHNOLOGY - MUMBAI']);
+      combo(e, 'sch' + i + 'level', 'Degree', true, ["Bachelor's Degree", "Master's Degree"]);
+      combo(e, 'sch' + i + 'major', 'Major', true, ['Computer Engineering', 'Computer Science']);
+      continue;
+    }
     if (G) {                                                   // Grainger: each row asks the highest level completed
       combo(e, 'sch' + i + 'level', 'What is the highest level of education you have completed, if any?', true,
             ['High School or Equivalent', "Associate's Degree", "Bachelor's Degree", "Master's Degree", 'Doctorate']);
@@ -212,10 +256,10 @@ function renderForm() {
     combo(e, 'sch' + i + 'loc', 'Location', true, ['United States', 'Canada', 'India'], {after: () => {
       const s = document.querySelector('[data-school="' + i + '"]'); s.disabled = false;
       document.getElementById(s.id.replace('_input', '_selectButton')).disabled = false; }});
-    const schools = ['EXAMPLE STATE UNIVERSITY', 'EXAMPLE TECH COLLEGE'].concat(Array.from({length: 120}, (_, k) => 'AAA COLLEGE ' + k)).concat(['EXAMPLE UNIVERSITY', 'Others']);
+    const schools = ['EXAMPLE STATE UNIVERSITY', 'EXAMPLE TECH COLLEGE'].concat(Array.from({length: 120}, (_, k) => 'AAA COLLEGE ' + k)).concat(['EXAMPLE UNIVERSITY', O ? 'Other' : 'Others']);
     combo(e, 'sch' + i + 'school', "School (If you select 'GED' or 'High School' in Education Level, please choose 'Others' here)", true, schools,
           {disabled: () => !S['sch' + i + 'loc'], mark: String(i)});
-    text(e, 'sch' + i + 'other', "If you select 'Others' in School, please provide the school name here", false, 'VFLD5');
+    text(e, 'sch' + i + 'other', O ? 'If you selected Other, please enter your school name' : "If you select 'Others' in School, please provide the school name here", false, 'VFLD5');
     text(e, 'sch' + i + 'major', "Major / Area of Study (If you don't have any majors, please enter N/A)", true, 'VFLD6');
     combo(e, 'sch' + i + 'status', 'Status', true, ['Completed', 'In Progress']);
   }
@@ -246,7 +290,7 @@ function renderForm() {
   const d = el('ui5-date-picker-xweb-calendar-widget', {'ui5-date-picker': '', placeholder: 'MM/DD/YYYY', title: 'Date', 'accessible-name': 'Date', value: S.date || ''});
   d.addEventListener('change', () => { S.date = d.getAttribute('value'); save(); }); dbox.append(d);
   q.append(el('div', {class: 'RCMFormField'}, el('label', {for: dbox.id}, el('span', {class: 'requiredField', text: '*'}), ' Date'), dbox));
-  const ta = el('textarea', {id: id() + '_txtArea'}); ta.value = S.referred || ''; ta.oninput = () => { S.referred = ta.value; save(); };
+  const ta = el('textarea', {id: id() + '_txtArea'}); ta.maxLength = 200; ta.value = S.referred || ''; ta.oninput = () => { S.referred = ta.value; save(); };
   field(q, '1. Were you referred by an employee? if yes, please enter their name.', true, ta);
   radios(q, 'auth', '3. Are you legally authorized to work in the United States?', true);
   radios(q, 'sponsor', '4. Will you now or in the future require visa sponsorship for employment at Mockco, Inc.?', true);

@@ -205,7 +205,7 @@ def match(raw: bytes, req: Request) -> Optional[str]:
         # Recruiting Team" (2026-12-03): the code is the first 6 to 8 digit number after the words. Or from the
         # company's own domain: Grainger's came as "Grainger Careers <noreply@grainger.com>" (2026-12-04)
         own = _own_domain(req.company, domain)
-        if not re.search(r"(?:^|\.)(successfactors|sapsf)\.(com|eu)$", domain) and not own:
+        if not re.search(r"(?:^|\.)(successfactors|sapsf)\.(com|eu)$|(?:^|\.)ns2cloud\.com$", domain) and not own:
             return None
         # Crocs' says only "OTP": "Please use the below OTP to log into your account with Crocs Careers. OTP 123456",
         # from "Recruitment Department" at crocs.com (2026-12-14: the window waited for a code that had come)

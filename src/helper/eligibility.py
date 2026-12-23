@@ -117,10 +117,11 @@ _MONTHS = (r"January|February|March|April|May|June|July|August|September|October
 _SEASONS = r"Spring|Summer|Fall|Autumn|Winter"
 # "Timing: May/June 2027 - August/September 2027" pairs its months (Trimble, 2026-12-17: read as no season, so the
 # summer internship got May 2027 instead of December 2027); the first month of each pair counts
+# "Duration: June, 2027- August, 2027" puts a comma after each month (Northwell, 2026-12-22)
 _MONTH_RANGE_RE = re.compile(
-    rf"(?i)\b({_MONTHS})\.?(?:\s*/\s*(?:{_MONTHS})\.?)?\s*(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s*)?(?:(20\d\d)\s*)?"
+    rf"(?i)\b({_MONTHS})\.?(?:\s*/\s*(?:{_MONTHS})\.?)?\s*(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s*)?(?:,\s*)?(?:(20\d\d)\s*)?"
     rf"(?:-|–|to|through|until)\s*({_MONTHS})\.?(?:\s*/\s*(?:{_MONTHS})\.?)?\s*(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s*)?"
-    rf"(20\d\d)\b"
+    rf"(?:,\s*)?(20\d\d)\b"
 )
 
 
@@ -314,6 +315,7 @@ _FORM_US_PERSON_RE = re.compile(
     r"(?i)\b(?:must|required to|need to)\s+be\b.{0,20}?\bU\.?\s?S\.?\s+citizens?\b.{0,80}?\bpermanent residents?\b"
     r".{0,80}?\b(?:protected (?:persons?|individuals?)|asylees?|refugees?)\b"
 )
+_STATES_RULE_RE = re.compile(r"(?i)\b(?:requires?|required)\b")
 _CITIZEN_RE = re.compile(
     r"(?i)\b(?:must be|requires?|required to be|only|open to)\b[^.\n]{0,40}?\bU\.?S\.? citizens?(?:hip)?\b"
     r"|\bU\.?S\.? citizens?(?:hip)? (?:is |are )?(?:required|only)\b"
@@ -330,7 +332,7 @@ _CLEARANCE_RE = re.compile(
     r"(?:U\.S\.(?:A\.)?|[^.\n]){0,60}?\bclearance\b"
     # "Eligibility to obtain a DoD security clearance, which includes U.S. citizenship", "must meet eligibility
     # requirements for obtaining a DoD Security Clearance" (Applied Research Associates, 2026-11-22)
-    r"|\beligibility\b[^.\n]{0,40}?\b(?:obtain(?:ing)?|hold(?:ing)?)\b[^.\n]{0,40}?\bclearance\b"
+    r"|\beligibility\b[^.\n]{0,40}?\b(?:obtain(?:ing)?|hold(?:ing)?)\b(?:U\.S\.(?:A\.)?|[^.\n]){0,40}?\bclearance\b"
     # "Required Qualifications: TS/SCI with Full Scope Polygraph" names no "clearance" (Freedom Technology
     # Solutions Group, 2026-11-24); a preferred one doesn't block
     r"|\b(?:TS/SCI|top secret)\b[^.\n]{0,30}?\b(?:with|w/)\s*(?:an?\s+)?(?:full[- ]scope\s+|FS\s+|CI\s+)?poly(?:graph)?\b"
@@ -382,8 +384,12 @@ _MASTERS_RE = re.compile(r"(?i)\b(?:master['’]?s|M\.?S\.?(?!\w)|MSc|graduate s
 _DEGREE_ASK_RE = re.compile(r"(?i)\b(?:pursuing|enrolled|degree|students?)\b")
 # a sentence about what PhD interns are paid says nothing about who may apply: "Additional compensation may be
 # available for intern PhD candidates" blocked Marvell's Business Analyst Intern, BS (2026-12-08)
-_PHD_UNLESS_RE = re.compile(_MASTERS_RE.pattern + r"|\b(?:compensation|salary|salaries|pay|paid|stipends?|bonus)\b",
-                            re.IGNORECASE)
+_PAY_WORDS = r"\b(?:compensation|salary|salaries|pay|paid|stipends?|bonus)\b"
+_PHD_UNLESS_RE = re.compile(_MASTERS_RE.pattern + "|" + _PAY_WORDS, re.IGNORECASE)
+# nor does a pay sentence that lists degrees open a PhD posting to master's students: "actual pay will be determined
+# based on ... degree-seeking academic program (PhD, Master's, Bachelor's, etc)" let Intuitive's PhD-only Computer
+# Vision intern through (2026-12-22)
+_PAY_RE = re.compile(_PAY_WORDS, re.IGNORECASE)
 # "Master level degree candidate or a rising senior working towards a bachelor's degree" (BioMarin, 2026-12-10)
 _GRAD_LEVEL_RE = re.compile(r"(?i)\b(?:master['’]?s|master[\s-]+level|M\.?S\.?|graduate (?:students?|degree|program)"
                             r"|Ph\.?D\.?|MBA)\b")
@@ -639,6 +645,18 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
             if m:
                 years = [int(y) for y in re.findall(r"20\d\d", m.group(0))]
                 lo, hi = (min(years), 1), (max(years), 12)
+                lower = max(lower, lo) if lower else lo
+                upper = min(upper, hi) if upper else hi
+                found = True
+        if not found:
+            # months joined by a slash share the year after them: "an anticipated graduation date of May/ June 2028"
+            # (Santander, 2026-12-21) named no date the patterns below could read, so it was built for December 2027
+            m = re.search(rf"(?i)\bgraduat\w*\s+(?:(?:date|year|term)\s*)?(?:of|is|in|:|=)?\s*"
+                          rf"((?:{_MONTHS})\.?(?:\s*(?:/|or|-|–)\s*(?:{_MONTHS})\.?)+)\s+(?:of\s+)?(\d{{4}})", s)
+            spans = [r for name in re.split(r"(?i)\s*(?:/|\bor\b|-|–)\s*", m.group(1))
+                     if (r := _when_range(f"{name.rstrip('.')} {m.group(2)}"))] if m else []
+            if spans:
+                lo, hi = min(r[0] for r in spans), max(r[1] for r in spans)
                 lower = max(lower, lo) if lower else lo
                 upper = min(upper, hi) if upper else hi
                 found = True
@@ -1079,7 +1097,11 @@ def check_eligibility(
     export = [s for s in _matching(sentences, _EXPORT_RE) if s not in us_person or is_citizen]
     if export:
         flag("export_control", "warning", "Export control: the role may require government authorization.", export)
-    citizen = _matching(sentences, _CITIZEN_RE)
+    # a form question that states the rule, never one that asks his status: "This position requires an Active or the
+    # eligibility to obtain a U.S. DoW Secret Security Clearance (U.S. Citizenship Required)." was only on Shield AI's
+    # Ashby form (2026-12-22), so the posting was built
+    stated = [q.label for q in job.questions or [] if q.label and _STATES_RULE_RE.search(q.label)]
+    citizen = _matching(sentences, _CITIZEN_RE) + [x for x in stated if _CITIZEN_RE.search(x)]
     if citizen and not is_citizen:
         flag("citizenship_required", "blocker", "It requires U.S. citizenship, which your profile says you don't have.",
              citizen)
@@ -1087,7 +1109,7 @@ def check_eligibility(
     if trust and not is_citizen:
         flag("public_trust", "blocker", "It requires a Public Trust clearance, which needs at least 3 years of U.S. "
              "residency.", trust[:2])
-    clearance = _matching(sentences, _CLEARANCE_RE)
+    clearance = _matching(sentences, _CLEARANCE_RE) + [x for x in stated if _CLEARANCE_RE.search(x)]
     has_clearance = bool(profile and (profile.tier2.security_clearance.value or "").lower() not in ("", "no", "none"))
     if clearance and not has_clearance:
         flag("clearance_required", "blocker", "It requires a security clearance; you have none, and getting one needs "
@@ -1102,7 +1124,7 @@ def check_eligibility(
              "screened out).", undergrad)
     # "We are seeking a PhD research intern ... Currently pursuing a PhD in ..." (ASML, 2026-11-16)
     phd_only = _matching_unless([job.role_title, *sentences], _PHD_ONLY_RE, _PHD_UNLESS_RE)
-    if phd_only and not any(_MASTERS_RE.search(s) for s in sentences if _DEGREE_ASK_RE.search(s)):
+    if phd_only and not any(_MASTERS_RE.search(s) for s in sentences if _DEGREE_ASK_RE.search(s) and not _PAY_RE.search(s)):
         flag("phd_only", "blocker", "It's for PhD students; you're in a master's program.", phd_only[:2])
     research = _matching(sentences, _RESEARCH_ROLE_RE)
     if research:

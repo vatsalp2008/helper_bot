@@ -757,7 +757,7 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
         actx.approved = _approved(paths)
         stop = False
         for _ in range(FORM_PAGES):
-            current = plan_answers(adapter.discover(form), actx).answers
+            current = plan_answers(_settled_questions(adapter, form, page), actx).answers
             here = adapter.form_signature(page)
             _ask_claude_midfill(paths, state, job, current, lambda here=here: adapter.form_signature(page) != here,
                                 wait * 60, poll_seconds)
@@ -784,7 +784,46 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
         _say(f"Next page: filling {sum(a.kind not in ('skip', 'unknown') for a in current)} question(s).")
         results += adapter.fill_form(form, current, pdf, country=profile.tier1.address.country,
                                      city=profile.tier1.address.city, pause=make_pause(cfg))
+        if site_kind(getattr(job, "ats", "") or "") == "generic":
+            # a question an answer draws below it, on a later page too: Disney's "If no, please select the answer
+            # that best describes you" showed after the student visa answer and stayed empty (2026-12-22)
+            for _ in range(2):
+                late = _plan_live(paths, cfg, state, job, page, form, adapter, wait, poll_seconds,
+                                  known=frozenset(a.field for a in plan.answers)
+                                  | frozenset(_norm_label(a.label) for a in plan.answers))
+                if not late:
+                    break
+                plan.answers.extend(late)
+                write_json(folder / PLAN, plan.model_dump(mode="json"))
+                _say(f"{len(late)} more question(s) appeared on this page after those answers; filling them.")
+                results += adapter.fill_form(form, late, pdf, country=profile.tier1.address.country,
+                                             city=profile.tier1.address.city, pause=make_pause(cfg))
     return page, form, results
+
+
+SETTLE_SECONDS = 8.0
+
+
+def _settled_questions(adapter: Any, form: Any, page: Any, seconds: float = SETTLE_SECONDS,
+                       poll_ms: int = 700) -> list[Any]:
+    """A new step's questions once they stop arriving: Disney's last page drew its questions a moment after its
+    address changed, helper read none of them, and the College Program, housing, academic level and student visa
+    questions stayed empty (2026-12-22). Read until three reads in a row find the same questions (some arrive in
+    two waves), or time runs out."""
+    deadline = time.monotonic() + seconds
+    last: Optional[list[str]] = None
+    same = 0
+    while True:
+        found = adapter.discover(form)
+        keys = [getattr(q, "field_name", "") for q in found]
+        same = same + 1 if keys == last else 0
+        if (found and same >= 2) or time.monotonic() > deadline:
+            return found
+        last = keys
+        try:
+            page.wait_for_timeout(poll_ms)
+        except Exception:
+            return found
 
 
 def _norm_label(label: str) -> str:

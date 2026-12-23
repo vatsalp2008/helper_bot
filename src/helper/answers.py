@@ -200,8 +200,17 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                     r"|^\W*if you were referred\b.{0,80}\b(list|provide|enter|share|give)\b.{0,20}"
                     r"\b(their|the (employee|person|referrer)'?s?)\b.{0,30}\bnames?\b"
                     r"|^\W*(hire|end|termination|separation|rehire) date (with|at)\b", 0.9),
-    ("if_yes_na", r"^\W*if (yes|so|you answered yes)\b(?=.*\b(n/?a|not applicable)\b)"
-                  r"(?=.*\b(individual|relationship|relative|official|institution|person|family)\b)", 0.9),
+    ("if_yes_na", r"^\W*if (yes|so|you answered\W+yes)\b(?=.*\b(n/?a|not applicable)\b)"
+                  r"(?=.*\b(individual|relationship|relative|official|institution|person|family)\b)"
+                  # 'If you answered "Yes" and are a former LM employee: Enter the LM Person/Employee ID ... If you
+                  # answered "No", enter N/A.' got his email from "LM email address" (Lockheed Martin, 2026-12-22);
+                  # past employers are all in the master list, so the question above it is No
+                  r"|^\W*if you answered\W+yes\W+and (are|were) a (former|previous|past)\b.{0,40}\b(employee|"
+                  r"contractor)\b(?=.*\bif you answered\W+no\W+(please )?(enter|type|write|put)\s+n/?a\b)"
+                  # "Please list the details of your request. If no disability or religious accommodation is
+                  # required, please type N/A." got "No disability" from the EEO rule (Lockheed Martin, 2026-12-22)
+                  r"|\bdetails of your (accommodation )?request\b.{0,40}\bif no\b.{0,60}\baccommodation\b.{0,40}"
+                  r"\b(required|needed)\b.{0,20}\b(enter|type|write|put)\s+n/?a\b", 0.9),
     # "Do you or any member(s) of your Immediate Family have a Direct Interest in any business that Competes with or is
     # a Supplier or customer of Insulet?" (2026-12-02): No, like his other conflict-of-interest answers
     ("conflict_interest", r"\b(direct|financial|economic|ownership|material)\s+interests?\b.{0,80}\b(compet\w*|"
@@ -596,7 +605,14 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                      # investigational drugs", "the subject of any pending inquiry by any governmental entity or
                      # licensing association"
                      r"|\blist of excluded individuals\b|\b(disqualified|restricted) by the (fda|hhs)\b"
-                     r"|\bpending inquiry by any governmental\b", 0.95),
+                     r"|\bpending inquiry by any governmental\b"
+                     # Northwell's Oracle (2026-12-22): "sanctioned as a result of alleged fraud and abuse Medicare or
+                     # Medicaid...", "on the federal government's exclusion list ... (HEAL)", "the subject of a pending
+                     # action or proceeding involving fraud or abuse...", and "Is your license (clinical, driver's
+                     # etc.) ... the subject of investigation ... suspended or revoked?"
+                     r"|\bsanctioned\b.{0,80}\b(fraud|medicare|medicaid|health ?care programs?)\b|\bexclusion list\b"
+                     r"|\bpending (action|proceeding)\b.{0,60}\b(fraud|abuse)\b"
+                     r"|\blicen[cs]e\b.{0,120}\b(investigation|surrendered|suspended|revoked)\b", 0.95),
     ("background_check", r"\bbackground (check|screen)", 0.9),
     ("clearance", r"\bclearance\b", 0.9),
     # military service, his or a spouse's or partner's: always No (Vatsal, 2026-11-16). Before the veteran rule.
@@ -624,10 +640,16 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("address_line_extra", r"\baddress (line )?[3-9]\b", 0.9),
     ("address_line2", r"\baddress (line )?2\b|^\s*(apartment|apt|suite|unit)\b", 0.85),
     # "Address1" (Oracle's own site, 2026-12-01)
-    ("address_street", r"\bstreet\b|\baddress line\b|\b(mailing|home) address\b" + _ADDRESS_PART + r"|^\s*address\s*1?\s*$"
+    # "Address1:" with its colon (Entergy's SuccessFactors, 2026-12-21: it came to Claude)
+    ("address_street", r"\bstreet\b|\baddress line\b|\b(mailing|home) address\b" + _ADDRESS_PART + r"|^\s*address\s*1?\s*:?\s*$"
      # "Address (cannot be PO Box)" (Medical Associates, 2026-12-18)
      r"|^\s*address\s*\([^)]*\bp\.?\s*o\.?\s*box(es)?\b[^)]*\)\W*$", 0.85),
-    ("address_country", r"^\s*country\b|\baddress country\b", 0.85),
+    # never a numbered "Country 1:", "Country 2:": Entergy's list of citizenship countries for nuclear-facility applicants
+    # (2026-12-21) got his address country, "United States", in each
+    # "Residence Country" (Seagate's SuccessFactors, 2026-12-21: it went to Claude, whose answer can't name a country
+    # its long list hadn't loaded yet)
+    ("address_country", r"^\s*country\b(?!\s*\d)|\baddress country\b|^\s*(residence|residential) country\b"
+                        r"|^\s*country of residence\b", 0.85),
     # "Do you currently reside in Houston, TX?" (Persona AI, 2026-12-08): checked against his own city
     ("reside_in_place", r"^\W*(do|are) you (currently |presently )?(reside|live|living|residing|located|based) in\b",
      0.9),
@@ -799,6 +821,13 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
         # acknowledge", came to Claude. A required question whose only answer acknowledges is one of the
         # acknowledgments helper ticks itself (Vatsal, 2026-11-28: "tick those urself")
         return "terms_consent", 0.9
+    if q.options and len(q.options) == 1 and _ACKNOWLEDGE_ONLY_RE.fullmatch(q.options[0]) and \
+            re.search(r"(?i)\b(consent|privacy)\b", text) and \
+            re.search(r"(?i)\bprivacy\b.{0,40}\b(policy|notice|statement)\b|/privacy\b", q.description or ""):
+        # "Application consent for X" with the one choice "I Accept", its privacy-policy consent only in the
+        # description (Tapestry at X, Google's Greenhouse board, 2026-12-22): an application privacy consent he
+        # accepts like the others (Vatsal, 2026-11-28), even where the form marks it optional
+        return "terms_consent", 0.9
     if q.options and re.fullmatch(r"(?i)\W*i am (one of the following|an?)\W*", text) and \
             sum(bool(re.search(r"(?i)\bu\.?\s?s\.? citizen\b|\bpermanent resident\b", o)) for o in q.options) >= 2:
         # "I am one of the following:" with U.S. citizen, Permanent resident, ..., Visa holder (Atlanta Fed, 2026-12-01)
@@ -834,6 +863,11 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             # "What is your major? Please describe why you feel it is applicable to our summer internship."
             # (NinjaHoldings, 2026-12-17) asks for a reason too: the bare "Computer Science" left it unanswered on a
             # form that auto-submits, so Claude drafts it
+            continue
+        if key == "keep_for_other_roles" and re.search(r"(?i)\bsecurity (clearance|prescreen)", text):
+            # "...are you willing to complete a Security Prescreen Questionnaire? Your No answer has no bearing on
+            # whether or not you will be considered for other positions." isn't the talent-pool consent (Lockheed
+            # Martin, 2026-12-22)
             continue
         if key == "terms_consent" and not q.required and re.fullmatch(r"(?i)\W*I (acknowledge|consent|agree|accept)\W*",
                                                                       text):
@@ -1676,7 +1710,15 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             # from January 2027, so an internship's own start date works
             return Value(_yes_no(q.options)[0], "rule: internships can start now; he's free from January 2027 "
                          "(Vatsal, 2026-11-15)", confidence=0.95)
-        return _start_date(ctx)
+        start = _start_date(ctx)
+        if start.text and not q.options and ctx.employment in ("internship", "co_op") and re.search(
+                r"(?i)\bstart\w*\s+(?:and|&|/)\s+end\b|\bstart\b[^?]{0,40}\band\b[^?]{0,20}\bend\b", q.label):
+            # "When are you available to start and end the internship?" (Tapestry at X, 2026-12-22) got the bare start
+            # date: he's free from January and stays the whole term
+            term = "co-op" if ctx.employment == "co_op" else "internship"
+            return Value(f"I can start as early as {start.text} and can stay for the full length of the {term}.",
+                         start.source)
+        return start
     if key == "current_salary":
         return Value(None, "", note="what you earn now isn't in the profile or the master list, so you answer it")
     if key == "salary":
@@ -1862,6 +1904,12 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                 return Value(pick, "rule: any source when the usual one isn't listed (Vatsal, 2026-11-16)")
         return Value(t1.how_did_you_hear, "profile how_did_you_hear", fallback_other=True, aliases=aliases)
     if key == "age_18":
+        # "If hired and under 18, can you furnish a work permit?" with N/A its only choice (Northwell, 2026-12-22):
+        # he's over 18, so it doesn't apply
+        if re.search(r"(?i)\b(under|younger than|less than) (18|eighteen)\b", q.label):
+            na = [o for o in q.options if re.search(r"(?i)^\W*(n/?a|not applicable)\b", o)]
+            if na or not q.options:
+                return Value(na[0] if na else "N/A", "rule: he is over 18, so an under-18 question doesn't apply")
         return tier2(t2.age_18_or_older, "age_18_or_older")
     if key == "background_check":
         return tier2(t2.background_check_consent, "background_check_consent")

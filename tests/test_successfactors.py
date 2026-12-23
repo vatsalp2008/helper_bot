@@ -44,6 +44,11 @@ def test_links_and_routing() -> None:
     assert "successfactors" not in STOPPED and site_kind("successfactors") == "successfactors"
     assert "successfactors" in REVIEW_ONLY and "successfactors" not in YOU_APPLY
     assert sf.is_sf_host("https://career41.sapsf.com/portalcareer") and not sf.is_sf_host(POSTING)
+    # SAP NS2's SuccessFactors cloud (Entergy, 2026-12-21): its account page is SuccessFactors' own, so the login may go there
+    ns2 = "https://career-hcm20.ns2cloud.com/career?company=ENTHCM20&career_ns=job_listing"
+    assert sf.is_sf_host(ns2) and sf.parse_ref(ns2) == sf.SFRef("career-hcm20.ns2cloud.com", "ENTHCM20")
+    assert detect_ats(ns2) == "successfactors"
+    assert not sf.is_sf_host("https://www.ns2cloud.com/login") and not sf.is_sf_host("https://career.ns2cloud.com.example/")
 
 
 def test_small_helpers() -> None:
@@ -115,6 +120,11 @@ def test_the_passcode_email_is_matched_to_this_company_only() -> None:
     old = _mail("Mockco Recruiting Team <noreply@successfactors.com>", "One-Time Password",
                 "Your one-time password is 48291375.", now - 3600)
     assert mailcodes.match(old, req) is None
+    # SAP NS2's SuccessFactors cloud (Entergy, 2026-12-21) may send it from its own domain
+    ns2 = _mail("Mockco Recruiting Team <noreply@ns2cloud.com>", "One-Time Password for Candidate Account Verification",
+                "Your one-time password is 48291375. Mockco Recruiting", now + 20)
+    assert mailcodes.match(ns2, mailcodes.Request("successfactors", now, "career-hcm20.ns2cloud.com", "Mockco")) \
+        == "48291375"
     assert "successfactors" in mailcodes.KINDS
     # Crocs' says only "OTP", from its own domain (2026-12-14)
     crocs = _mail("Recruitment Department <noreply@mockco.example>", "Welcome to Mockco Careers - Your OTP",
@@ -176,6 +186,7 @@ def flow(said: list[str], pdf: Path, *, has_account: bool = False, code: str = "
         for a in answers:
             if a.kind in ("free_text", "unknown", "confirm") and a.value is None:
                 if "referred" in a.label:
+                    assert a.max_length == 200  # the box's own limit reaches Claude (Churchill Downs, 2026-12-21)
                     a.kind, a.value = "auto", "No"
                 if "acceptable" in a.label:  # Grainger's background check and drug test (Claude, 2026-12-04)
                     a.kind, a.value = "auto", "Yes"
@@ -311,6 +322,79 @@ def test_grainger_s_layout_is_filled_too(page: Any, tmp_path: Path) -> None:
     assert rec["saved"] is True and not rec.get("applied")
 
 
+def test_a_school_list_whose_choice_is_other_gets_it_and_the_name(page: Any, tmp_path: Path) -> None:
+    """Seagate (2026-12-21): its list ends with "Other" and the name box reads "If you selected Other, please enter
+    your school name"; helper looked only for "Others" and left the school for him in five windows."""
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); "
+                  "localStorage.setItem('armstrong', '1'); localStorage.setItem('singularOther', '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    sf.run_flow(page, flow(said, pdf, has_account=True))
+    f = _recorded(page)["form"]
+    assert (f["sch0school"], f["sch1school"], f["sch1other"]) == ("EXAMPLE UNIVERSITY", "Other",
+                                                                 "Mock Institute of Technology")
+
+
+def test_seagate_s_school_rows_get_degree_country_state_and_dates(page: Any, tmp_path: Path) -> None:
+    """Seagate (2026-12-21): "Degree" and "Country" (its School Name list waits for the country), School State,
+    Current Student, "Did you graduate?" and the dates; helper filled only the major, so the undergraduate school was
+    left in five windows."""
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); "
+                  "localStorage.setItem('seagate', '1'); }")
+    said: list[str] = []
+    ctx = flow(said, pdf, has_account=True)
+    ctx.schools[0].location = "Seattle, WA"
+    page.goto(POSTING)
+    result = sf.run_flow(page, ctx)
+    f = _recorded(page)["form"]
+    assert (f["sch0level"], f["sch0loc"], f["sch0school"], f["sch0state"], f["sch0student"], f["sch0grad"]) == (
+        "Master's Degree", "United States", "EXAMPLE UNIVERSITY", "Washington", "Yes", "Current Student")
+    assert f["sch0start"] == "09/01/2025" and "sch0end" not in f  # no future end date for the school he's at
+    assert (f["sch1level"], f["sch1loc"], f["sch1school"], f["sch1other"], f["sch1state"], f["sch1student"],
+            f["sch1grad"]) == ("Bachelor's Degree", "India", "Other", "Mock Institute of Technology", "Not Applicable",
+                               "No", "Yes")
+    assert (f["sch1start"], f["sch1end"]) == ("10/01/2021", "05/01/2025")
+    assert not [r for r in result.results if not r.ok and "sch" in r.field], result.results
+
+
+def test_entergy_s_school_rows_get_state_and_city(page: Any, tmp_path: Path) -> None:
+    """Entergy (2026-12-22): each school row asks Country, State and City before School, and its India list names the
+    school its own way with no Other; helper filled only the country, so the undergraduate school's row was left."""
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); "
+                  "localStorage.setItem('entergy', '1'); }")
+    said: list[str] = []
+    ctx = flow(said, pdf, has_account=True)
+    ctx.schools[0].location = "Seattle, WA"
+    page.goto(POSTING)
+    result = sf.run_flow(page, ctx)
+    f = _recorded(page)["form"]
+    assert (f["sch0loc"], f["sch0state"], f["sch0city"], f["sch0school"], f["sch0level"], f["sch0major"]) == (
+        "United States", "Washington", "Seattle", "EXAMPLE UNIVERSITY", "Master's Degree", "Computer Science")
+    assert (f["sch1loc"], f["sch1state"], f["sch1city"], f["sch1school"], f["sch1level"], f["sch1major"]) == (
+        "India", "Outside the U.S.", "Mumbai", "MOCK INSTITUTE OF TECHNOLOGY - MUMBAI", "Bachelor's Degree",
+        "Computer Engineering")  # the list's own wording of the school: it has no Other
+    assert not [r for r in result.results if not r.ok and "sch" in r.field], result.results
+
+
+def test_a_school_in_the_list_s_own_words_is_the_same_school() -> None:
+    same = sf._school_words("University of Mumbai")
+    assert sf._school_words("Mumbai University") == same == sf._school_words("UNIVERSITY OF MUMBAI - Mumbai")
+    assert sf._school_words("University of Mumbai (UoM)") == same
+    assert sf._school_words("SNDT Women's University, Mumbai") != same
+    assert sf._school_words("Mumbai") != same and sf._school_words("University of Mumbai Law College") != same
+    # Entergy's list spells it "Northeastern Univiversity" beside other Northeasterns (2026-12-22)
+    ne = sf._school_words("Northeastern University")
+    assert sf._school_words("Northeastern Univiversity") == ne == sf._school_words("Northeastern Univ")
+    assert all(sf._school_words(o) != ne for o in ("Northeastern Illinois Univ", "Northeastern State University",
+                                                   "Northeastern Technical College", "Arkansas Northeastern College"))
+
+
 def test_armstrong_s_sections_get_their_rows_added(page: Any, tmp_path: Path) -> None:
     """Armstrong (2026-12-09): the sections read "Please provide the 3 most recent employers" and "Please provide your
     formal education", the resume upload added no rows, and helper found neither section: both schools were left
@@ -393,6 +477,25 @@ def test_an_account_that_already_exists_is_signed_in_to(page: Any, tmp_path: Pat
     rec = _recorded(page)
     assert "create" in rec and rec["signin"]["email"] == "alex@mockmail.test"
     assert result.account == "signed in"
+
+
+def test_an_already_exists_page_after_create_account_is_signed_in_to(page: Any, tmp_path: Path) -> None:
+    # Seagate (2026-12-21): Create Account led to its own "Account Already Exists" page with a Sign In button; helper
+    # noted an account it hadn't made and stopped there
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('existsPage', '1'); }")
+    said: list[str] = []
+    noted: list[str] = []
+    ctx = flow(said, pdf)
+    ctx.on_account = noted.append
+    page.goto(POSTING)
+    result = sf.run_flow(page, ctx)
+    rec = _recorded(page)
+    assert "create" in rec and rec["signin"]["email"] == "alex@mockmail.test"
+    assert "reset" not in rec
+    assert result.account == "signed in" and "created" not in noted
+    assert not any("doesn't recognise" in s for s in said), said
 
 
 def test_a_wrong_passcode_is_left_to_vatsal(page: Any, tmp_path: Path) -> None:
@@ -684,3 +787,83 @@ def test_a_classic_posting_on_successfactors_own_host_is_a_posting(page: Any) ->
         assert sf._stage(page) == "unknown"
     finally:
         sf.is_sf_host = original  # type: ignore[assignment]
+
+
+def test_a_privacy_statement_that_opens_slowly_is_still_accepted(page: Any, tmp_path: Path) -> None:
+    # Churchill Downs (2026-12-21): its long notice opened after helper's old 1.5-second pause, so Accept was never clicked
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('slowPrivacy', '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    result = sf.run_flow(page, flow(said, pdf))
+    assert _recorded(page)["create"]["privacy"] is True and result.account == "created"
+
+
+def test_a_privacy_statement_that_never_opens_leaves_create_account_to_him(page: Any, tmp_path: Path) -> None:
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('deadPrivacy', '1'); }")
+    said: list[str] = []
+    noted: list[str] = []
+    ctx = flow(said, pdf)
+    ctx.on_account = noted.append
+    page.goto(POSTING)
+    result = sf.run_flow(page, ctx)
+    assert "create" not in _recorded(page)  # Create Account isn't clicked into "Terms of Use (required)"
+    assert any("data privacy statement didn't open" in s for s in said), said
+    assert noted == [] and result.account != "created"
+
+
+def test_a_create_click_that_stays_on_the_form_is_no_account(page: Any, tmp_path: Path) -> None:
+    # Churchill Downs (2026-12-21): Create Account opened the privacy statement over the form, and helper noted an
+    # account that didn't exist (the next window would have signed in to nothing)
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('noPrivacyLink', '1'); }")
+    said: list[str] = []
+    noted: list[str] = []
+    ctx = flow(said, pdf)
+    ctx.on_account = noted.append
+    page.goto(POSTING)
+    result = sf.run_flow(page, ctx)
+    rec = _recorded(page)
+    assert rec["create"]["privacy"] is False  # one click, into the statement
+    assert page.evaluate("() => localStorage.getItem('privacy')") == "1"  # helper accepted it (his rule, 2026-11-28)
+    assert any("didn't make the account on Create Account" in s for s in said), said
+    assert noted == [] and result.account != "created" and "passcode" not in rec
+
+
+def test_a_box_whose_label_has_curly_quotes_is_found_and_typed_into(page: Any) -> None:
+    """BMW (2026-12-22): 'If you have answered the question above with "Yes”, please explain shortly:' has no name, so
+    its key is its label, and the curly quote went into the selector as JSON's \\u201d, which CSS doesn't read: the
+    box was never found and "N/A" was never typed."""
+    label = 'If you have answered the question above with "Yes”, please explain shortly:'
+    page.set_content(f"""<html><body><div id="q_topBar">Job-Specific Information</div>
+      <label for="135:_txtArea">* {label}</label><textarea id="135:_txtArea" maxlength="2000"></textarea>
+      </body></html>""")
+    fields = {f["label"]: f for f in sf._read(page)["fields"]}
+    box = fields[label]
+    assert box["key"].startswith("lbl:") and "”" in box["key"]
+    assert sf._type(page, box["key"], "N/A") and page.locator("textarea").input_value() == "N/A"
+
+
+def test_a_filled_position_ends_the_run_as_closed(page: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Churchill Downs (2026-12-22): a refill opened "Sorry, this position has been filled." and waited for Vatsal as an
+    unknown page; nothing can be sent, so the run ends as closed (marked skipped, off the list)."""
+    monkeypatch.setattr(sf, "_settle", lambda page, seconds=20: None)
+    monkeypatch.setattr(sf, "_dump", lambda page, n: None)
+    page.set_content("<html><body><h1>Junior Data Analyst</h1><p>Sorry, this position has been filled.</p>"
+                     "<a href='#'>Join Talent Community</a></body></html>")
+    said: list[str] = []
+
+    class Ctx:
+        def say(self, text: str) -> None:
+            said.append(text)
+
+    out = sf.FlowResult()
+    assert sf._one_page(page, Ctx(), out, 1) is True
+    assert out.closed == "Sorry, this position has been filled" and "closed" in said[0]
+    assert sf._CLOSED_RE.search("This job is no longer accepting applications.")
+    assert sf._CLOSED_RE.search("The job you are looking for is no longer available.")
+    assert not sf._CLOSED_RE.search("Positions filled on a rolling basis; apply early.")

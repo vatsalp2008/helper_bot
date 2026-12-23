@@ -1842,3 +1842,222 @@ synonyms:
       - "already approved: Web Development, Web Application Development, Web UI Design"
     approved: true
     note: Added 2026-12-20 for the Milwaukee Bucks' Digital Platforms Developer Intern, Requisition ID 1798 ("Experience with HTML5, CSS and modern JavaScript frameworks"). HTML5 is the current HTML standard, the master Skills section's own HTML; nothing beyond his HTML is claimed.
+
+  - term: Leadership
+    evidence:
+      - "baps: Head Coordinator; coordinated 20+ annual programs serving 50+ participants and expanded community reach 40% by leading peer-to-peer outreach campaigns and coordinating volunteer teams"
+      - "pnwer: one of 5 technical leads on a 6-person team, and the primary builder of the website deliverable"
+      - "master Portfolio Highlights: Community leadership (BAPS Charities: 20+ programs, 50+ participants, 30% attendance growth, 40% reach expansion)"
+    approved: true
+    note: Added 2026-12-21 for Santander's 2027 Digital Product Management Summer Intern, Req1643005 ("Demonstrated leadership through campus involvement, work experience, or extracurricular activities"). His BAPS Charities head coordinator role and PNWER technical lead role; no management of employees or people-manager title is claimed.
+
+  - term: Technical Support
+    evidence:
+      - "ta: conducted weekly office hours and lab sessions for 100+ students, debugging complex C implementations (linked lists, trees, graphs, hash tables) with them"
+      - "event_assistant: operational support across Seattle Campus Operations, including the front desk and AV/video conferencing equipment"
+      - "pnwer: keeps a live client site running; diagnosed and fixed two failed automation runs caused by Statistics Canada source outages"
+      - "kalini_sde: worked with external clients and customers, talking with them about the products we delivered"
+      - "already approved: Application Support, Troubleshooting, Customer Service"
+    approved: true
+    note: Added 2026-12-21 for Moog's Intern, Computer Science, R-26-19819 ("Provide technical support for Moog's business departments"). Hands-on help with technology he has given (debugging students' code, campus AV and video conferencing equipment, his own live client site); no help-desk ticketing or enterprise IT support is claimed.
+
+  - term: Source Control Management
+    evidence:
+      - "skills: Git and GitHub (Tools & Platforms); already approved: Source Control, Source Code Management, Version Control, Software Configuration Management"
+      - "chef: worked from the fork vatsalp2008/chef on branch fix-integer-umask-13473; PR #16260 approved by two maintainers and merged into main as squash commit 4a6992838e, with a requested change landing as a discrete follow-up commit"
+      - "spiceai: PR #13507 merged to trunk (commit d8a32b6eb288); auto-closed PRs reopened as drafts to keep them alive"
+    approved: true
+    note: Added 2026-12-21 for Twenty-Six Defense's Intern - Software Engineering, Roanoke, VA ("Knowledge of standard software practices such as requirements management, source control management, IDEs, unit testing, and code reviews"). The posting's name for the approved Source Control and Source Code Management; Git and GitHub fork, branch and pull-request work, nothing beyond it.
+
+  - term: IDEs
+    evidence:
+      - "skills: VS Code and Jupyter (Tools & Platforms)"
+      - "themanager: MCP integration with editor-native access via Cursor, Claude Code and Windsurf"
+    approved: true
+    note: Added 2026-12-21 for Twenty-Six Defense's Intern - Software Engineering, Roanoke, VA ("Knowledge of standard software practices such as requirements management, source control management, IDEs, unit testing, and code reviews"). The development environments the master list names (VS Code, Jupyter, and the Cursor and Windsurf editors his MCP server plugs into); no embedded toolchain IDE is claimed.
+
+  - term: AI Assistants
+    evidence:
+      - "themanager: MCP integration (11 tools, 3 resources, 2 prompts) giving Cursor, Claude Code and Windsurf editor-native access"
+      - "echocoach: used the Claude API as an automated judge to score every response on a 4-axis rubric, then checked the scores with statistical significance testing rather than trusting them"
+      - "skills: Claude API, Gemini API, Ollama; already approved: AI Coding Assistants, AI Tools, AI-Assisted Development"
+    approved: true
+    note: Added 2026-12-21 for Churchill Downs' (TwinSpires) Junior Data Analyst, Requisition ID 5674 ("Hands-on experience with AI assistants such as Claude, ChatGPT, or comparable tools for analytical work, including verification of outputs"). The posting's name for the approved AI Coding Assistants and AI Tools; Claude (Claude Code, the Claude API), Cursor and Windsurf, no ChatGPT or other assistant is claimed.
+
+  - term: Prompt Evaluation
+    evidence:
+      - "echocoach: from-scratch LLM-as-judge evaluation harness comparing two system prompt variants (baseline vs. an 'always name one specific improvement' variant) on a 25-30 case labeled test set across 5 difficulty tiers, scored on a 4-axis rubric by the Claude API with t-tests (+1.3 Actionability, p < 0.01; borderline tone cost, p = 0.06)"
+      - "chess_ai: LLM-powered agent (ChessGPT) on local LLMs via Ollama, 85.7% accuracy improvement through iterative optimization"
+      - "skills: prompt engineering, LLM-as-judge evaluation harnesses, statistical significance testing; already approved: AI Evaluation, Prompt Design, Model Evaluation"
+    approved: true
+    note: 'Added 2026-12-21 for Riddell''s Intern - AI and Automation, INTER001235 ("Experience with agent frameworks, retrieval (RAG), or prompt evaluation is a plus"; "Write prompt sets and evaluation test sets that check whether an agent gives correct, consistent answers"). The posting''s name for evaluating prompts against a labeled test set, as in EchoCoach; no commercial prompt evaluation platform is claimed.'
+
+  - term: Continuous Deployment
+    evidence:
+      - "skills: CI/CD (Cloud & DevOps), whose CD can be continuous deployment"
+      - "pnwer: daily GitHub Actions automation layer that rebuilds trade data when new monthly figures publish and triggers automatic Vercel redeployment"
+      - "already approved: Continuous Delivery"
+    approved: true
+    note: Added 2026-12-21 for NVIDIA's System Software Engineer - New College Grad 2027, JR2031573 ("Shown knowledge of Continuous Integration (CI) and Continuous Deployment (CD) systems and practices"). The posting's expansion of the CD in the master list's CI/CD; automatic redeploys of PNWER's live site, no production deployment pipelines at scale are claimed.
+
+  - term: Graphical User Interfaces
+    evidence:
+      - "f1_analytics: GUI session selector spanning 2018-2025 with playback controls (0.5x-4x speed, frame-by-frame) for a real-time race replay; Tkinter and Arcade in its technologies"
+      - "themanager: Tauri v2 desktop app (5-10MB vs 150MB+ Electron) with real-time SSE updates"
+      - "already claimable: GUI (found in the master list's text)"
+    approved: true
+    note: Added 2026-12-21 for Seagate's Summer Intern - AFM Software and Data Analytics Development, Requisition 15255 ("Experience with AFM, microscopy, instrument control, graphical user interfaces, databases, or scientific computing is preferred"). The posting's name for the master list's GUI work (F1 Analytics' Tkinter/Arcade session selector and playback controls, theManager's Tauri desktop app); no instrument-control GUI is claimed.
+
+  - term: Pattern Recognition
+    evidence:
+      - "afterglow: on-device doodle recognition with a small CNN trained on a Quick, Draw! subset (quantized, exported to ONNX, served via onnxruntime-web), plus $1 Unistroke shape snapping for clean primitive recognition; a benchmarking page measuring gesture precision/recall"
+      - "perceptnet: real-time 3D detection, classification and multi-object tracking (YOLO v8 camera branch, PointPillars LiDAR branch), ~77% Car mAP@0.7 on KITTI (7,481 frames)"
+      - "traffic_accident: binary severity classification on 7.7M US accident records, tuned XGBoost (ROC-AUC 0.818) with SHAP explainability"
+      - "kalini_ml: predictive classification (TensorFlow, Scikit-learn, 85% accuracy, 5+ algorithms)"
+      - "already claimable: Machine Learning, Computer Vision; already approved: Object Detection, Convolutional Neural Networks, Supervised Learning"
+    approved: true
+    note: Added 2026-12-21 for BMW's Production Digitalization (Data / Computer Science) Intern (Summer 2027) ("Adept in areas such as data mining, machine learning, statistical signal processing, and pattern recognition"). The posting's name for the classification and recognition models in his own projects; no pattern recognition research is claimed.
+
+  - term: Statistical Signal Processing
+    evidence:
+      - "afterglow: a signal-processing layer of One Euro, Kalman and EMA filters behind a common interface on the real-time hand-tracking signal, with a benchmarking page measuring filter jitter/lag and a Filter Lab comparing raw vs. EMA vs. Kalman vs. One Euro signals"
+      - "perceptnet: AB3DMOT tracker built on a 3D Kalman filter with the Hungarian algorithm"
+      - "skills: signal filtering; already approved: Digital Signal Processing, State Estimation"
+    approved: true
+    note: Added 2026-12-21 for BMW's Production Digitalization (Data / Computer Science) Intern (Summer 2027) ("Adept in areas such as data mining, machine learning, statistical signal processing, and pattern recognition"). Kalman filtering (a statistical estimator) and EMA smoothing of real-time tracking and sensor signals; no audio, radar or communications signal processing is claimed.
+
+  - term: Cloud Architecture
+    evidence:
+      - "ecommerce_platform: Terraform modules provisioning production AWS infrastructure (an RDS instance per microservice matching the database-per-service pattern, a VPC with segmented subnets/security groups, an ECS cluster, scoped IAM roles per service); Kubernetes-deployable"
+      - "pulsetrader: migrated the analytical storage layer to BigQuery for historical/batch querying while TimescaleDB continuous aggregates kept sub-100ms real-time serving"
+      - "pnwer: daily GitHub Actions automation that rebuilds trade data and triggers automatic Vercel redeployment"
+      - "already approved: Cloud Infrastructure, Cloud Computing, Cloud Services, Infrastructure as Code"
+    approved: true
+    note: Added 2026-12-21 for BMW's Production Digitalization (Data / Computer Science) Intern (Summer 2027) ("basic understanding of cloud architecture deployment"). The posting's name for the approved Cloud Infrastructure; the cloud setups he designed and deployed for his own projects, no cloud architect title is claimed.
+
+  - term: Data Protection
+    evidence:
+      - "swarm: PII redaction, an OAuth token vault with per-Bee scope isolation, a default-deny compliance architecture and SHA-256 hash-chain audit logging (18 audit event types)"
+      - "wardrobe: Core Data + Supabase cloud sync, CryptoKit AES-GCM encryption"
+      - "forum: synthetic agents built from ACS PUMS census data with k-anonymity ≥5"
+      - "already approved: Data Privacy, Access Control"
+    approved: true
+    note: Added 2026-12-22 for Duly Health and Care's Security Engineer I, JR120598 ("supporting data protection, security monitoring, and compliance"). The posting's name for the approved Data Privacy; PII redaction, encryption, scoped token access and k-anonymity in his own projects. No data loss prevention (DLP), Microsoft Purview, sensitivity labels, retention policies or data classification work is claimed; those stay gaps.
+
+  - term: Dashboard Design
+    evidence:
+      - "f1_analytics: built a genuine Power BI report as an additional reporting layer alongside the interactive React.js/D3.js dashboard (race predictions, confidence intervals, driver comparisons)"
+      - "traffic_accident: built a Tableau Public dashboard translating model findings into a visual narrative for non-technical stakeholders"
+      - "pnwer: designed and built, end to end, an interactive dashboard where a user picks a sector or business and a jurisdiction on a map to see trade volume, jobs, GDP, tariff costs and an \"if USMCA ends\" scenario projection; redesigned the site's visual identity to PNWER's palette at the client's request"
+      - "experimentiq: React/TypeScript dashboard (experiment builder, results, diagnostics, causal inference, SQL explorer)"
+      - "already approved: Data Visualization, Business Intelligence, Data Presentation"
+    approved: true
+    note: Added 2026-12-22 for Phoenix Contact's Business Intelligence Intern - Summer 2027 ("Power BI, Tableau, MicroStrategy, Excel, databases, or dashboard design"). Dashboards he designed and built in his own projects (Power BI, Tableau, React/D3.js); no MicroStrategy, which stays a gap.
+
+  - term: IT Infrastructure
+    evidence:
+      - "ecommerce_platform: Terraform modules provisioning production AWS infrastructure (an RDS instance per microservice, a VPC with segmented subnets/security groups, an ECS cluster, scoped IAM roles per service); Sentry and CloudWatch added for error tracking and infrastructure health visibility"
+      - "chef: merged fix in Chef Infra Client, a configuration management tool used in production across enterprise fleets, kept green on 13 CI jobs across macOS, Windows, Ubuntu, Rocky Linux and Debian"
+      - "skills: Cloud & DevOps group (AWS, Google Cloud, Azure, Docker, Kubernetes, Terraform, CI/CD)"
+      - "already approved: Cloud Infrastructure, Infrastructure as Code, Software Configuration Management"
+    approved: true
+    note: Added 2026-12-22 for Western Digital's Summer 2027 Internship - Information Technology ("Knowledge of IT infrastructure and cloud computing platforms"). Infrastructure he provisioned and monitored as code for his own project, and his merged fix in an infrastructure configuration management tool; no data center, network hardware, server administration or enterprise IT operations role is claimed.
+
+  - term: Process Automation
+    evidence:
+      - "kalini_sde: automation tools (Python, Bash, 8 workflows, 3.2 hours daily savings, Slack API integration)"
+      - "pnwer: daily GitHub Actions automation layer that refreshes trade news, opens a GitHub issue for each new U.S. tariff action on Canada, rebuilds trade data when new monthly figures publish, and triggers automatic Vercel redeployment"
+      - "ai_agent_discovery: multi-agent workflow orchestration via n8n for automated data collection"
+      - "already approved: Workflow Automation, Business Process Automation, Scripting"
+    approved: true
+    note: Added 2026-12-22 for Western Digital's Summer 2027 Internship - Information Technology ("Basic understanding of process automation, scripting, or workflow tools"). The posting's name for the approved Workflow Automation; no RPA, UiPath or Power Automate is claimed.
+
+  - term: Trend Analysis
+    evidence:
+      - "investment_prediction: time-series forecasting platform using LSTM/GRU on 1.2M data points spanning 10+ years, with robust backtesting across market conditions"
+      - "f1_analytics: models trained on 500K+ historical data points across 10+ seasons, with a dashboard of race predictions, confidence intervals and driver comparisons"
+      - "pulsetrader: Flink tumbling-window aggregation of trade events (VWAP, buy/sell ratio, z-scores) feeding anomaly detection"
+      - "already approved: Time-Series Analysis, Descriptive Statistics, Exploratory Data Analysis"
+    approved: true
+    note: Added 2026-12-22 for Takeda's 2027 Summer Internship Program, Deviation Data Analysis and Continuous Improvement Intern ("Build practical skills in data preparation, descriptive statistics, trend analysis, and visualization"; "basic understanding of descriptive statistics and trend analysis"). The posting's name for his time-series forecasting and windowed aggregation over historical data; no manufacturing, quality or deviation trend work is claimed.
+
+  - term: Full Stack Development
+    evidence:
+      - "kalini_sde: full-stack dashboard (React.js, Flask REST API, 5 production lines, sub-second latency)"
+      - "echocoach: built and shipped a full-stack voice-driven AI application solo in a 6-day hackathon (Next.js frontend, FastAPI backend)"
+      - "ecommerce_platform: React and TypeScript frontend over 9 Java Spring Boot and Go microservices"
+      - "pnwer: designed and built, end to end, an interactive React/TypeScript dashboard over a Python (pandas) data pipeline"
+      - "nutritrack: listed as Full-Stack Web in the master list's project table"
+    approved: true
+    note: Added 2026-12-22 for Lockheed Martin's AI Factory Apps Team-Intern ("Full Stack Development experience preferably utilizing DevOps practices"). The posting's spelling of the full-stack work already in his entries; no full-stack job title is claimed.
+
+  - term: Web Services
+    evidence:
+      - "kalini_sde: Flask REST API behind a full-stack dashboard (5 production lines, sub-second latency)"
+      - "themanager: REST and MCP endpoints, with a GraphQL API layer added alongside them"
+      - "seattle_transit: Flask REST API handling 1000+ queries/second with sub-second responses"
+      - "experimentiq: FastAPI assignment service; FastAPI + WebSocket backend"
+      - "afterglow: an edge API (Cloudflare Workers + Hono) between the canvas and a Claude vision model"
+      - "already in the Skills section: REST APIs, GraphQL, FastAPI, Flask (Backend Development); already approved: HTTP APIs, API Development"
+    approved: true
+    note: Added 2026-12-22 for Lockheed Martin's AI Factory Apps Team-Intern ("Familiarity with APIs and web services"). The posting's name for the REST, GraphQL and FastAPI services he built; no SOAP, WSDL or enterprise service bus work is claimed.
+
+  - term: Data Synchronization
+    evidence:
+      - "themanager: added a QuickBooks API integration for automated financial data sync"
+      - "ecommerce_platform: transactional outbox pattern with Kafka event streaming for reliable inter-service communication, choreography-based Saga pattern for eventual consistency across services"
+      - "pnwer: daily GitHub Actions automation that rebuilds trade data when new monthly figures publish, with data-integrity checks against a second independent source"
+      - "already approved: Applications Integration, System Integration, Data Integration, Data Consistency"
+    approved: true
+    note: Added 2026-12-22 for Lumentum's Internship - SW Developer Support - Program Management Office ("Knowledge of OAuth, secure credential storage, and reliable data synchronization"). The posting's name for the API data sync and cross-service consistency in his own projects; no Microsoft Project, Jira, PDWare or Smartsheet sync is claimed.
+
+  - term: Secure Credential Storage
+    evidence:
+      - "swarm: OAuth token vault (per-Bee scope isolation), extended to support OIDC-based SSO for third-party integrations; a token vault package in the 7-package monorepo"
+      - "already approved: Access Control, Authorization, Identity and Access Management; already claimable: OAuth, OIDC"
+    approved: true
+    note: Added 2026-12-22 for Lumentum's Internship - SW Developer Support - Program Management Office ("Knowledge of OAuth, secure credential storage, and reliable data synchronization"). The posting's name for SWARM's OAuth token vault; no secrets manager product (Vault, Key Vault, Secrets Manager) is claimed.
+
+  - term: Vision AI
+    evidence:
+      - "perceptnet: multi-modal perception fusing RGB camera + LiDAR for real-time 3D detection, classification and multi-object tracking (YOLO v8 camera branch, PointPillars LiDAR branch), ~77% Car mAP@0.7 on KITTI, TensorRT INT8 at ~22ms/frame"
+      - "afterglow: MediaPipe Tasks HandLandmarker pipeline on live camera frames in a Web Worker; on-device CNN doodle recognition via onnxruntime-web; strokes sent to a Claude vision model"
+      - "transitlens: on-device scene understanding (MobileNetV3-Small TFLite classifier <50ms, ML Kit text recognition, TFLite object detector)"
+      - "wardrobe: Apple Vision + Core ML on-device segmentation, background removal and classification (6 categories)"
+      - "already claimable: Computer Vision"
+    approved: true
+    note: Added 2026-12-22 for NVIDIA's Technical Marketing Engineer Intern, Physical AI - Summer 2027 ("Experience building agentic Vision AI applications"). The posting's name for the computer vision work in his projects; no NVIDIA Metropolis, DeepStream or vision-language model work is claimed.
+
+  - term: AI-Assisted Coding
+    evidence:
+      - "themanager: MCP integration (11 tools, 3 resources, 2 prompts) giving Cursor, Claude Code and Windsurf editor-native access to the workspace"
+      - "themanager: AI-powered software factory whose 7-agent pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turns specs into executable code"
+      - "already approved: AI-Assisted Development, AI Coding Assistants, AI Coding Tools, Agentic Coding"
+    approved: true
+    note: Added 2026-12-22 for NVIDIA's Technical Marketing Engineer Intern, Physical AI - Summer 2027 ("Fluency with agentic IDEs and AI-assisted coding workflows"). The posting's spelling of the already approved AI-Assisted Development.
+
+  - term: Model Training
+    evidence:
+      - "afterglow: a small CNN trained on a Quick, Draw! subset, quantized and exported to ONNX, served via onnxruntime-web"
+      - "echocoach: LoRA fine-tuned a small open-source LLM on an expanded training set built on the original 25-30 eval cases"
+      - "kalini_ml: predictive classification models (TensorFlow, Scikit-learn, 5+ algorithms, 85% accuracy)"
+      - "skills: Model Optimization (LoRA fine-tuning); Machine Learning & AI (TensorFlow, PyTorch, Scikit-learn)"
+    approved: true
+    note: Added 2026-12-22 for NVIDIA's Technical Marketing Engineer Intern, Physical AI - Summer 2027 ("Hands-on experience with model training and fine-tuning"). Small-model training and LoRA fine-tuning only; no foundation-model pre-training, SFT, RLHF or distillation is claimed.
+
+  - term: Identity Access Management
+    evidence:
+      - "ecommerce_platform: Terraform modules provisioning AWS infrastructure with scoped IAM roles per service (plus a VPC with segmented subnets/security groups); JWT authentication"
+      - "swarm: OAuth token vault with per-Bee scope isolation, extended to OIDC-based SSO for third-party integrations"
+      - "already claimable: IAM, OAuth, OIDC, JWT; already approved: Identity and Access Management, Access Control, Authorization"
+    approved: true
+    note: Added 2026-12-22 for Faith Technologies' Cybersecurity Internship - Summer 2027, R13508 ("Gains public cloud computing knowledge in concepts such as Threat Protection, Identity Access Management, and Endpoint Detection Response Management"). The posting's spelling of the already approved Identity and Access Management (IAM); scoped IAM roles and an OAuth/OIDC token vault in his own projects. No enterprise identity platform or IAM administration work is claimed.
+
+  - term: Data Preparation
+    evidence:
+      - "housing_price: preprocessing pipeline for missing values, encoding and scaling; 30+ engineered features on 50,000+ property records"
+      - "traffic_accident: stratified 10% sample (772,840 rows); preprocessing with leakage detection, imputation, weather bucketing"
+      - "kalini_ml: data pipeline (Pandas, SQL, 20+ features, 15% F1-score improvement)"
+      - "already approved: Data Cleaning, Data Cleansing, Data Wrangling, Data Transformation"
+    approved: true
+    note: Added 2026-12-22 for Northwell's Software Engineer Intern, Urology ("Participates in the collection and preparation of data relative to the work of the department"). Preprocessing and cleaning of datasets for his own analyses and models; no clinical or hospital data is claimed.

@@ -15,7 +15,9 @@ _HOSTS: list[tuple[str, str]] = [
     ("smartrecruiters", r"(^|\.)smartrecruiters\.com$"),
     ("taleo", r"(^|\.)taleo\.net$"),
     # SAP's own career site runs on SuccessFactors (its iXp internships, 2026-11-23)
-    ("successfactors", r"(^|\.)successfactors\.(com|eu)$|(^|\.)sapsf\.com$|^(careers|jobs)\.sap\.com$"),
+    # SAP NS2's SuccessFactors cloud too (Entergy, 2026-12-21: career-hcm20.ns2cloud.com)
+    ("successfactors", r"(^|\.)successfactors\.(com|eu)$|(^|\.)sapsf\.com$|^(careers|jobs)\.sap\.com$"
+                       r"|^career[\w-]*\.ns2cloud\.com$"),
     ("workable", r"(^|\.)workable\.com$"),
     ("rippling", r"(^|\.)rippling\.com$"),
     ("jazzhr", r"(^|\.)applytojob\.com$"),

@@ -550,6 +550,16 @@ def test_a_site_named_for_a_division_takes_the_posting_s_own_employer_name() -> 
     assert oracle._without_site_words("Dell - Careers") == "Dell"
     assert oracle._without_site_words("Careers") == "Careers"  # only site words: left as it is
     assert oracle._without_site_words("Honeywell Aerospace") == "Honeywell Aerospace"
+    # INL, 2026-12-22: its intern site is "Search Jobs - INL Interns", and the posting spells the acronym out
+    assert oracle._without_site_words("Search Jobs - INL Interns") == "INL"
+    text = ("Idaho National Laboratory (INL) is seeking an Embedded Software Engineering Intern. INL is a science-based "
+            "national laboratory.")
+    assert oracle.spelled_out("INL", text) == "Idaho National Laboratory"
+    assert oracle.spelled_out("INL", "Join Idaho National Laboratory (INL) today") == "Idaho National Laboratory"
+    assert oracle.spelled_out("IBM", "We are IBM. International Business Machines (IBM) builds") == \
+        "International Business Machines"  # never the sentence before it
+    assert oracle.spelled_out("XYZ", "Some Other Words (XYZ)") == "XYZ"  # initials that don't match
+    assert oracle.spelled_out("Fortinet", "Fortinet Inc (Fortinet)") == "Fortinet"  # not an acronym
 
 
 def test_a_company_domain_and_a_lettered_job_id_are_oracle() -> None:  # Dell, 2026-11-23

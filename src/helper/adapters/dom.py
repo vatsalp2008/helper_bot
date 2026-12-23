@@ -128,7 +128,7 @@ def discover(root: Any) -> list[FormQuestion]:
 
 
 def _block(root: Any, key: str) -> Any:
-    return root.locator(f"[data-helper-key={json.dumps(key)}]")
+    return root.locator(f"[data-helper-key={json.dumps(key, ensure_ascii=False)}]")
 
 
 def _labels(block: Any, kind: str) -> list[tuple[Any, str]]:
@@ -304,7 +304,7 @@ def _choose_from_menu(root: Any, block: Any, wanted: str) -> tuple[bool, Optiona
     toggle = block.locator(_MENU_TOGGLE).first
     toggle.click()
     menu = toggle.get_attribute("data-menu-id") or toggle.get_attribute("aria-controls")
-    items = (root.locator(f"[id={json.dumps(menu)}] [role=menuitem], [id={json.dumps(menu)}] [role=option]") if menu
+    items = (root.locator(f"[id={json.dumps(menu, ensure_ascii=False)}] [role=menuitem], [id={json.dumps(menu, ensure_ascii=False)}] [role=option]") if menu
              else root.locator("[role=menuitem]:visible, [role=option]:visible"))
     try:
         items.first.wait_for(state="visible", timeout=5000)
@@ -325,7 +325,19 @@ def _choose_from_menu(root: Any, block: Any, wanted: str) -> tuple[bool, Optiona
 _COMBOBOX = "[role=combobox]"
 # a dropdown's choices: options, or the cells of the grid Oracle's cx-select opens (Vertiv, 2026-11-19)
 _OPTIONS = "[role=option]:visible, [role=gridcell]:visible"
-_SHOWN_JS = "e => (e.value !== undefined ? e.value : e.innerText || '').replace(/\\s+/g, ' ').trim()"
+# a multi-select's box keeps its hidden input empty and shows the picks in its own label: PrimeVue's MultiSelect
+# (Disney's "Which of these potential reasons...", 2026-12-18 and 2026-12-22: "still shows nothing after picking")
+_SHOWN_JS = r"""e => {
+  const own = (e.value !== undefined ? e.value : e.innerText || '').replace(/\s+/g, ' ').trim();
+  const multi = own ? null : e.closest('[data-pc-name=multiselect], .p-multiselect');
+  const label = multi && multi.querySelector('.p-multiselect-label');
+  if (label && !label.matches('.p-placeholder, .p-multiselect-label-empty'))
+    return (label.innerText || '').replace(/\s+/g, ' ').trim();
+  return own;
+}"""
+_MULTI_JS = ("e => !!e.closest('[data-pc-name=multiselect], .p-multiselect') || "
+             "(document.getElementById(e.getAttribute('aria-controls') || '') || {getAttribute: () => null})"
+             ".getAttribute('aria-multiselectable') === 'true'")
 _UNPICKED = re.compile(r"(?i)^(select|choose|search|pick)\b.{0,15}$|^$")
 
 
@@ -362,12 +374,12 @@ def _open_options(root: Any, combo: Any, timeout_ms: int) -> tuple[Any, list[str
         # the list this box opened, when it names it: never another one still showing. Eightfold's lists linger a
         # moment after Escape, and every dropdown after the first Yes/No question read "Yes, No" (Boston
         # Scientific, 2026-12-08)
-        own = root.locator(f"[id={json.dumps(ref)}] [role=option]:visible, [id={json.dumps(ref)}] [role=gridcell]:visible")
+        own = root.locator(f"[id={json.dumps(ref, ensure_ascii=False)}] [role=option]:visible, [id={json.dumps(ref, ensure_ascii=False)}] [role=gridcell]:visible")
         try:
             own.first.wait_for(state="visible", timeout=timeout_ms)
             items = own
         except Exception:
-            if root.locator(f"[id={json.dumps(ref)}]").count():
+            if root.locator(f"[id={json.dumps(ref, ensure_ascii=False)}]").count():
                 return own, []  # its own list is there but shows nothing yet (a search that wants typing)
     try:
         items.first.wait_for(state="visible", timeout=timeout_ms)
@@ -430,14 +442,31 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
     items, texts = _open_options(root, combo, 5000)
     index = best(texts)
     if index is None and combo.evaluate("e => e.tagName === 'INPUT'"):
+        before = texts
         combo.fill("")
         combo.type(re.split(r"[(,]", wanted)[0].strip()[:30], delay=40)
-        try:
-            items = root.locator(_OPTIONS)
-            items.first.wait_for(state="visible", timeout=4000)
-            texts = [" ".join(t.split()) for t in items.all_inner_texts()]
-        except Exception:
-            texts = []
+        # the list redraws a moment after typing, and until then it still shows its first options: Oracle's Postal
+        # Code, City and County searches read "00501, Holtsville, Suffolk, NY..." and stayed empty (INL, Coherent,
+        # 2026-12-22). Its own list is read again until the answer shows, or it has changed and settled.
+        ref = combo.get_attribute("aria-controls") or combo.get_attribute("aria-owns")
+        own = f"[id={json.dumps(ref, ensure_ascii=False)}]" if ref else ""
+        items = root.locator(f"{own} [role=option]:visible, {own} [role=gridcell]:visible"
+                             if own and root.locator(own).count() else _OPTIONS)
+        texts, last, steady, deadline = [], None, 0, time.time() + 5
+        while True:
+            try:
+                current = [" ".join(t.split()) for t in items.all_inner_texts()]
+            except Exception:
+                current = []
+            if current and best(current) is not None:
+                texts = current
+                break
+            steady = steady + 1 if current and current == last and current != before else 0
+            last = current
+            if steady >= 3 or time.time() > deadline:
+                texts = current
+                break
+            time.sleep(0.25)
         index = best(texts)
         if index is None and len(wanted) >= 6:
             # an address search lists whole addresses: "<street>, <city>, <state> <ZIP>, United States" for the street
@@ -474,7 +503,7 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
             combo.fill("")
             combo.type(label[:30], delay=30)
             ref = combo.get_attribute("aria-controls")
-            narrowed = root.locator(f"[id={json.dumps(ref)}] [role=option]:visible" if ref else _OPTIONS)
+            narrowed = root.locator(f"[id={json.dumps(ref, ensure_ascii=False)}] [role=option]:visible" if ref else _OPTIONS)
             narrowed.first.wait_for(state="visible", timeout=4000)
             again = _pick(label, [" ".join(t.split()) for t in narrowed.all_inner_texts()])
             if again is not None:
@@ -484,6 +513,11 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
             pass
     if not ok:
         return False, label, f"the dropdown still shows '{shown or 'nothing'}' after picking '{label}'"
+    try:
+        if combo.evaluate(_MULTI_JS):  # a multi-select's list stays open after a pick and covers what's below it
+            _close_list(root, combo)
+    except Exception:
+        pass
     return True, label, ""
 
 

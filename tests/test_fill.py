@@ -512,3 +512,11 @@ def test_a_question_a_pick_draws_on_a_company_form_is_filled_too(repo: Path, tmp
     log = {r["label"]: r for r in read_json(folder / "fill_log.json")}
     assert log["State"]["ok"] and log["State"]["value"] == "Washington", log
     assert [a["label"] for a in read_json(folder / "answers_plan.json")["answers"]] == ["First name", "Email", "Country", "State"]
+
+
+def test_disneys_thank_you_wording_is_a_confirmation() -> None:  # Disney's Phenom page, 2026-12-22
+    from helper.adapters.common import CONFIRMATION_RE
+
+    assert CONFIRMATION_RE.search("Thanks Vatsal! We have all of the information we need. We will be in touch with "
+                                  "you soon!")
+    assert not CONFIRMATION_RE.search("We will be in touch with you soon about upcoming events.")

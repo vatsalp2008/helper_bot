@@ -602,6 +602,77 @@ def test_a_page_vatsal_went_past_while_claude_was_asked_is_read_again(monkeypatc
     assert [a.label.rstrip(" *") for a in plan.answers] == ["Email", "City"]
 
 
+_LATE_STEP_FORM = """<form id="f"><label for="e">Email *</label><input id="e" name="email" required>
+  <button type="button" id="next">NEXT</button></form>
+<script>
+document.getElementById('next').onclick = () => {
+  const f = document.getElementById('f');
+  location.hash = 'step2';
+  f.innerHTML = '<label for="p">Phone *</label><input id="p" name="phone" required>';
+  setTimeout(() => {
+    f.insertAdjacentHTML('beforeend', '<fieldset><legend>Are you on a student visa? *</legend>'
+      + '<label><input type="radio" name="visa" value="Yes" required> Yes</label>'
+      + '<label><input type="radio" name="visa" value="No"> No</label></fieldset>'
+      + '<div id="follow"></div><button type="submit">Submit</button>');
+    f.querySelectorAll('input[name=visa]').forEach(r => r.addEventListener('change', () => {
+      document.getElementById('follow').innerHTML =
+        '<label for="w">If no, which describes you? *</label><input id="w" name="which" required>';
+    }));
+  }, 1200);
+};
+</script>"""
+
+
+def test_a_next_page_s_late_questions_and_follow_ups_are_filled(monkeypatch: Any, tmp_path: Path) -> None:
+    """Disney (2026-12-22): its last page drew its questions a moment after the page changed, and helper filled none
+    of them; on the other form a follow-up an answer drew below it ("If no, please select...") stayed empty."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    import helper.apply as ap
+    from helper.adapters import generic
+    from helper.answers import AnswerPlan, PlannedAnswer
+
+    values = {"Email": "alex@example.com", "Phone": "5550100", "Are you on a student visa?": "Yes",
+              "If no, which describes you?": "Currently enrolled"}
+
+    def planned(questions: list[Any], ctx: Any) -> Any:
+        return AnswerPlan(answers=[PlannedAnswer(field=q.field_name, label=q.label, type=q.type, required=q.required,
+                                                 options=q.options, kind="auto",
+                                                 value=values.get(q.label.rstrip(" *"), "x"))
+                                   for q in questions])
+
+    said: list[str] = []
+    monkeypatch.setattr(ap, "_say", said.append)
+    monkeypatch.setattr(ap, "_context", lambda *a, **k: SimpleNamespace(approved=None))
+    monkeypatch.setattr(ap, "_approved", lambda paths: None)
+    monkeypatch.setattr(ap, "plan_answers", planned)
+    monkeypatch.setattr(ap, "_ask_claude_midfill", lambda *a, **k: None)
+    monkeypatch.setattr(ap, "run_dir", lambda paths, run_id: tmp_path)
+    cfg = SimpleNamespace(drafts_need_review=False, human_pause_seconds=[0, 0])
+    monkeypatch.setattr(ap, "make_pause", lambda cfg: (lambda: None))
+    profile = SimpleNamespace(tier1=SimpleNamespace(address=SimpleNamespace(country=None, city=None)))
+    with playwright_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chromium isn't installed: {exc}")
+        context = browser.new_context()
+        page = context.new_page()
+        page.set_content(_LATE_STEP_FORM)
+        form = page.main_frame
+        plan = planned(generic.discover(form), None)
+        results = generic.fill_form(form, plan.answers, tmp_path / "r.pdf", country=None, city=None,
+                                    pause=lambda: None)
+        _, form2, results = ap._more_pages(SimpleNamespace(), cfg, SimpleNamespace(run_id="r1"),
+                                           SimpleNamespace(ats="generic"), context, page, form, generic, plan,
+                                           results, tmp_path / "r.pdf", profile, 0.05, 0.1)
+        phone = form2.locator("input[name=phone]").input_value()
+        visa = form2.locator("input[name=visa][value=Yes]").is_checked()
+        which = form2.locator("input[name=which]").input_value()
+        browser.close()
+    assert (phone, visa, which) == ("5550100", True, "Currently enrolled"), (said, [(r.label, r.detail) for r in results])
+    assert any("1 more question(s) appeared on this page" in s for s in said), said
+
+
 def test_a_captcha_after_submit_holds_the_unverified_clock(monkeypatch: Any) -> None:  # Veeva, 2026-11-23
     # helper clicked Submit, a CAPTCHA appeared, Vatsal solved it after a few minutes and the thank-you page showed;
     # helper had given up after 60 seconds and logged submitted_unverified
