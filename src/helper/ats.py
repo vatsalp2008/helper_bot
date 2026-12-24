@@ -59,6 +59,9 @@ _JOB_ID_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # apply.workable.com/j/164E81E772 and apply.workable.com/evolv-technology/j/164E81E772/apply are one job (Evolv,
     # 2026-12-23: the short link came back as a new posting)
     ("workable", re.compile(r"workable\.com/(?:[^/]+/)?j/([A-Za-z0-9]{6,12})(?:/|$|\?)")),
+    # Avature names one job by JobDetail/<n> (or JobDetail/<slug>/<n>) and by ApplicationMethods?jobId=<n>: University
+    # of Phoenix's 26122 came back under the second form after he'd applied through the first (2026-12-23)
+    ("avature", re.compile(r"(?i)(?:/JobDetail/(?:[^/?#]+/)?|[?&](?:jobId|folderId)=)(\d+)\b")),
     ("icims", re.compile(r"/jobs/(\d+)/")),
 ]
 
@@ -84,9 +87,12 @@ def job_id_key(job_id: Optional[str]) -> str:
 
 
 # Taleo's jobdetail.ftl?job=54700 and classic SuccessFactors' career?company=teleflex&career_job_req_id=14912 name the job
-# only in the query: without these keys every posting on one site read as one link (Chicago Transit's four, 2026-12-20)
+# only in the query: without these keys every posting on one site read as one link (Chicago Transit's four, 2026-12-20).
+# UKG's OpportunityDetail?opportunityId=<uuid> too: CoServ's Business Systems Analyst read as its Software Engineering
+# posting (2026-12-23). And Avature's ApplicationMethods?folderId=<n>: once one Siemens posting was sent, the others read
+# as already applied (2026-12-23)
 _ID_QUERY_KEYS = {"token", "gh_jid", "jobid", "job_id", "jid", "id", "req", "reqid", "requisitionid", "job",
-                  "career_job_req_id", "company"}
+                  "career_job_req_id", "company", "opportunityid", "folderid"}
 
 
 def normalize_url(url: Optional[str]) -> Optional[str]:

@@ -60,7 +60,7 @@ def test_cap_needs_one_window_and_a_positive_limit(cap: dict[str, Any]) -> None:
 
 def test_resume_meta_covers_every_project_and_experience_entry() -> None:
     meta = ResumeMetaFile.model_validate(load("resume_meta.yaml"))
-    assert len(meta.project_display_names) == 26
+    assert len(meta.project_display_names) == 27
     assert set(meta.experience) == {"ta", "kalini_sde", "kalini_ml", "event_assistant", "student_proctor", "baps"}
     assert meta.experience["ta"].resume_title == "Graduate Teaching Assistant, Data Structures and Algorithms in C"
     assert meta.experience["kalini_sde"].location == meta.experience["kalini_ml"].location == "Mumbai, India"

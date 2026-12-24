@@ -311,3 +311,48 @@ def test_one_window_per_company_waits_for_its_greenhouse_code(tmp_path: Path) ->
     frontend.release()
     frontend.release()  # twice is harmless
     stripe.release()
+
+
+INDIANA = _mail("State of Indiana <noreply@successfactors.com>", "Thank You for Applying",
+                "Dear Vatsal, Thank you for applying for the Governor's Summer Intern - IHCDA - Data Analyst position "
+                "with the State of Indiana.")
+
+
+def test_the_employer_s_thank_you_email_confirms_that_posting_only() -> None:  # State of Indiana, 2026-12-23
+    ihcda = "Governor's Summer Intern - IHCDA - Data Analyst"
+    assert mailcodes.match_applied(INDIANA, "State of Indiana", ihcda, NOW)
+    # the same employer's other posting isn't confirmed by it
+    assert not mailcodes.match_applied(INDIANA, "State of Indiana",
+                                       "Governor's Summer Intern - IHCDA - Homeownership Marketing Analyst", NOW)
+    assert not mailcodes.match_applied(INDIANA, "Bunge", ihcda, NOW)  # another company
+    assert not mailcodes.match_applied(INDIANA, "State of Indiana", ihcda, NOW + 3600)  # from before this window
+    rejection = _mail("State of Indiana <noreply@successfactors.com>", "Your application",
+                      "Thank you for applying for the Governor's Summer Intern - IHCDA - Data Analyst position. "
+                      "Unfortunately, we have decided to move forward with other candidates.")
+    assert not mailcodes.match_applied(rejection, "State of Indiana", ihcda, NOW)
+    bunge = _mail("Bunge <careers@bunge.com>", "Bunge – Successful Job Application",
+                  "Thank you for your application for Economic Analysis Intern. We have received your application.")
+    assert mailcodes.match_applied(bunge, "Bunge", "Economic Analysis Intern", NOW)
+
+
+def test_a_company_s_initials_are_its_mail_domain() -> None:  # INL.GOV for Idaho National Laboratory, 2026-12-23
+    inl = _mail("INL Careers <careers@INL.GOV>", "Confirm your identity",
+                "You must confirm your identity using the one-time pass code : 559201")
+    req = Request(kind="oracle", since=NOW, host="elhe.fa.us8.oraclecloud.com", company="Idaho National Laboratory")
+    assert mailcodes.match(inl, req) == "559201"
+    assert mailcodes.match(inl, Request(kind="oracle", since=NOW, host="elhe.fa.us8.oraclecloud.com",
+                                        company="Acme")) is None
+
+
+def test_the_window_closes_on_the_employer_s_email(page: Any, monkeypatch: Any) -> None:  # State of Indiana, 2026-12-23
+    from helper import apply as ap
+    from helper.adapters import successfactors
+
+    page.set_content("<h1>Your applications</h1><p>Governor's Summer Intern - IHCDA - Data Analyst: In review</p>")
+    assert ap._wait_for_submit(page, successfactors, {"value": False}, 0.05, 0.3, None,
+                               confirm_email=lambda: True) == "timeout"  # the first look is 45 seconds in
+    monkeypatch.setattr(ap, "CONFIRM_EMAIL_FIRST", 0)
+    looks = iter([False, True])
+    monkeypatch.setattr(ap, "CONFIRM_EMAIL_EVERY", 0)
+    assert ap._wait_for_submit(page, successfactors, {"value": False}, 0.2, 0.3, None,
+                               confirm_email=lambda: next(looks)) == "confirmed"

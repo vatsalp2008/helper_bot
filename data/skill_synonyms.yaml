@@ -301,7 +301,7 @@ synonyms:
     evidence:
       - "skills: Git and GitHub (Tools & Platforms)"
       - "chef: worked from the fork vatsalp2008/chef on branch fix-integer-umask-13473; PR #16260 merged into main as squash commit 4a6992838e"
-      - "spiceai: PR #13507 merged to trunk (commit d8a32b6eb288), two more PRs open"
+      - "spiceai: PRs #13507 (commit d8a32b6eb288), #13508 and #13510 merged to trunk"
     approved: true
     note: Added 2026-11-18 for apexanalytix's Product Management (DevOps) Intern - Summer 2027 ("version control and issue tracking tools (for example Git)").
 
@@ -691,7 +691,7 @@ synonyms:
   - term: Software Configuration Management
     evidence:
       - "skills: Git and GitHub (Tools & Platforms); already approved: Version Control, Issue Tracking"
-      - "chef: worked from the fork vatsalp2008/chef on branch fix-integer-umask-13473; PR #16260 approved by two maintainers and merged into main as squash commit 4a6992838e, with a requested change landing as a discrete follow-up commit with its own test; shipped in Chef Infra Client v19.4.22 with an attributed CHANGELOG entry, 14 subsequent releases with no revert"
+      - "chef: worked from the fork vatsalp2008/chef on branch fix-integer-umask-13473; PR #16260 approved by two maintainers and merged into main as squash commit 4a6992838e, with a requested change landing as a discrete follow-up commit with its own test; shipped in Chef Infra Client v19.4.22 with an attributed CHANGELOG entry, no revert through 75 later tagged versions"
       - "spiceai: PR #13507 merged to trunk (commit d8a32b6eb288); reopened auto-closed PRs as drafts to keep the work alive under the stale-bot workflow"
       - "pnwer: daily GitHub Actions automation that rebuilds trade data when new monthly figures publish and triggers automatic Vercel redeployment"
     approved: true
@@ -774,7 +774,7 @@ synonyms:
     evidence:
       - "skills: Git and GitHub (Tools & Platforms)"
       - "chef: worked from the fork vatsalp2008/chef on branch fix-integer-umask-13473; PR #16260 merged into chef/chef main as squash commit 4a6992838e"
-      - "spiceai: PR #13507 merged to trunk (commit d8a32b6eb288), two more PRs open"
+      - "spiceai: PRs #13507 (commit d8a32b6eb288), #13508 and #13510 merged to trunk"
       - "already approved: Version Control, Software Configuration Management"
     approved: true
     note: Added 2026-11-22 for Wellabe's Software Engineer 1/2/3 (Level 1, "Foundational proficiency in at least one relevant programming language and familiarity with source control, debugging, testing, and relational data concepts").
@@ -1152,7 +1152,7 @@ synonyms:
 
   - term: Code Quality
     evidence:
-      - "chef: won a contested code review with in-repo precedent; lint, func_spec, gem_tests, Buildkite verify pipeline and cookstyle --chefstyle all clean; 14 subsequent releases with no revert"
+      - "chef: won a contested code review with in-repo precedent; lint, func_spec, gem_tests, Buildkite verify pipeline and cookstyle --chefstyle all clean; no revert through 75 later tagged versions"
       - "spiceai: validated all fixes against the full test suite (2,299 tests passing), make lint-rust clean, zero warnings"
       - "afterglow: full CI pipeline with lint, typecheck, Vitest unit tests, Playwright end-to-end tests and bundle-size budgets"
       - "already claimable: Code Review"
@@ -2136,3 +2136,94 @@ synonyms:
       - "already approved: Vector Databases, Information Retrieval"
     approved: true
     note: Added 2026-12-23 for Alexion's Summer 2027 Statistical Programming Intern, R-266761 ("Familiarity with RAG, LangChain/LangGraph, and vector search"). The posting's name for the embedding-based semantic search over ChromaDB in his RAG project; no other vector database or search engine is claimed.
+
+  - term: Prompt Writing
+    evidence:
+      - "echocoach: compared two system prompt variants (baseline vs. an \"always name one specific improvement\" variant) across a 25-30 case labeled test set with a from-scratch LLM-as-judge harness and t-tests"
+      - "chess_ai: LLM-powered agent (ChessGPT) on local LLMs via Ollama with prompt engineering; 85.7% accuracy improvement through iterative optimization"
+      - "skills: prompt engineering (Agentic AI); already approved: Prompt Design, AI Prompting"
+    approved: true
+    note: Added 2026-12-23 for Brooks Running's AI & Data Innovation Intern (Undergraduate) ("Demonstrated experience or course work in ... Prompt writing and LLMs"). The posting's name for the master list's prompt engineering; the system prompts he wrote and evaluated in his own projects.
+
+  - term: Software Development Life Cycle
+    evidence:
+      - "chef: one fix taken from issue triage (~200 open issues) through reproduction, 4 RSpec tests, a contested code review and CI on 13 unit-spec jobs to release in Chef Infra Client v19.4.22, with 14 later releases and no revert"
+      - "afterglow: phase-gated build process with ADR-documented architecture decisions and a full CI pipeline (lint, typecheck, Vitest, Playwright, Lighthouse CI)"
+      - "themanager: a 7-agent pipeline covering each lifecycle stage (planner, architect, coder, tester, reviewer, debugger, docs)"
+      - "already approved: SDLC, Software Development Lifecycle"
+    approved: true
+    note: Added 2026-12-23 for Siemens' Strategic Student Program Software Quality Assurance Intern (Summer 2027, EBS) ("Participate in the software development life cycle, including testing, validation, and debugging"). The posting's spelling of the approved Software Development Lifecycle and SDLC; no Agile or Scrum is claimed.
+
+  - term: Functional Testing
+    evidence:
+      - "afterglow: Playwright end-to-end tests using fixture-injected camera input that drive the web app as a user does, run in a full CI pipeline with Vitest unit tests and Lighthouse CI"
+      - "spiceai: the existing test only asserted the query plan's type rather than its actual output; the merged fix added 2 regression tests that check the rows a LIMIT query returns"
+      - "chef: 4 RSpec tests that check the umask property's behavior, each verified to fail on stock main and pass with the fix"
+      - "already approved: Software Testing, Regression Testing, Test Automation, Automated Testing"
+    approved: true
+    note: Added 2026-12-23 for The Clearing House's Intern, Client Implementations, JR100249 ("Through user acceptance testing, functional and regression testing, defect management, and test automation"). Tests that check what software does (its output and user-facing behavior) in his own projects and merged fixes; no user acceptance testing, manual test-case execution or formal test plans are claimed.
+
+  - term: Business Analytics
+    evidence:
+      - "f1_analytics: built a genuine Power BI report as an additional reporting layer for business/analyst-facing contexts, over 500K+ historical data points across 10+ seasons"
+      - "pnwer: an interactive dashboard where a user picks a sector or business and a jurisdiction to see trade volume, jobs, GDP, tariff costs, and an \"if USMCA ends\" scenario projection, plus 360 two-page fact sheets for the client"
+      - "traffic_accident: built a Tableau Public dashboard translating model findings into a visual narrative for non-technical stakeholders"
+      - "already approved: Data Analytics, Business Intelligence, Business Analysis"
+    approved: true
+    note: Added 2026-12-23 for Shamrock Foods Company's Summer 2027 - Business Analytics (Commercial Sales) Intern ("currently pursuing a degree ... with a focus on Business Analytics"; "Develop and maintain Power BI dashboards"). The posting's name for analytics and dashboards built for business and non-technical audiences in his own projects; no business analytics degree, coursework or analyst job title is claimed.
+
+  - term: Bug Triage
+    evidence:
+      - "chef: triaged ~200 open issues and evaluated 20 candidates, verifying each was still reproducible on current main, had no existing PR, and was unit-testable; discarded 2 as unreproducible or already fixed; five more shortlist issues were later fixed by maintainers, corroborating the prioritization"
+      - "spiceai: filed 4 issues (#12745, #12746, #12747, #13509), 2 already closed as fixed"
+      - "already approved: Issue Tracking, Defect Tracking, Debugging, Root Cause Analysis"
+    approved: true
+    note: Added 2026-12-23 for RAVE Aerospace's Intern - Software Engineering (Test Automation) ("Learn and contribute to bug triage and problem resolution under guidance from team members"). The posting's name for the issue triage in his chef/chef contribution; no bug-tracking tool or formal triage role is claimed.
+
+  - term: UI Testing
+    evidence:
+      - "afterglow: Playwright end-to-end tests using fixture-injected camera input that drive the in-browser app's interface as a user does, run in a full CI pipeline with Vitest unit tests, bundle-size budget checks and Lighthouse CI"
+      - "already approved: Functional Testing, Test Automation, Automated Testing"
+    approved: true
+    note: Added 2026-12-23 for HeartFlow's System Test Intern (Summer 2027) ("Working knowledge of testing fundamentals, including test design, regression testing, and API and UI testing"). The posting's name for the browser end-to-end tests in Afterglow; no Selenium, Cypress or mobile UI test suites are claimed.
+
+  - term: Test Design
+    evidence:
+      - "deskscope: 238 GoogleTest tests, each hand-written stage checked against OpenCV's own implementation, geometry through a synthetic camera, and the C++ preprocessing checked against PyTorch's output on a test fixture"
+      - "chef: added 4 RSpec tests, each individually verified to fail against stock main and pass with the fix, including a regression guard proving the & 0777 bit-mask actually masks rather than passing vacuously"
+      - "spiceai: found the existing test only asserted the query plan's type rather than its output, and fixed the LIMIT bug with 2 regression tests"
+      - "already approved: Test Case Design, Unit Testing, Regression Testing, Software Testing"
+    approved: true
+    note: Added 2026-12-23 for NVIDIA's Math Libraries Intern, cuEST - Summer 2027, JR2028449 ("Excellent C/C++ or Python programming, debugging, performance analysis, and test design skills"). The posting's name for the approved Test Case Design; no formal test plans or test management tools are claimed.
+
+  - term: Production Support
+    evidence:
+      - "pnwer: keeps a live client site running (trade.pnwer.org, embedded on pnwer.org): a daily GitHub Actions automation layer with 57 automated refreshes, 8 publish gates that block data whose totals don't reconcile, 70 automated tests on every pull request, and 4 failed automation runs diagnosed and fixed (two Statistics Canada source outages, a missing BLS index, a broken shared-module dependency)"
+      - "kalini_ml: model optimization (40% inference speedup, Flask APIs, production deployment)"
+      - "already approved: Application Support, Incident Investigation, Troubleshooting"
+    approved: true
+    note: Added 2026-12-23 for Farm Bureau Financial Services' Information Technology (Data Management) Intern - Summer 2027, req6827 ("Gain real world experience related to project work, production support, and technical requirements"). The posting's name for the approved Application Support; keeping his own live client pipeline and site running and fixing its failed runs, and a production model deployment at Kalini. No on-call rotation, help-desk tickets or enterprise production support is claimed.
+
+  - term: Survey Analysis
+    evidence:
+      - "forum: v0.4 electorate of 16 voter types from a latent-class model (classes chosen by BIC) fit to 36,158 CES 2024 respondents on 50 survey questions; likely voters weighted by CES 2022 validated turnout; CCES 2018 issue priors blended with ANES"
+      - "forum: synthetic agents from ACS PUMS census data (k-anonymity >=5), seeded with ANES 2020 priors; thin cells merged statewide instead of dropped, raising Washington coverage from 77.9% to 99.9% of population weight"
+      - "already approved: Statistical Analysis, Data Analysis, Statistical Modeling; Latent Class Analysis is in the master text"
+    approved: true
+    note: Added 2026-12-23 for Girl Scouts of Eastern Missouri's Data Quality Intern - Summer 2027 ("Support program evaluation efforts including administering surveys, data entry, and analysis"). Analysis of published survey data (CES, CCES, ANES, ACS PUMS) in FORUM; no survey design, survey administration or survey data entry is claimed.
+
+  - term: Microsoft Outlook
+    evidence:
+      - "skills: Microsoft Office: Word, PowerPoint, Outlook, Excel (Productivity & Office), confirmed hands-on skills (Vatsal, 2026-12-23)"
+      - "already approved: Microsoft Excel"
+    approved: true
+    note: Added 2026-12-23 for Yazaki's Intern, Computer Science Engineer, Ford Business Unit ("Well versed in Excel, Microsoft Outlook, Microsoft Teams, and AI"). The posting's full product name for Outlook, which the master Skills section lists without a project tie; Microsoft Teams is not in the master list and stays a gap.
+
+  - term: Process Documentation
+    evidence:
+      - "pnwer: wrote the team's technical documentation, including a decision log of 36 architecture, data-method and design decisions, a team guide and a setup guide"
+      - "pnwer: added a pull-request check that runs all 70 automated tests, lint and the build, with documented rollback steps"
+      - "afterglow: ADR-documented architecture decisions and a phase-gated build process"
+      - "already approved: Technical Writing, Technical Documentation is in the master text"
+    approved: true
+    note: Added 2026-12-23 for Servco's 2027 Summer Intern - Digital Solutions ("Experience with Excel or other spreadsheet tools, data analysis, AI tools, process documentation, or research is helpful"). The posting's name for the setup guide, team guide and documented rollback steps he wrote for his own projects; no SOPs, business-process maps or controlled documents are claimed.

@@ -24,7 +24,9 @@ from .tracker.db import now_iso
 
 REVIEW_ONLY = {"icims": "iCIMS runs always stop before Submit for you",
                "oracle": "Oracle runs stop at Submit for you while helper's Oracle filling is new",
-               "successfactors": "SuccessFactors runs stop at Apply for you while helper's SuccessFactors filling is new",
+               # its adapter clicks Apply itself after a saved draft with nothing missing (Vatsal, 2026-12-23), so the
+               # Review-page gate never runs for it
+               "successfactors": "SuccessFactors clicks Apply only after a saved draft with nothing missing",
 }
 AUTO_CAPABLE = ("greenhouse", "lever", "ashby", "workday", "generic")  # Workday and company sites from 2026-11-16
 DEDICATED = ("greenhouse", "lever", "ashby", "workday", "icims", "oracle", "successfactors")  # their own adapter

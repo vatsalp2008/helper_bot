@@ -137,6 +137,13 @@ _CPT_OPT = r"(?-i:CPT|OPT)(?!-(?i:in|out)\b)"
 _VISA = (rf"(?:F-?1|STEM OPT|{_CPT_OPT}|student visas?|international students?|Curricular Practical Training"
          r"|Optional Practical Training)")
 _EXCLUSION_RES = [
+    # "For example, we are not considering candidates with OPT status." (Farm Bureau Financial Services, 2026-12-23)
+    re.compile(rf"(?i)\bnot\s+(?:currently\s+)?(?:considering|accepting|hiring|able to consider)\s+(?:any\s+)?"
+               rf"(?:candidates|applicants|students|individuals)\s+(?:with|on|in|who (?:have|hold|are on))\s+[^.\n]{{0,20}}?{_VISA}"),
+    # "visa sponsorship, including for student or temporary work authorization programs, is not available for this
+    # role" (Bristol Myers Squibb, 2026-12-23): the student programs are F-1's CPT and OPT
+    re.compile(r"(?i)\bsponsorship\b,?\s*(?:including|incl\.|such as)\s+(?:for\s+)?(?:any\s+)?student\b[^.\n]{0,60}?"
+               r"\b(?:is|are)\s+not\s+(?:available|offered|provided|supported)\b"),
     # "not currently hiring interns for this role if they will need sponsorship at any time in the future, including
     # Optional Practical Training (OPT) or Curricular Practical Training (CPT)" (Cincinnati Financial, 2026-12-23)
     re.compile(rf"(?i)\bnot\s+(?:currently\s+)?(?:hiring|considering|accepting)\b[^.\n]{{0,80}}?\bsponsorship\b"
@@ -367,8 +374,11 @@ _UNDERGRAD_RE = re.compile(
 )
 _PHD_ONLY_RE = re.compile(
     # "Studying towards a PhD degree in Physics..." (ASML, 2026-11-30: read as graduate students considered)
-    r"(?i)\b(?:pursuing|enrolled in|candidates? for|currently in|working towards?|studying (?:towards?|for))\s+(?:a |an |your )?"
-    r"(?:Ph\.?D|doctora)|\bPh\.?D\.?\s*(?:[\s-]*level\s+)?(?:research\s+)?(?:intern|internship|students?|candidates?)\b"
+    r"(?i)\b(?:pursuing|enrolled in|enrollment in|candidates? for|currently in|working towards?|studying (?:towards?|for))\s+"
+    r"(?:a |an |your )?(?:Ph\.?D|doctora)|\bPh\.?D\.?\s*(?:[\s-]*level\s+)?(?:research\s+)?(?:intern|internship|students?|candidates?)\b"
+    # "Active enrollment in a doctoral program ... Completion of at least one year of your PhD program by Summer 2027"
+    # (NBME, 2026-12-23: read as "graduate students are considered")
+    r"|\b(?:years?|semesters?)\s+of\s+(?:your|a|their)\s+(?:Ph\.?D|doctoral)\.?\s+(?:program|studies)\b"
     # "We are looking for PhD level students majoring Computer Science, Data Science..." (AstraZeneca, 2026-12-10)
 )
 # Research positions: Vatsal doesn't apply to them (2026-11-17; helper find reads titles). A posting whose own words call
@@ -384,8 +394,11 @@ _RESEARCH_ROLE_RE = re.compile(
     r"|\bjoin\s+(?:our|a|the)\s+(?:[\w&-]+\s+){0,2}?research\s+(?:team|group|lab)\b"
     # "Conduct literature surveys and summarize key findings" (Intuitive's R&D team, 2026-12-07)
     r"|\bliterature\s+(?:surveys?|research)\b"
+    # "interns will ... complete a research project. The expected deliverable is an internal research presentation" (NBME)
+    r"|\bcomplete\s+(?:a|an|their|your)\s+research\s+projects?\b"
 )
-_MASTERS_RE = re.compile(r"(?i)\b(?:master['’]?s|M\.?S\.?(?!\w)|MSc|graduate students?)")
+# "interact with fellow graduate students" (NBME's PhD internship, 2026-12-23) is who he'd work with, not who may apply
+_MASTERS_RE = re.compile(r"(?i)\b(?:master['’]?s|M\.?S\.?(?!\w)|MSc|(?<!fellow )(?<!other )graduate students?)")
 _DEGREE_ASK_RE = re.compile(r"(?i)\b(?:pursuing|enrolled|degree|students?)\b")
 # a sentence about what PhD interns are paid says nothing about who may apply: "Additional compensation may be
 # available for intern PhD candidates" blocked Marvell's Business Analyst Intern, BS (2026-12-08)
@@ -929,7 +942,7 @@ def _season_named(title: str, text: str, today: Optional[date] = None) -> tuple[
     # "Must be able to start internship on May 17th or 24th, 2027" (Boston Scientific, 2026-12-08)
     # "Available to work up to 40 hours per week starting 6/07/27" has a two-digit year (Sallie Mae, 2026-12-09)
     m = re.search(r"(?i)\b(?:begin\w*|start\w*|commenc\w*)\b[^.\n]{0,60}?\b(?:(?:may|june)(?:\s+\d{1,2}(?:st|nd|rd|th)?"
-                  r"(?:\s*(?:or|and|,|/)\s*\d{1,2}(?:st|nd|rd|th)?)*,?)?\s+(20\d\d)|0?[56]/\d{1,2}/(20\d\d|\d\d)\b)",
+                  r"(?:\s*(?:or|and|,|/)\s*\d{1,2}(?:st|nd|rd|th)?)*,?)?(?:\s+of)?\s+(20\d\d)|0?[56]/\d{1,2}/(20\d\d|\d\d)\b)",
                   text[:6000])
     if m and re.search(r"(?i)\bintern", f"{title} {text[:6000]}"):
         year = int(m.group(1) or m.group(2))

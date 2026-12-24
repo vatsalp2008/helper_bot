@@ -420,7 +420,7 @@ def queue_add(
 @guarded
 def queue_set(
     key: Annotated[str, typer.Argument(help="Row id, posting link or run id.")],
-    status: Annotated[str, typer.Argument(help="queued, applying, needs_you, ready_for_you or skipped.")],
+    status: Annotated[str, typer.Argument(help="queued, applying, needs_you, apply_manually, ready_for_you or skipped.")],
     reason: Annotated[Optional[str], typer.Option("--reason", help="Why (shown on the list).")] = None,
 ) -> None:
     """Change a posting's status on the list."""

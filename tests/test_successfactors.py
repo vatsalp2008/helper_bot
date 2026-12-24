@@ -223,7 +223,9 @@ def test_a_new_account_is_made_and_the_application_filled_up_to_apply(page: Any,
     pdf = _files(tmp_path)
     said: list[str] = []
     page.goto(POSTING)
-    result = sf.run_flow(page, flow(said, pdf))
+    ctx = flow(said, pdf)
+    ctx.submit = True  # auto mode (Vatsal, 2026-12-23): Apply only after a saved draft with nothing missing
+    result = sf.run_flow(page, ctx)
     rec = _recorded(page)
     create = rec["create"]
     assert (create["email"], create["emailConf"], create["pwdSame"]) == ("alex@mockmail.test", "alex@mockmail.test", True)
@@ -253,9 +255,10 @@ def test_a_new_account_is_made_and_the_application_filled_up_to_apply(page: Any,
     assert (f["sch1year"], f["sch1level"], f["sch1loc"], f["sch1school"], f["sch1other"]) == (
         "2025", "Bachelors", "India", "Others", "Mock Institute of Technology")
     assert f["sch1status"] == "Completed"
-    assert rec["saved"] is True and not rec.get("applied")  # helper never clicks Apply
+    assert rec["saved"] is True and not rec.get("applied")  # a question with no answer options: Apply stays his
     stop = next(s for s in said if "click 'Apply' yourself" in s)
     assert "Do you have a GPA of 3.0 or higher?" in stop and "no answer options" in stop
+    assert "only after a saved draft with nothing missing" in stop
     assert result.reached_review
     assert not any("482913" in s for s in said)  # the code is never shown
 
@@ -302,7 +305,10 @@ def test_grainger_s_layout_is_filled_too(page: Any, tmp_path: Path) -> None:
                   "localStorage.setItem('grainger', '1'); }")
     said: list[str] = []
     page.goto(POSTING)
-    result = sf.run_flow(page, flow(said, pdf, has_account=True, eeo=True))
+    ctx = flow(said, pdf, has_account=True, eeo=True)
+    clicks: list[int] = []
+    ctx.submit, ctx.on_submit_click = True, lambda: clicks.append(1)  # auto mode (Vatsal, 2026-12-23)
+    result = sf.run_flow(page, ctx)
     rec = _recorded(page)
     assert rec["resume"] == "AlexExample_Resume.pdf" and "cover" not in rec
     f = rec["form"]
@@ -317,9 +323,9 @@ def test_grainger_s_layout_is_filled_too(page: Any, tmp_path: Path) -> None:
         "Bachelor's Degree", "Mock Institute of Technology", "Computer Science", "Yes")
     assert (f["before"], f["accept"], f["eth"], f["race"]) == ("No", "Yes", "Not Hispanic/Latino", "Asian")
     assert [r.label for r in result.results if not r.ok] == []  # no cover letter to miss, nothing left undone
-    stop = next(s for s in said if "click 'Apply' yourself" in s)
-    assert "Answer these first" not in stop and "couldn't finish" not in stop
-    assert rec["saved"] is True and not rec.get("applied")
+    # a saved draft with nothing missing: helper clicks Apply itself, once, recorded first (rule 10)
+    assert any("clicks 'Apply' once" in s for s in said) and not any("click 'Apply' yourself" in s for s in said)
+    assert rec["saved"] is True and rec.get("applied") is True and clicks == [1]
 
 
 def test_a_school_list_whose_choice_is_other_gets_it_and_the_name(page: Any, tmp_path: Path) -> None:
@@ -846,6 +852,37 @@ def test_a_box_whose_label_has_curly_quotes_is_found_and_typed_into(page: Any) -
     box = fields[label]
     assert box["key"].startswith("lbl:") and "”" in box["key"]
     assert sf._type(page, box["key"], "N/A") and page.locator("textarea").input_value() == "N/A"
+
+
+def test_school_sections_by_their_titles() -> None:
+    # Yazaki (2026-12-23): "What is your educational background?" had no rows and both schools were "no row for it"
+    for title in ("Formal Education", "Education", "What is your educational background?",
+                  "Please provide your formal education"):
+        assert sf._SCHOOL_SECTION_RE.search(title)
+    assert not sf._SCHOOL_SECTION_RE.search("What professional development courses have you taken?")
+
+
+def test_a_question_whose_key_changed_while_claude_answered_is_found_by_its_label(page: Any) -> None:
+    """Yazaki's Ford posting (2026-12-23): the page redrew while the window waited for Claude, and every Job-Specific
+    question read as "not found" though the page showed them. The one box with the same label is filled; a label
+    two boxes share outside their own section is left alone."""
+    from types import SimpleNamespace
+
+    page.set_content("""<html><body><div id="p_topBar">Profile Information</div>
+      <label for="1:_txtFld">* Country</label><input id="1:_txtFld" value="United States">
+      <div id="q_topBar">Job-Specific Information</div>
+      <label for="2:_txtFld">* Country</label><input id="2:_txtFld">
+      <label for="3:_txtFld">* Availability to start at Yazaki?</label><input id="3:_txtFld">
+      </body></html>""")
+    fields = {"sf:" + f["key"]: f for f in sf._read(page)["fields"]}
+    page.evaluate("document.getElementById('q_topBar').innerText = 'Job-Specific Information (2)'")
+    answers = [SimpleNamespace(field=k, label=f["label"], kind="auto", searchable=False, options=[],
+                               value="United States" if f["label"] == "Country" else "May 1, 2027")
+               for k, f in fields.items()]
+    results = sf._fill(page, answers, fields, SimpleNamespace(pause=lambda: None))
+    assert [r.ok for r in results] == [True, True, True]
+    assert page.locator("[id='2:_txtFld']").input_value() == "United States"
+    assert page.locator("[id='3:_txtFld']").input_value() == "May 1, 2027"
 
 
 def test_a_filled_position_ends_the_run_as_closed(page: Any, monkeypatch: pytest.MonkeyPatch) -> None:

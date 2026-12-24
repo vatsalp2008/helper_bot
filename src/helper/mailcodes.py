@@ -144,6 +144,11 @@ def _own_domain(company: str, domain: str) -> bool:
     # noreply@oracle.gmfinancial.com (2026-12-18: two windows waited for codes that had come)
     words = re.findall(r"[a-z0-9]+", (company or "").lower())
     names |= {"".join(words[:n]) for n in (2, 3) if len(words) > n and len("".join(words[:n])) >= 6}
+    # its initials: Idaho National Laboratory's code came from INL.GOV (2026-12-23: the window waited for a code that
+    # had come)
+    initials = "".join(w[0] for w in words if w not in {"of", "the", "and", "inc", "llc", "co", "corp", "ltd"})
+    if len(initials) >= 3 and len(words) >= 3:
+        names.add(initials)
     bare = squash(label)
     forms = {bare} | {bare[:-len(w)] for w in _MAIL_WORDS if bare.endswith(w)} \
         | {bare[len(w):] for w in _MAIL_WORDS if bare.startswith(w)}
@@ -226,6 +231,89 @@ def match(raw: bytes, req: Request) -> Optional[str]:
                 return url
         return None
     return None
+
+
+# ------------------------------------------------------------------- the employer's "thank you for applying" email
+
+_APPLIED_RE = re.compile(r"(?i)\bthank(?:s| you) for (?:applying|your application|submitting|your interest in)\b"
+                         r"|\b(?:your )?application (?:has been |was |is )?(?:successfully )?(?:received|submitted)\b"
+                         r"|\bwe(?:'ve| have)? received your (?:job )?application\b|\bsuccessfully (?:applied|submitted)\b"
+                         r"|\bapplication (?:confirmation|received)\b")
+# a rejection thanks him for applying too
+_NOT_APPLIED_RE = re.compile(r"(?i)\bunfortunately\b|\bnot (?:be )?(?:moving|move) forward\b|\bother candidates\b"
+                             r"|\bregret\b|\bdecided (?:not )?to\b|\bno longer (?:being )?considered\b"
+                             r"|\b(?:verification|security|one[- ]time) (?:code|password)\b|\bpass ?code\b")
+_TITLE_FILLER = {"intern", "interns", "internship", "summer", "fall", "spring", "winter", "the", "and", "for", "with",
+                 "program", "student", "co", "op", "coop", "hybrid", "remote", "onsite", "site", "position", "role"}
+
+
+def _title_words(role: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", re.sub(r"['’]s\b", "", (role or "").lower()))
+    return {w for w in words if len(w) >= 2 and not w.isdigit() and w not in _TITLE_FILLER}
+
+
+def match_applied(raw: bytes, company: str, role: str, since: float) -> bool:
+    """The employer's confirmation for this posting: it came after `since`, thanks him for applying, isn't a
+    rejection or a code, names the company (or comes from its own or its SuccessFactors domain) and names every
+    telling word of the job's title. SuccessFactors and Oracle leave the application to Vatsal, and their thank-you
+    pages read differently per site: five windows he had sent waited on, and he closed them by hand (State of
+    Indiana, Bunge and INL, 2026-12-23)."""
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    when = _when(msg)
+    if when is None or when < since - GRACE:
+        return False
+    name, addr = email.utils.parseaddr(str(msg.get("From", "")))
+    domain = addr.lower().rpartition("@")[2]
+    subject = re.sub(r"\s+", " ", str(msg.get("Subject", "")))
+    plain, markup = _texts(msg)
+    text = f"{subject} {_words(plain, markup)}"
+    if not _APPLIED_RE.search(text) or _NOT_APPLIED_RE.search(text):
+        return False
+    if not (_own_domain(company, domain) or _names(company, f"{name} {text}") or _initials(company, name)
+            or _sf_tenant(company, str(msg.get("X-SuccessFactors-Sender", "") or ""))):
+        return False
+    wanted = _title_words(role)
+    have = set(re.findall(r"[a-z0-9]+", re.sub(r"['’]s\b", "", text.lower())))
+    return bool(wanted) and wanted <= have
+
+
+def applied_checker(paths: Paths, company: str, role: str, since: float) -> Optional[Callable[[], bool]]:
+    """`check()` -> True once this posting's confirmation email is in Gmail (one quick look each call; the window
+    asks every couple of minutes). Each email confirms one window only. None when Gmail isn't set up in .env."""
+    if not (env_value(paths, "GMAIL_ADDRESS") and env_value(paths, "GMAIL_APP_PASSWORD")):
+        return None
+    cache: dict[str, bytes] = {}
+
+    def check() -> bool:
+        from .inbox import gmail_from_env
+
+        try:
+            gmail, _ = gmail_from_env(paths)
+        except Exception:
+            return False
+        try:
+            typ, data = gmail.imap.uid("SEARCH", "X-GM-RAW", '"newer_than:1d {applying application applied}"')
+            uids = [u.decode() for u in (data[0].split() if typ == "OK" and data and data[0] else [])][-40:]
+            for uid in uids:
+                if uid not in cache:
+                    cache[uid] = gmail.message(uid)
+            with _claiming(USED):
+                used = _used(USED)
+                for uid in reversed(uids):
+                    key = email_key(cache[uid])
+                    if key not in used and match_applied(cache[uid], company, role, since):
+                        _mark_used(USED, key)
+                        return True
+            return False
+        except Exception:
+            return False
+        finally:
+            try:
+                gmail.close()
+            except Exception:
+                pass
+
+    return check
 
 
 def email_key(raw: bytes) -> str:

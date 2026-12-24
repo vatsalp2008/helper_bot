@@ -154,6 +154,10 @@ common:
                  OpenShift, Rancher, Docker Swarm, Podman, Vagrant, Packer, Terragrunt, Serverless Framework, Bazel,
                  Gradle, CMake, Buildkite, SonarQube, Snyk, Dependabot, Lighthouse, Linux, Ubuntu, Debian, CentOS,
                  RHEL, Red Hat Enterprise Linux, Fedora, Alpine Linux, macOS, Windows, Windows Server]
+  # GIS software: a GIS posting asking for ArcGIS read as "about 100% of its technologies are in your master list"
+  # (Barr, City of Minnetonka, 2026-12-23)
+  gis: [ArcGIS, ArcGIS Pro, ArcGIS Online, ArcGIS Enterprise, ArcMap, Esri, QGIS, Google Earth, PostGIS, GeoPandas,
+        GDAL]
   tools: [Jira, Confluence, Notion, Trello, Asana, Selenium, Cypress, Puppeteer, Jest, Mocha, Chai, Jasmine, JUnit,
           TestNG, Mockito, pytest, unittest, RSpec, Minitest, Cucumber, Insomnia, k6, JMeter, Locust, Gatling,
           React Testing Library, XCTest, Espresso, Appium, Rake, Bundler, Cookstyle, RuboCop, ESLint, Prettier, Ruff,
@@ -190,7 +194,10 @@ exclude: [Vision, Fiber]
 ignore: ["R&D", "Q&A", "C-suite", "C-level", "go-to-market", "A/B", "R squared", "R-squared", "R²", "R^2",
          "Rocky Mountains", "Rocky Mountain",  # Melaleuca's "the Rocky Mountains" isn't Rocky Linux (2026-11-20)
          "Unity, Empowerment",  # Magna's "Awareness, Unity, Empowerment" heading isn't the Unity engine (2026-12-07)
-         "tailwinds"]  # Regal Rexnord's "secular demand tailwinds" isn't Tailwind CSS (2026-12-17)
+         "tailwinds",  # Regal Rexnord's "secular demand tailwinds" isn't Tailwind CSS (2026-12-17)
+         # PNWER's "Experience Expo" (Northeastern's program) isn't the Expo framework, and "C$5M" (Canadian dollars)
+         # isn't the C language: both landed in PNWER's allowed tech (2026-12-23)
+         "Experience Expo", "C$", "B.C."]  # and "B.C." (British Columbia)
 
 implies:
   Supabase: [PostgreSQL]  # Supabase's database is PostgreSQL

@@ -310,6 +310,18 @@ def test_hispanic_or_latino_follows_the_profile() -> None:
                    "American, or other Spanish culture or origin, regardless of race)?", "radio",
                    ["Yes", "No", "Decline to Self Identify"])
     assert key_for(regardless)[0] == "eeo_hispanic" and one(regardless, profile=profile).value == "No"
+    # Dallas Mavericks' Paycor form (2026-12-23): radio groups labeled by their first choice, named race and gender
+    paycor = ["Hispanic or Latino A person of Cuban, Mexican, ... regardless of race.",
+              "White (Not Hispanic or Latino) A person having origins in ... Europe...",
+              "Asian (Not Hispanic or Latino) A person having origins in ... the Far East...",
+              "Two or More Races (Not Hispanic or Latino) All persons who identify with more than one...",
+              "I decline to identify"]
+    first = one(q("Hispanic or Latino", "radio", paycor, required=False, name="generic:race"), profile=profile)
+    assert (first.key, first.value) == ("eeo_race", paycor[2])
+    profile.tier2.eeo.gender = "Male"
+    sex = one(q("Male", "radio", ["Male", "Female", "I decline to identify"], required=False, name="generic:gender"),
+              profile=profile)
+    assert (sex.key, sex.value) == ("eeo_gender", "Male")
 
 
 def test_previous_employment_asked_with_previously_at_the_end() -> None:  # Grainger, 2026-12-04
@@ -468,6 +480,16 @@ def test_choice_answers_are_remembered_for_later_postings(repo: Path) -> None:
     generic = PlannedAnswer(field="q4", label="Make Selection Here", type="select", required=True, kind="auto",
                             value="2 - No", options=["1 - Yes", "2 - No", "3 - Not Required"], status="needs_review")
     assert remember(paths, [generic]) == 0
+    # nor a field's code name standing in for its label (Dallas Mavericks' Paycor pay period, 2026-12-23)
+    coded = PlannedAnswer(field="generic:gnewton_section_40_question_60_answer", label="gnewton_section_40_question_60_answer",
+                          type="radio", required=True, kind="auto", value="Yearly", options=["Hourly", "Yearly"],
+                          status="needs_review")
+    assert remember(paths, [coded]) == 0
+    # nor where he lives against one posting's office (Tactile's Minneapolis form, 2026-12-23)
+    near = PlannedAnswer(field="q9", label="Do you live within a commutable distance (50 miles or less) from the required "
+                         "location?", type="select", required=True, kind="auto", value="No", options=["Yes", "No"],
+                         status="needs_review")
+    assert remember(paths, [near]) == 0
 
 
 def test_where_he_would_move_from_is_home() -> None:
@@ -546,6 +568,13 @@ def test_commuting_and_on_site_questions_are_always_yes() -> None:  # Vatsal, 20
         answer = one(q(label, "select", ["Yes", "No"]))
         assert (answer.key, answer.kind, answer.value) == ("onsite_ok", "auto", "Yes"), label
     assert one(q("Do you require remote work?", "select", ["Yes", "No"])).key != "onsite_ok"
+    assert key_for(q("Date you could start", "date"))[0] == "start_date"  # The Clearing House, 2026-12-23
+    status = one(q("What best describes your current education status?", "radio",
+                   ["Currently Enrolled", "Completing Final Coursework", "Completed", "Not enrolled"]))
+    assert (status.key, status.value) == ("enrolled", "Currently Enrolled")  # Siemens, 2026-12-23
+    guardians = one(q("Are you available to work on-site in Cleveland for the full internship (start date determined "
+                      "with candidate)?", "text", []))  # Cleveland Guardians, 2026-12-23: not a start date
+    assert (guardians.key, guardians.value) == ("onsite_ok", "Yes")
     oscar = one(q("Do you acknowledge the work location expectations listed on this job posting?", "select",
                   ["Yes, I acknowledge the work location expectations for this role.",
                    "No, I do not acknowledge the work location expectation for this role."]))
@@ -857,6 +886,10 @@ def test_unlabelled_upload_boxes_get_the_resume_then_the_letter() -> None:  # La
     labelled = [q("Resume/CV", "file", name="resume"), q("File", "file", required=False, name="file-1")]
     plan = plan_answers(labelled, ctx()).answers
     assert plan[0].key == "resume" and plan[1].key is None  # a named resume box: the extra box stays empty
+    paycor = q("Upload a text, word or pdf file by clicking a link below, or drag and drop into this box. Choose a File "
+               "Google Drive Dropbox", "file", required=False, name="generic:fileUpload")  # Dallas Mavericks, 2026-12-23
+    (box,) = plan_answers([paycor], ctx()).answers
+    assert box.key == "resume" and box.kind == "file"
 
 
 def test_company_sites_get_a_us_phone_without_the_plus() -> None:  # Boston Scientific, 2026-11-17
@@ -2326,3 +2359,56 @@ def test_northwells_healthcare_record_questions_are_no() -> None:  # Northwell's
     permit = one(q("If hired and under 18, can you furnish a work permit?", "select", ["N/A"]))
     assert (permit.kind, permit.value) == ("auto", "N/A")
     assert one(q("Are you at least 18 years of age?", "radio", ["Yes", "No"])).value == "Yes"
+
+
+def test_a_past_job_s_phone_address_and_start_date_aren_t_his() -> None:  # Pennon's Paycor Work History, 2026-12-23
+    for name, label in (("generic:workHistory.companyPhone.0", "Company Phone Number"),
+                        ("generic:public-candidate-work-history-address-0-address-1", "Address Line 1"),
+                        ("generic:public-candidate-work-history-address-0-zip", "Zip Code"),
+                        ("generic:txt-workHistory-startDate-0", "Start Date")):
+        assert key_for(q(label, name=name))[0] is None, name
+    assert key_for(q("Company phone", name="question_7"))[0] is None
+    assert key_for(q("Phone", name="generic:phone"))[0] == "phone"  # his own boxes still get his details
+    assert key_for(q("Zip Code", name="generic:zip"))[0] == "address_zip"
+
+
+def test_the_referrer_s_name_box_gets_na_not_how_he_heard() -> None:  # iCapital's Greenhouse, 2026-12-23
+    label = ('If "Employee Referral" was selected in the question above, please type the full name of the referring '
+             'employee. If not, please type in "N/A".')
+    answer = one(q(label))
+    assert (answer.key, answer.value) == ("followup_na", "N/A")
+
+
+def test_authorized_without_sponsorship_past_opt_is_no() -> None:  # RAVE Aerospace's Workable, 2026-12-23
+    label = ("Are you authorized to work in the United States on an ongoing basis without the need for employer "
+             "sponsorship now or in the future (including after the expiration of any temporary work authorization "
+             "such as OPT or CPT)?")
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.work_authorization.auto_answer, profile.tier2.work_authorization.value = True, "Yes"
+    assert one(q(label, "select", ["YES", "NO"]), profile=profile).value == "NO"
+    plain = one(q("Are you authorized to work in the United States without sponsorship?", "select", ["Yes", "No"]),
+                profile=profile)
+    assert plain.value == "Yes"  # Fanatics, 2026-11-15: OPT/CPT isn't sponsorship
+
+
+def test_the_role_s_office_location_isn_t_his_home_city() -> None:  # iCapital, 2026-12-23
+    label = ("iCapital is an office-first culture, as such all Interns are required to work in the office "
+             "Monday-Friday. Please review the job description before applying, to identify the specified location/s "
+             "for the role.")
+    assert key_for(q(label, "textarea"))[0] != "location_city"
+    assert key_for(q("Current location", "text"))[0] == "location_city"
+
+
+def test_how_he_heard_never_claims_an_agency_or_a_contact() -> None:  # BMO's Workday source list, 2026-12-23
+    bmo = ["Agency: Staffing Firm", "Association: Professional Association", "Networking: I know someone at this company",
+           "Recruiter Contacted Me: Social media", "Rehire: I am a former employee"]
+    assert one(q("How Did You Hear About Us?", "select", bmo)).value is None
+    boards = ["Agency: Staffing Firm", "Job Board: LinkedIn", "Rehire: I am a former employee"]
+    assert one(q("How Did You Hear About Us?", "select", boards)).value == "Job Board: LinkedIn"
+
+
+def test_a_required_upload_for_another_document_never_gets_the_resume() -> None:
+    # Illinois Policy (2026-12-23): its required "Writing Sample" upload was planned with the tailored resume
+    sample = one(q("Writing Sample", "file", name="writing_sample"))
+    assert sample.kind == "unknown" and "only Vatsal" in (sample.note or "")
+    assert one(q("Attachment", "file", name="attachment")).kind == "file"

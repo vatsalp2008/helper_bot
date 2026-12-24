@@ -699,7 +699,8 @@ _FIELDS_JS = r"""() => {
 # formal education", Westinghouse's plain "Education"
 _WORK_SECTION_RE = re.compile(r"(?i)\b(employment history|(previous|prior|past) employment|work (experience|history)"
                               r"|employers)\b")
-_SCHOOL_SECTION_RE = re.compile(r"(?i)\bformal education\b|^\s*education\s*$")
+# Yazaki asks "What is your educational background?" (2026-12-23: both schools were "no row for it")
+_SCHOOL_SECTION_RE = re.compile(r"(?i)\bformal education\b|\beducational background\b|^\s*education\s*$")
 _SKIP_SECTIONS = ("My Documents", "Certifications/Licenses", "Language Skills")
 
 
@@ -893,6 +894,7 @@ def _questions(page: Any) -> tuple[list[FormQuestion], dict[str, dict[str, Any]]
 
 def _fill(page: Any, answers: list[Any], fields: dict[str, dict[str, Any]], ctx: FlowContext) -> list[common.FieldResult]:
     results: list[common.FieldResult] = []
+    _expand(page)  # a section closed while the window waited for Claude's answers
     _read(page)  # tag the fields again: an upload or a pick redraws the page
     for a in answers:
         if a.kind in ("skip", "unknown") or a.value is None or a.field not in fields:
@@ -900,6 +902,11 @@ def _fill(page: Any, answers: list[Any], fields: dict[str, dict[str, Any]], ctx:
         f = fields[a.field]
         key = f["key"]
         current = _current_fields(page).get(key)
+        if current is None:
+            others = {fields[b.field]["key"] for b in answers if b.field in fields and b.field != a.field}
+            current = _found_again(page, f, others)
+            if current is not None:
+                f, key = dict(f, key=current["key"]), current["key"]
         if current is None:
             results.append(common.FieldResult(a.field, a.label, False, a.value, "not found"))
             continue
@@ -921,6 +928,20 @@ def _fill(page: Any, answers: list[Any], fields: dict[str, dict[str, Any]], ctx:
         results.append(common.FieldResult(a.field, a.label, ok, a.value, "" if ok else "not taken"))
         ctx.pause()
     return results
+
+
+def _found_again(page: Any, f: dict[str, Any], others: set[str]) -> Optional[dict[str, Any]]:
+    """The same question under a new key: the page redrew while the window waited for Claude, and every Job-Specific
+    question of Yazaki's Ford posting read as "not found" though the page showed them (2026-12-23). Only one field
+    with the same label and kind, outside the job and school rows and not another answer's box, is taken."""
+    want = " ".join((f.get("label") or "").lower().split())
+    same = [c for c in _read(page).get("fields", [])
+            if c["key"] not in others and c["kind"] == f["kind"] and not c.get("disabled")
+            and " ".join((c.get("label") or "").lower().split()) == want
+            and c["section"] not in _SKIP_SECTIONS and not _row_section(c["section"])]
+    if len(same) > 1 and f.get("section"):
+        same = [c for c in same if c["section"] == f["section"]] or same
+    return same[0] if len(same) == 1 else None
 
 
 def _holds(kind: str, current: str, wanted: str) -> bool:
@@ -1368,8 +1389,21 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         note += " helper couldn't finish: " + "; ".join(dict.fromkeys(failed[:6])) + "."
     if saved:
         note += " The draft is saved."
-    ctx.say("helper stops here: review the application in the window and click 'Apply' yourself (helper never clicks "
-            f"Apply on SuccessFactors yet).{note}")
+    apply_buttons = _visible(page, '[id$="_submitBtn"]')
+    if ctx.submit and saved and not (broken or missing or failed) and len(apply_buttons) == 1 and not captcha_visible(page):
+        # Vatsal, 2026-12-23: "if the draft is saved successfully, click apply automatically without waiting for me".
+        # One click, never another (rule 10): recorded before the click, and used up here
+        ctx.say("The draft is saved and nothing is missing: helper clicks 'Apply' once.")
+        ctx.submit = False
+        ctx.on_submit_click()
+        try:
+            apply_buttons[0].click(timeout=10000)
+        except Exception:
+            ctx.say("helper couldn't click 'Apply': click it yourself in the window.")
+    else:
+        held = (" helper clicks Apply itself only after a saved draft with nothing missing." if ctx.submit else "")
+        ctx.say("helper stops here: review the application in the window and click 'Apply' yourself."
+                f"{note}{held}")
     return _wait_at_apply(page, ctx) != "changed"
 
 

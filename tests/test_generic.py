@@ -1827,6 +1827,13 @@ def test_a_breezy_link_to_its_form_reads_the_posting_and_skips_the_honeypot(brow
     link = "https://mockbenefits.breezy.hr/p/abc123def456/apply?utm_source=Simplify&ref=Simplify"
     assert generic.posting_page(link) == "https://mockbenefits.breezy.hr/p/abc123def456"
     assert generic.posting_page("https://mockco.com/careers/123/apply") == "https://mockco.com/careers/123/apply"
+    # Avature's application step shows only its sign-in; the description is on JobDetail (Siemens, 2026-12-23)
+    assert generic.posting_page("https://jobs.mockco.com/en_US/externaljobs/ApplicationMethods?folderId=531926") == \
+        "https://jobs.mockco.com/en_US/externaljobs/JobDetail/531926"
+    assert generic.posting_page("https://mockco.avature.net/careers/ApplicationMethods?jobId=26122") == \
+        "https://mockco.avature.net/careers/JobDetail/26122"  # University of Phoenix, 2026-12-23
+    assert generic.posting_page("https://jobs.jobvite.com/mockco/job/o5gdBfwT/apply") == \
+        "https://jobs.jobvite.com/mockco/job/o5gdBfwT"  # Jobvite's form alone (Port Authority, 2026-12-23)
 
     def serve(route: Any) -> None:
         body = _BREEZY_FORM if route.request.url.split("?")[0].endswith("/apply") else _BREEZY_POSTING
@@ -2021,6 +2028,57 @@ def test_an_avature_site_with_his_account_is_signed_in_once_not_registered(
     other.goto("https://jobs.other.test/en_US/externaljobs/Apply/1")
     assert apply_mod._avature_sign_in(paths, SimpleNamespace(options={}), other) is None
     assert other.locator("#pw").input_value() == "" and len(posted) == 1
+
+
+AVATURE_LATE_COOKIES = AVATURE_LOGIN.replace("</body>", """
+<div id="cookie" style="display:none;position:fixed;inset:0;background:#000c;z-index:9">
+  <div role="dialog"><h3>We value your privacy</h3><p>By clicking Accept All Cookies, you agree to the storing of
+  cookies on your device.</p><button onclick="document.getElementById('cookie').remove()">Reject Cookies</button>
+  <button>Accept All Cookies</button></div></div>
+<script>document.getElementById('pw').addEventListener('input', () => {
+  document.getElementById('cookie').style.display = 'block'; });</script></body>""")
+
+
+AVATURE_SHADOW_COOKIES = AVATURE_LOGIN.replace("</body>", """
+<div id="host" style="position:fixed;inset:0;z-index:9;display:none"></div>
+<script>
+  const root = document.getElementById('host').attachShadow({mode: 'open'});
+  root.innerHTML = '<div style="position:fixed;inset:0;background:#000c"><h3>We value your privacy</h3>' +
+    '<p>By clicking Accept All Cookies, you agree to the storing of cookies.</p>' +
+    '<button id="no">Reject Cookies</button><button>Accept All Cookies</button></div>';
+  root.getElementById('no').onclick = () => document.getElementById('host').remove();
+  document.getElementById('pw').addEventListener('input', () => {
+    document.getElementById('host').style.display = 'block'; });
+</script></body>""")
+
+
+@pytest.mark.parametrize("login_page", [AVATURE_LATE_COOKIES, AVATURE_SHADOW_COOKIES], ids=["page", "shadow-root"])
+def test_a_cookie_notice_that_comes_up_late_doesn_t_stop_the_avature_sign_in(
+        browser: Any, repo: Path, monkeypatch: pytest.MonkeyPatch, login_page: str) -> None:  # Siemens, 2026-12-23
+    from types import SimpleNamespace
+
+    import helper.apply as apply_mod
+    from helper.config import Paths
+
+    paths = Paths(repo)
+    (repo / "data" / "accounts.yaml").write_text("avature:\n- avature:jobs.mockco.test\n", encoding="utf-8")
+    monkeypatch.setenv("WORKDAY_EMAIL", "candidate@example.com")
+    monkeypatch.setenv("APPLICATION_PASSWORD_LONG", "a-long-test-password")
+    monkeypatch.setattr(apply_mod, "save_state", lambda *a, **k: None)
+    posted: list[str] = []
+
+    def serve(route: Any) -> None:
+        if route.request.method == "POST":
+            posted.append(route.request.post_data or "")
+            route.fulfill(status=200, content_type="text/html", body=AVATURE_APPLICATION)
+        else:
+            route.fulfill(status=200, content_type="text/html", body=login_page)
+
+    page = browser.new_page()
+    page.route("https://jobs.mockco.test/**", serve)
+    page.goto("https://jobs.mockco.test/en_US/externaljobs/Apply/1")
+    assert apply_mod._avature_sign_in(paths, SimpleNamespace(options={}), page) is True
+    assert len(posted) == 1  # one sign-in sent: the click the notice took never went out
 
 
 def test_a_failed_avature_sign_in_stops_every_window_of_that_site(

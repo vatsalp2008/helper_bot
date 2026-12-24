@@ -684,7 +684,9 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
         try:
             outcome = _wait_for_submit(page, adapter, submit_seen, wait, poll_seconds, form, seen, errors_before,
                                        from_email=mailcodes.fetcher(paths, job.company, _say),
-                                       resubmit=_resubmitter(paths, state, adapter, form), code_turn=turn)
+                                       resubmit=_resubmitter(paths, state, adapter, form), code_turn=turn,
+                                       confirm_email=mailcodes.applied_checker(paths, job.company, job.role_title,
+                                                                               time.time()))
         finally:
             if turn is not None:
                 turn.release()
@@ -1005,7 +1007,10 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
             pauses.append(text.splitlines()[0][:120])
         _say(text)
 
-    if mode == "auto" and job.ats in REVIEW_ONLY:
+    if mode == "auto" and job.ats == "successfactors":
+        _say("Auto-submit: helper clicks SuccessFactors' Apply once the draft is saved and nothing is missing (Vatsal, "
+             "2026-12-23).")
+    elif mode == "auto" and job.ats in REVIEW_ONLY:
         _say(f"Auto-submit is off for this run: {REVIEW_ONLY[job.ats]}.")
     with browser_session(paths, cfg, headless=headless) as context:
         page = context.pages[0] if context.pages else context.new_page()
@@ -1043,7 +1048,11 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
             wait_seconds=wait * 60,
             poll_seconds=poll_seconds,
         )
-        if vatsal_submit:  # a site that otherwise stops at Submit for him (Oracle) clicks it once (2026-12-07)
+        # SuccessFactors clicks Apply itself once the draft is saved and nothing is missing (Vatsal, 2026-12-23: "if
+        # the draft is saved successfully, click apply automatically without waiting for me"); once per run (rule 10:
+        # mode is "review" when an earlier fill already clicked)
+        sf_auto = job.ats == "successfactors" and mode == "auto"
+        if vatsal_submit or sf_auto:  # a site that otherwise stops at Submit for him (Oracle) clicks it once (2026-12-07)
             def clicked() -> None:
                 _note_submit_click(paths, state)
                 submit_seen["value"] = True
@@ -1069,8 +1078,8 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
                                         + ("; stopped on the Review page" if result.reached_review else ""))
         save_state(paths, state)
         _say(_flow_summary(result, planned, wait, job.ats))
-        submitted_by_helper = bool(vatsal_submit and submit_seen["value"])  # Oracle's own click at his word
-        if mode == "auto" and job.ats not in REVIEW_ONLY:
+        submitted_by_helper = bool((vatsal_submit or sf_auto) and submit_seen["value"])  # the adapter's own click
+        if mode == "auto" and job.ats not in REVIEW_ONLY and hasattr(adapter, "submit_review") and not submitted_by_helper:
             reasons = _flow_blockers(paths, cfg, folder, job, planned, result, page, adapter, pauses)
             if reasons:
                 _say("Auto-submit is off for this run, so it waits on the Review page for you. Why:\n"
@@ -1083,7 +1092,9 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
                     submit_seen["value"] = True
                 else:
                     _say("helper couldn't click Submit after all: submit it yourself on the Review page.")
-        outcome = _wait_for_submit(page, adapter, submit_seen, wait, poll_seconds, None)
+        outcome = _wait_for_submit(page, adapter, submit_seen, wait, poll_seconds, None,
+                                   confirm_email=mailcodes.applied_checker(paths, job.company, job.role_title,
+                                                                           time.time()))
         shot = None
         if outcome in ("confirmed", "unverified"):
             shot = folder / "confirmation.png"
@@ -1285,7 +1296,14 @@ def _ask_claude_midfill(paths: Paths, state: Any, job: Job, answers: list[Planne
 # a label that names no question: Westinghouse's export-control "Make Selection Here" (2026-12-09) answers the
 # paragraph above it, so another posting's "Make Selection Here" is a different question
 _GENERIC_LABEL_RE = re.compile(r"(?i)^\W*(make (a |your )?selection( here)?|(please )?(select|choose)( one| an option| here)?"
-                               r"|answer|response|your answer)\W*$")
+                               r"|answer|response|your answer)\W*$"
+                               # a field's code name standing in for a label: Paycor's pay-period radio was saved as
+                               # "gnewton_section_40_question_60_answer" = Yearly (Dallas Mavericks, 2026-12-23)
+                               r"|^\s*[A-Za-z]*[_\d][\w.:-]*\s*$")
+
+
+_PLACE_BOUND_RE = re.compile(r"(?i)\bcommutable\b|\bwithin\s+(a\s+)?\d+\s*(-|\s)?miles?\b|\b(do|does) you (currently )?live "
+                             r"(in|near|within|around)\b|\b(local|nearby) to\b")
 
 
 _BARE_OPTION_RE = re.compile(r"(?i)^\W*(?:yes|no|none(?: of the above)?|other|n/?a|(?:spring|summer|fall|autumn|winter)\b"
@@ -1305,6 +1323,11 @@ def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
     changed = 0
     for a in answers:
         if a.type not in CHOICE_TYPES or not a.value or a.key in NEVER_REMEMBERED or _GENERIC_LABEL_RE.search(a.label):
+            continue
+        if _PLACE_BOUND_RE.search(a.label):
+            # "Do you live within a commutable distance (50 miles or less) from the required location?" is true for one
+            # posting's office, not the next: a "No" saved from Tactile's Minneapolis form would answer a Seattle one
+            # (2026-12-23)
             continue
         if a.type == "boolean" and (len(re.findall(r"\w+", a.label)) <= 3 or _BARE_OPTION_RE.search(a.label)):
             # a checkbox labelled only with its choice belongs to a question it doesn't name: Evolv's graduation boxes
@@ -1621,7 +1644,14 @@ def _avature_sign_in(paths: Paths, state: RunState, page: Any) -> Optional[bool]
         button = box.locator("button[type=submit]:visible, input[type=submit]:visible").first
         if not button.count():
             button = box.get_by_role("button", name=re.compile(r"(?i)^\s*(log ?in|sign ?in)\s*$")).first
-        button.click(timeout=5000)
+        try:
+            button.click(timeout=5000)
+        except Exception:
+            # Siemens' cookie notice came up after the login was typed and took the click (2026-12-23): that click
+            # never reached the site, so closing the notice and clicking once more isn't a second sign-in
+            if not decline_cookies(page):
+                raise
+            button.click(timeout=5000)
     except Exception:  # the click never landed, so nothing was sent: no sign-in was refused
         return False
     deadline = time.monotonic() + 30
@@ -1794,16 +1824,23 @@ def _note_submit_click(paths: Paths, state: Any) -> None:
     save_state(paths, state)
 
 
+CONFIRM_EMAIL_FIRST, CONFIRM_EMAIL_EVERY = 45, 120  # seconds: the first look in Gmail for the thank-you email, then
+
+
 def _wait_for_submit(page: Any, adapter: Any, submit_seen: dict[str, bool], wait: float, poll: float,
                      form: Optional[Any] = None, seen: Optional[dict[str, bool]] = None,
                      errors_before: Optional[list[str]] = None,
                      from_email: Optional[mailcodes.Fetch] = None,
                      resubmit: Optional[Callable[[], bool]] = None,
-                     code_turn: Optional[mailcodes.CodeTurn] = None) -> str:
+                     code_turn: Optional[mailcodes.CodeTurn] = None,
+                     confirm_email: Optional[Callable[[], bool]] = None) -> str:
     """`errors_before`: the form's errors from before helper's own click on Submit (the click runs first).
     `from_email`: reads a code the site emailed from Gmail (Greenhouse's security code; Vatsal, 2026-11-27).
-    `code_turn`: this company's turn for its code, taken before helper's click; let go once the code is in."""
+    `code_turn`: this company's turn for its code, taken before helper's click; let go once the code is in.
+    `confirm_email`: True once the employer's thank-you email for this posting is in Gmail, asked every two minutes:
+    the proof when the thank-you page isn't one helper knows (State of Indiana's SuccessFactors, 2026-12-23)."""
     deadline = time.monotonic() + wait * 60
+    next_mail = time.monotonic() + CONFIRM_EMAIL_FIRST
     since_submit: Optional[float] = None
     warned_captcha = warned_code = held = captcha_at_submit = False
     clicked = getattr(adapter, "submit_clicked", None)
@@ -1813,6 +1850,11 @@ def _wait_for_submit(page: Any, adapter: Any, submit_seen: dict[str, bool], wait
             return "unverified" if submit_seen["value"] and not held else "closed"
         if adapter.is_confirmation(page, form):
             return "confirmed"
+        if confirm_email is not None and time.monotonic() >= next_mail:
+            next_mail = time.monotonic() + CONFIRM_EMAIL_EVERY
+            if confirm_email():
+                _say("The employer's email confirms the application (read from Gmail).")
+                return "confirmed"
         if clicked is not None and not submit_seen["value"] and clicked(page):
             submit_seen["value"] = True
         if submit_seen["value"] and since_submit is None:

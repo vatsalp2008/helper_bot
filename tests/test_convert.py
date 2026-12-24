@@ -25,7 +25,7 @@ def master() -> MasterData:
 
 
 def test_counts_match_the_file_and_nothing_is_left_unparsed(master: MasterData) -> None:
-    assert len(master.projects) == master.source.declared_projects == 26
+    assert len(master.projects) == master.source.declared_projects == 27  # Deskscope added 2026-12-23
     assert len(master.experience) == master.source.declared_experience == 6
     assert master.problems == []
 
@@ -58,10 +58,10 @@ def test_metrics_are_split_verbatim(master: MasterData) -> None:
 
 
 def test_statuses_are_kept_as_written(master: MasterData) -> None:
-    assert master.item("spiceai").status == "Merged (PR #13507)"
+    assert master.item("spiceai").status == "Merged (PRs #13507, #13508, #13510)"
     assert master.item("chef").status == "Merged (2026-08-31)"
-    assert master.item("pnwer").status == "In Progress (Experience Expo)"
-    assert master.item("pnwer").status_kind == "in_progress"
+    assert master.item("pnwer").status == "Complete"  # PNWER handed over, 2026-12-23
+    assert master.item("pnwer").status_kind == "complete"
     assert master.item("streamline").status_kind == "complete"
 
 
@@ -216,7 +216,7 @@ def test_identifier_tokens(master: MasterData) -> None:
 
 
 def test_skills(master: MasterData) -> None:
-    assert len(master.skills) == 13
+    assert len(master.skills) == 14  # Productivity & Office added 2026-12-23
     assert master.languages[:3] == ["Python", "Java", "TypeScript"]
     assert "C#" in master.languages and "Shell/Bash" in master.languages
     frontend = next(g for g in master.skills if g.name.startswith("Frontend"))

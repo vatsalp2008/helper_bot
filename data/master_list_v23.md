@@ -2,7 +2,7 @@
 ## Vatsal Patel - Portfolio Projects & Professional Experience
 
 **Last Updated:** November 2026
-**Total Projects:** 26
+**Total Projects:** 27
 **Total Professional Experience:** 6 positions
 **GitHub Profile:** https://github.com/vatsalp2008
 
@@ -38,7 +38,7 @@
 | 11 | MoodMeals | AI + PWA | Mar 2026 - Apr 2026 | Complete |
 | 12 | Traffic Accident Severity | ML/Classification | Mar 2026 - Apr 2026 | Complete |
 | 13 | theManager (Decidr Code) | Developer Tools | Apr 2026 - May 2026 | Complete |
-| 14 | FORUM | Civic Tech Research | Apr 2026 - May 2026 | Complete |
+| 14 | FORUM | Civic Tech Research | Apr 2026 - Present | In Progress (v0.4 blind test) |
 | 15 | SWARM | Agentic Platform | Apr 2026 - May 2026 | Complete |
 | 16 | Wardrobe | iOS Native App | Jun 2026 - Jul 2026 | Complete |
 | 17 | PulseTrader | Real-time Streaming | Jun 2026 - Jul 2026 | Complete |
@@ -46,11 +46,12 @@
 | 19 | PerceptNet | AV Perception | Jun 2026 - Jul 2026 | Complete |
 | 20 | TransitLens | Android Accessibility | Jun 2026 - Jul 2026 | Complete |
 | 21 | ExperimentIQ | Data/Analytics Platform | Jul 2026 - Aug 2026 | Complete |
-| 22 | Open Source: spiceai/spiceai | Distributed Data Systems | Jul 2026 - Present | Merged (PR #13507) |
+| 22 | Open Source: spiceai/spiceai | Distributed Data Systems | Jul 2026 - Present | Merged (PRs #13507, #13508, #13510) |
 | 23 | Open Source: chef/chef | Configuration Management | Aug 2026 - Present | Merged (2026-08-31) |
 | 24 | EchoCoach | Voice AI / Agentic AI | Jun 2026 - Jul 2026 | Complete |
 | 25 | Afterglow | Computer Vision / Real-Time Graphics | Sep 2026 - Oct 2026 | Complete |
-| 26 | PNWER Trade & Tariffs: Cross-Border Trade & Tariff Explorer | Data/Policy Analytics Platform | Sep 2026 - Dec 2026 | In Progress (Experience Expo) |
+| 26 | PNWER Trade & Tariffs: Cross-Border Trade & Tariff Explorer | Data/Policy Analytics Platform | Sep 2026 - Dec 2026 | Complete |
+| 27 | Deskscope | Computer Vision / AR | Sep 2026 - Dec 2026 | Complete |
 
 ---
 
@@ -268,18 +269,27 @@
 ---
 
 ### PROJECT 14: FORUM - Multi-Agent Civic Deliberation Simulator
-**Timeline:** April 2026 - May 2026
+**Timeline:** April 2026 - Present
 **GitHub:** https://github.com/vatsalp2008/Forum
-**Technologies:** Python, LangGraph, DuckDB/SQLite, Gemini API (Gemma 4), ACS PUMS, ANES, Ollama, uv/poetry
+**Technologies:** Python, LangGraph, DuckDB/SQLite, Gemini API (Gemma 4), Anthropic Claude API, Ollama, Qwen 3.6 (35B-A3B), Gemma 4 (26B-A4B), ACS PUMS, ANES, CCES 2018, CES 2022/2024 (Cooperative Election Study), MIT Election Data and Science Lab (MEDSL), Latent Class Analysis, pandas, NumPy, Pydantic, Typer, pytest, Slurm, Apptainer, NVIDIA H200 GPUs (Northeastern Explorer HPC), uv/poetry
 
 **Description:**
-- Open-source research artifact simulating civic deliberation via demographically-grounded AI agents
-- Fishkin's Deliberative Polling protocol as LangGraph node graph
-- Synthetic agents from ACS PUMS census data (k-anonymity ≥5), seeded with ANES 2020 priors
-- Backtest harness vs resolved WA ballot measures (I-1631, I-1639), Brier scores/MAE/per-segment error
-- Transparency architecture: audit trails, documented biases, confidence intervals; targeted for *Political Analysis* journal
+- Open-source research artifact simulating civic deliberation via demographically-grounded AI agents: panels of 12 synthetic voters read the official ballot packet (ballot title and question, official summary, fiscal note, arguments for and against) and vote on real ballot measures, scored blind against official results
+- Fishkin's Deliberative Polling protocol as LangGraph node graph: cold vote, packet or balanced briefing, private informed vote, 5 rounds of moderated discussion, private final vote
+- Synthetic agents from ACS PUMS census data (k-anonymity ≥5), seeded with ANES 2020 priors; thin cells are merged statewide instead of dropped, raising Washington coverage from 77.9% to 99.9% of population weight with every race group at its true share
+- v0.4 electorate: 16 voter types from a latent-class model (classes chosen by BIC) fit to 36,158 CES 2024 respondents on 50 survey questions; likely voters weighted by CES 2022 validated turnout, with party ID raked to each state's 2024 presidential result (MEDSL); CCES 2018 issue priors blended with ANES
+- Backtest harness vs resolved WA ballot measures (I-1631, I-1639, I-502, I-732, I-1433), Brier scores/MAE/predicted per-segment breakdowns, bootstrap confidence intervals, coin-flip and first-vote baselines
+- Pre-registered blind test (ADR-005) on 152 statewide ballot measures decided in 2026 across 39 states: 44 development and 108 sealed test measures (33 citizen-initiated, 75 legislative referrals), split by a seeded lottery; code, prompts, measures, voters, model digests and GPU type frozen by a tagged commit and sha256 manifest before any test run
+- Four designs declared in advance, with per-model calibration (forecast = a_type + b x (raw - 50)) fit on development only; leave-one-out selection chose the packet-then-private-vote design: average miss of 8.2 points of yes share vs 10.8 for the type base rate and 9.5 for a coin flip, 29 of 44 winners called vs 19 (development measures)
+- Published the failed v0.3 sealed test: on 12 measures decided in November 2026, forecasts missed by 11.8 to 14.3 points vs 10.7 for a coin flip; the diagnosis drove the v0.4 redesign
+- Ran open-weight models (Qwen 3.6 35B-A3B, Gemma 4 26B-A4B) pinned by digest on Ollama, on NVIDIA H200 GPUs on Northeastern's Explorer cluster via Slurm job arrays and an Apptainer container; 2,640 development rooms and 6,480 blind test rooms (108 measures x 10 panels x 3 designs x 2 models)
+- Reproducibility: SHA-256-derived seeds, pinned sampling settings, rooms that repeat word for word across nodes, and a reference-room hash replay before every cluster job
+- Contamination probe measuring each model's prior knowledge of outcomes; counterfactual leave-one-speaker-out persuasion graph with a placebo noise floor; binding input and output refusal layer (no persuasive messaging, no live-election forecasts within 60 days)
+- Multi-provider LLM layer (Gemini API, Anthropic Claude as a second model family, Ollama) that fails loudly on unreadable replies instead of fabricating votes, with rate-limit throttling, retry backoff and resumable sweeps
+- Transparency architecture: audit trails, documented biases, confidence intervals, an append-only deviation log, and two independent passes to record each official result; targeted for *Political Analysis* journal
+- 580 passing pytest tests, hermetic and with no model calls
 
-**Key Features:** Deliberative Polling | Demographically-grounded personas | Backtest harness | k-anonymity ≥5
+**Key Features:** Deliberative Polling | Demographically-grounded personas | Backtest harness | k-anonymity ≥5 | Pre-registered blind test (152 measures, 108 sealed) | 16 latent-class voter types | H200 GPU cluster runs | 580 tests
 
 ---
 
@@ -404,22 +414,26 @@
 ---
 
 ### PROJECT 22: Open Source Contribution — Spice.ai (spiceai/spiceai)
-**Timeline:** July 2026 - Present
+**Timeline:** July 2026 - Present (PRs merged August 26 and December 22, 2026)
 **GitHub:** https://github.com/spiceai/spiceai (3k★, Rust, 136 crates, ~1M LOC)
-**Status: MERGED.** PR #13507 merged to trunk (commit d8a32b6eb288), on trunk since Aug 26. Two additional PRs open (#13508, #13510), both blocked only on a maintainer click, not anything technical. Always describe as "merged," never "no PRs merged yet."
+**Status: MERGED.** Three PRs merged to trunk: #13507 (commit d8a32b6eb288, merged Aug 26, 2026, released in Spice v2.3.0), and #13508 (commit ab36150ca8c5) and #13510 (commit e1f8cb74afc6), both approved by the CEO, Luke Kim, and merged Dec 22, 2026. All 4 issues filed are closed as fixed. Always describe as "merged," never "no PRs merged yet."
 **Technologies:** Rust, DataFusion (Apache Arrow query engine), Elasticsearch
 
 **Description:**
 - Contributing to Spice.ai's open-source Rust query engine (built on Apache DataFusion), a project whose first stated rule is that query results can never be wrong
-- **Merged fix (PR #13507):** a silent wrong-results bug where `LIMIT 10` over a partitioned 3-row dataset returned zero rows instead of 3 — a swapped `skip`/`fetch` value still satisfied the existing test, which only asserted the query plan's type rather than its actual output, so the test passed while the query silently returned nothing. Fixed with a one-line change plus 2 regression tests
+- **Merged fix (PR #13507):** a silent wrong-results bug where `LIMIT 10` over a partitioned 3-row dataset returned zero rows instead of 3. A swapped `skip`/`fetch` value still satisfied the existing test, which only asserted the query plan's type rather than its actual output, so the test passed while the query silently returned nothing. Fixed with a one-line change plus 2 regression tests. Approved by Spice.ai engineer Jack Eadie, merged Aug 26, 2026, and released in **Spice v2.3.0** (Sep 9, 2026), whose release notes describe the fix and list vatsalp2008 among the release's 8 contributors
+- **Merged fix (PR #13508):** a partition-pruning gap where, with two or more `partition_by` expressions, an `OR`-combined predicate whose branches referenced different partition expressions was reported to DataFusion as exact pushdown and then applied nowhere (not by the per-partition scan, not by the pruner), so the query silently returned the whole table. Replaced the boolean shape check with `resolved_partition_expression_index`, which resolves an `AND`/`OR` only when both sides name the same partition expression, so a cross-expression filter falls back to `Inexact` and DataFusion keeps the `FilterExec`; the single-expression case stays exact (+113/−19, 1 new regression test, existing exact-pushdown tests unchanged as the guard against over-correcting)
+- **PR #13508 review:** addressed Jack Eadie's style nit (no inline closures) by turning the closure into a named associated function; a Spice.ai team account (spiceemma) independently confirmed the new test fails on trunk and passes with the fix (73/73 tests in the crate); ran `make signoff` (lint and 73/73 tests passing) and, since a fork cannot post the sign-off status, asked for a maintainer sign-off; approved by the CEO on Nov 26 and merged Dec 22, 2026. A later Spice.ai engineering issue (#14577) cites the original report (#12746) as a case any future pushdown change must keep correct
+- **Merged docs fix (PR #13510):** corrected the wrapped-trait checklist in the contributor instructions (now `AGENTS.md`), the project's guard against wrappers that forget to forward a trait method: dropped `Nql` (no such trait exists), corrected `Catalog` to `CatalogConnector`, added `Index` with its four wrappers, named each trait's concrete wrappers, and added `#[deny(clippy::missing_trait_methods)]` as its own step, since it turns a missed forward into a compile error. Every name verified against the current tree. Approved by the CEO and merged Dec 22, 2026 (+10/−4, closes #13509)
 - **Reported (not implemented) a bug that triggered a major fix by the project's CEO:** filed issue #12747 on a Decimal128 overflow issue; the CEO's own PR #13224 resolved it with a +2,244/−100 line correctness overhaul across 10 files. Must always be described precisely as a bug report that led to the CEO's overhaul, never implied as the user's own implementation
-- Found/submitted fixes for a partition-pruning gap (an `OR`-combined predicate across two `partition_by` expressions silently returning the whole table) and two wrapper-forwarding gaps (a trait method with a default implementation that decorators forget to forward)
-- Found/submitted 3 smaller fixes: HuggingFace revision mangled into repo name causing 401s (#12430); catalog error double-counted (#12442); contributor-checklist doc fix
-- **Root-caused a process deadlock, the standout judgment story:** the user's first three PRs were auto-closed by a stale-bot workflow requiring an `area/` label and an assignee, neither settable from a fork — so the PRs were closed for the inactivity that requirement itself caused. Diagnosed that the stale workflow sets `exempt-draft-pr: true` and that draft status is author-controlled, then reopened the PRs as drafts to keep the work alive until merged
-- Filed 4 issues total (#12745, #12746, #12747, #13509); 2 already closed as fixed
-- Validated all fixes against the full test suite (2,299 tests passing), `make lint-rust` clean, zero warnings
+- Also found/submitted fixes for two wrapper-forwarding gaps (a trait method with a default implementation that decorators forget to forward)
+- Found/submitted 3 smaller fixes: HuggingFace revision mangled into repo name causing 401s (#12430); catalog error double-counted (#12442); contributor-checklist doc fix (merged as PR #13510, above)
+- **Root-caused a process deadlock, the standout judgment story:** the user's first three PRs were auto-closed by a stale-bot workflow requiring an `area/` label and an assignee, neither settable from a fork, so the PRs were closed for the inactivity that requirement itself caused. Diagnosed that the stale workflow sets `exempt-draft-pr: true` and that draft status is author-controlled, then reopened the PRs as drafts to keep the work alive until merged. Every draft PR opened this way (#13507, #13508, #13510) was merged; the third auto-closed PR (#12750) was not reopened, since issue #12747, its bug, had been closed by the CEO's fix on Aug 20
+- **Kept an approved PR alive through a merge-queue block:** PR #13508, approved and signed off with auto-merge set, could not enter the merge queue because GitHub's secret and code scans on its head commit stayed pending from Dec 4 until at least Dec 18. Rather than push a new commit, which would have reset the sign-off and the CEO's approval, asked the CEO to re-run the scans (Dec 10 and Dec 18, ahead of a stale-bot close); it merged Dec 22
+- Filed 4 issues total (#12745, #12746, #12747, #13509); all 4 closed as fixed (#12745 by PR #13507, #12746 by PR #13508, #13509 by PR #13510, #12747 by the CEO's PR #13224)
+- Validated all fixes against the full test suite (2,299 tests passing), `make lint-rust` clean, zero warnings; the maintainer sign-off (lint and tests) passed on PR #13508's merged head
 
-**Key Metrics:** PR #13507 **merged to trunk** | Reported the bug behind the CEO's own +2,244-line correctness overhaul | 2 additional PRs open, blocked only on maintainer action | 4 issues filed (2 closed as fixed) | Diagnosed and resolved a stale-bot process deadlock via draft-PR status, not just the underlying bugs | 2,299 tests passing, zero lint warnings
+**Key Metrics:** 3 PRs **merged to trunk** (#13507, #13508, #13510) | #13507 released in Spice v2.3.0 with a release-notes entry and contributor credit | Reported the bug behind the CEO's own +2,244-line correctness overhaul | 4 issues filed, all 4 closed as fixed | Diagnosed and resolved a stale-bot process deadlock via draft-PR status, not just the underlying bugs | 2,299 tests passing, zero lint warnings
 
 **User-provided condensed résumé bullet:** "Contributed to Spice.ai OSS (3k★, Rust, 136 crates, ~1M LOC): diagnosed and fixed a silent data-correctness bug where LIMIT on partitioned datasets returned wrong rows — merged to trunk. A second bug report on decimal overflow drove a 2,200-line correctness fix by the project's CEO."
 
@@ -428,28 +442,29 @@
 ---
 
 ### PROJECT 23: Open Source Contribution — Chef Infra Client (chef/chef)
-**Timeline:** August 2026 - Present
-**Upstream repo:** chef/chef (v19.4.12 at time of work) — configuration management tool, Ruby, Apache 2.0, ~9k GitHub stars, used in production across enterprise fleets
+**Timeline:** August 2026 - Present (PR opened 2026-08-09, merged 2026-08-31; in the stable release 19.4.46, October 2026)
+**Upstream repo:** chef/chef (v19.4.12 at time of work), configuration management tool, Ruby, Apache 2.0, ~9k GitHub stars, used in production across enterprise fleets
 **Fork:** vatsalp2008/chef | **Branch:** fix-integer-umask-13473
-**Issue fixed:** chef/chef#13473 ("bash resource breaks on integer umask from chef 16 and up") — opened Jan 2023, open 3 years 7 months before this work
-**Pull request:** chef/chef#16260 — "Fix umask property to accept Integer values"
-**Status: MERGED.** Merged into chef/chef main on 2026-08-31 as squash commit 4a6992838e, by maintainer jaymzh. Approved by two maintainers (tpowell-progress, jaymzh). Always describe as "merged," never "pending re-approval."
+**Issue fixed:** chef/chef#13473 ("bash resource breaks on integer umask from chef 16 and up"), opened Jan 2023, open 3 years 7 months before this work, closed as completed when the PR merged
+**Pull request:** chef/chef#16260, "Fix umask property to accept Integer values" (+51/−2 across 2 files: `lib/chef/resource.rb`, `spec/unit/resource_spec.rb`)
+**Status: MERGED.** Merged into chef/chef main on 2026-08-31 as squash commit 4a6992838e, by maintainer jaymzh. Approved by two maintainers (tpowell-progress, jaymzh). Shipped in v19.4.22 and in the stable release 19.4.46 (2026-10-19). Always describe as "merged," never "pending re-approval."
 
 **Description:**
 - Triaged **~200 open issues**, evaluated **20 candidates** across two categories (core logic/DSL/node attributes, and resources/providers), verifying each was still reproducible on current main, had no existing PR, and was unit-testable without platform-specific hardware; discarded 2 candidates as unreproducible or already fixed rather than forcing a fix
 - Found and fixed a real bug affecting **every Chef resource, not just `bash`**: `Chef::Resource` declared the `umask` property as accepting `[String, Integer]`, but the implementation called `String#oct` unconditionally, which doesn't exist on `Integer`, raising `NoMethodError` for any integer umask before the resource could converge
-- Found a second, compounding defect in the same method: the `ensure` block keyed off `umask` instead of `old_value`, so it called `File.umask(nil)` and raised a `TypeError` that silently destroyed the original, more informative error — likely why the issue sat unresolved for 3.5 years, since the resulting stack trace pointed away from the actual bug
+- Found a second, compounding defect in the same method: the `ensure` block keyed off `umask` instead of `old_value`, so it called `File.umask(nil)` and raised a `TypeError` that silently destroyed the original, more informative error. This is likely why the issue sat unresolved for 3.5 years, since the resulting stack trace pointed away from the actual bug
 - Reproduced the failure in plain Ruby, matching the original reporter's output character-for-character, before touching the repository
-- Found the fix through **convention research** rather than inventing a new approach: located the identical idiom already used elsewhere in the codebase (`Chef::FileAccessControl::Unix#mode_from_resource`, `Mixlib::ShellOut#umask=`) and cited both in the PR description — this research proved decisive in review (see below)
+- Found the fix through **convention research** rather than inventing a new approach: located the identical idiom already used elsewhere in the codebase (`Chef::FileAccessControl::Unix#mode_from_resource`, `Mixlib::ShellOut#umask=`) and cited both in the PR description. This research proved decisive in review (see below)
 - Added **4 RSpec tests** (not 3), each individually verified to fail against stock `main` and pass with the fix applied, including a regression guard proving the `& 0777` bit-mask actually masks rather than passing vacuously
 - **Review was genuinely contested.** Maintainer tpowell-progress approved immediately; maintainer jaymzh initially issued CHANGES_REQUESTED, arguing Chef intentionally rejects unquoted integers so users don't silently get unexpected permission values. The objection was withdrawn after another maintainer pointed to the exact in-repo precedent already cited in the PR; jaymzh then requested `& 0777` bit-masking, implemented as a discrete follow-up commit with its own test
 - Separately, caught a reviewer's inline suggestion (`unless old_value`) that would have **inverted the guard** and leaked the modified umask into every subsequent resource in the run; verified this broke 5 of 7 `with_umask` specs (including 2 pre-existing ones) before replying with that evidence and applying the reviewer's actual intent correctly (`if old_value`)
+- When another contributor (tas50) opened a duplicate PR for the same issue 10 days later (#16305), maintainer jaymzh closed it on 2026-08-30 "in favor of the original PR, #16260"
 - Diagnosed and correctly attributed an unrelated CI flake (1 of 13 jobs failing at `bundle install` before any spec executed, a known upstream hardlink issue) rather than assuming it was caused by the change
-- Got CI fully green across all **13 unit-spec jobs** (macOS 14/15, Windows 2022/2025, Ubuntu 22.04/24.04, Rocky 8/9 x86+arm, Debian 11 x86+arm); `rake spec:unit` ran **10,939 examples** with no new failures; lint, func_spec, gem_tests, target_mode_specs, Buildkite verify pipeline, and `cookstyle --chefstyle` all clean
-- Shipped in Chef Infra Client `v19.4.22`, with an attributed CHANGELOG entry; 14 subsequent releases with no revert or follow-up correction
+- Got CI fully green across all **13 unit-spec jobs** (macOS 14/15, Windows 2022/2025, Ubuntu 22.04/24.04, Rocky 8/9 x86+arm, Debian 11 x86+arm); `rake spec:unit` ran **10,939 examples** with no new failures; lint, func_spec, gem_tests, target_mode_specs, Buildkite verify pipeline, and `cookstyle --chefstyle` all clean. On the final merged commit, 97 of 123 CI check runs passed, 26 were skipped and none failed
+- Shipped in Chef Infra Client `v19.4.22` (the version tagged at the merge), with an attributed CHANGELOG entry, and in the stable release **19.4.46** (2026-10-19), whose official release notes on docs.chef.io list the fix under Bug fixes ("Fixed the `umask` property in `Chef::Resource` to accept Integer values without raising a `NoMethodError` or `TypeError`," linking #16260). No revert or follow-up correction through 75 later tagged versions (up to v19.5.30, 2026-12-22); the two changed files have had no commits since the merge
 - Five additional issues from the same triage shortlist were independently fixed by Chef maintainers within weeks, corroborating the prioritization
 
-**Key Metrics:** PR **merged** into chef/chef main | Shipped in v19.4.22 with an attributed CHANGELOG entry, 14 subsequent releases with no revert | Triaged ~200 issues, evaluated 20 candidates before selecting one | Fixed a bug affecting every Chef resource (not just one), open 3.5 years | Root-caused 2 compounding defects in a single method | Added 4 regression tests | Won a contested code review (CHANGES_REQUESTED → withdrawn) by grounding the fix in existing in-repo precedent | Caught and corrected a second reviewer's suggestion that would have introduced a regression, with verified evidence | CI fully green across 13 platforms + 10,939 unit test examples | 5 additional shortlist issues independently fixed by maintainers within weeks, corroborating the prioritization
+**Key Metrics:** PR **merged** into chef/chef main | Shipped in v19.4.22 with an attributed CHANGELOG entry and in the stable release 19.4.46, listed in its official release notes | No revert through 75 later tagged versions | Triaged ~200 issues, evaluated 20 candidates before selecting one | Fixed a bug affecting every Chef resource (not just one), open 3.5 years | Root-caused 2 compounding defects in a single method | Added 4 regression tests | Won a contested code review (CHANGES_REQUESTED → withdrawn) by grounding the fix in existing in-repo precedent | Caught and corrected a second reviewer's suggestion that would have introduced a regression, with verified evidence | A later duplicate PR (#16305) was closed by the maintainer in favor of this one | CI fully green across 13 platforms + 10,939 unit test examples; 97 of 123 checks passed, none failed, on the merged commit | 5 additional shortlist issues independently fixed by maintainers within weeks, corroborating the prioritization
 
 ---
 
@@ -506,27 +521,62 @@
 
 ---
 
-### PROJECT 26: PNWER Trade & Tariffs — Cross-Border Trade & Tariff Explorer
+### PROJECT 26: PNWER Trade & Tariffs - Cross-Border Trade & Tariff Explorer
 **Timeline:** September 2026 - December 2026 (Experience Expo, Northeastern University; Instructor: Dr. Oscar Veliz)
-**GitHub:** https://github.com/vatsalp2008/PNWER_Trade-Tariffs
-**Live Site:** https://pnwer-trade-tariffs.vercel.app
-**Client:** PNWER (Pacific NorthWest Economic Region) — a public-private nonprofit linking 5 U.S. states and 5 Canadian provinces/territories (~27.8M people, $2.2T GDP, ~$3.6B in daily cross-border trade)
-**Team:** 6-person team (PM/client liaison, 5 technical leads including Vatsal); Vatsal was a technical lead and the primary builder of the website deliverable
-**Technologies:** React, TypeScript, Vite, Recharts, D3.js (maps), Python (pandas data pipeline), GitHub Actions, Vercel
+**Status:** Complete. Handed over to PNWER in December 2026: the repo now lives in PNWER's GitHub organization and the site runs at PNWER's own address, embedded on pnwer.org; the daily data refresh keeps running on its own
+**GitHub:** https://github.com/PacificNWEconomicRegion/PNWER_Trade-Tariffs (transferred from vatsalp2008/PNWER_Trade-Tariffs; personal fork: https://github.com/vatsalp2008/PNWER-Trade-Tariff-Explorer)
+**Live Site:** https://trade.pnwer.org (embedded on pnwer.org's Trade Dashboard page; backup: https://pnwer-trade-tariffs.pages.dev)
+**Client:** PNWER (Pacific NorthWest Economic Region), a public-private nonprofit linking 5 U.S. states and 5 Canadian provinces/territories (~27.8M people, $2.2T GDP, ~$3.6B in daily cross-border trade)
+**Team:** 6-person "Money Movers" team (PM/client liaison, 5 technical leads including Vatsal); Vatsal was a technical lead and the primary builder of the website deliverable, authoring 21 of the repo's 22 hand-written commits and about 93% of its current code lines (git blame); every other commit is the automated daily refresh he built
+**Technologies:** React 19, TypeScript, Vite, Recharts, D3.js (d3-geo maps), React Router, Python (pandas data pipeline, unittest), Node.js test runner, oxlint, GitHub Actions, Cloudflare Pages (moved from Vercel)
 
 **Description:**
 - Designed and built, end to end, a public-data-only web platform helping PNWER assess how U.S.-Canada trade, tariffs, and the USMCA affect its 10 member states and provinces, amid a 2026 USMCA review that moved to annual cadence and new tariffs of up to 50% on steel, aluminum, dairy, alcohol, autos, and (via Canadian counter-tariffs) pulp and paper
 - Built an interactive dashboard where a user picks a sector or business and a jurisdiction on a map to see trade volume, jobs, GDP, tariff costs, and an "if USMCA ends" scenario projection
-- Built a fact-sheet generation system producing 360 two-page sheets (10 jurisdictions × 36 sectors/businesses), each exportable as a PDF with PNG chart exports, styled to match PNWER's existing "Member Spotlight" format
-- Built a Python (pandas) data pipeline pulling official public data only (U.S. Census Bureau, Statistics Canada, BLS, BEA, Bank of Canada, Federal Register), since PNWER has no internal data to draw on
-- Built a daily GitHub Actions automation layer that refreshes trade news, opens a GitHub issue for each new U.S. tariff action on Canada, rebuilds trade data when new monthly figures publish, and triggers automatic Vercel redeployment
-- Added data-integrity checks that block publishing if totals don't reconcile or Washington's figures don't match the Embassy of Canada's published numbers
-- Diagnosed and fixed two failed automation runs caused by Statistics Canada source outages, and redesigned the site's visual identity from green to PNWER's navy/royal blue/sky blue palette at the client's request
-- Wrote the team's technical documentation, including a decision log of 28 architecture and design tradeoffs and a setup guide
+- Built a fact-sheet generation system producing 360 two-page sheets (10 jurisdictions × 36 scopes: 7 sectors, 28 businesses and all goods), each exportable as a PDF with PNG chart exports, styled to match PNWER's existing "Member Spotlight" format, with a script that checks every sheet prints as exactly 2 pages
+- Built a Python (pandas) data pipeline pulling official public data only (U.S. Census Bureau, Statistics Canada, BLS, BEA, Bank of Canada, Federal Register, and later EIA, Canada Energy Regulator, BTS border-crossing data, Federal Reserve exchange rates and the Canada Gazette surtax orders), since PNWER has no internal data to draw on
+- Built a daily GitHub Actions automation layer that refreshes trade news, opens a GitHub issue for each new U.S. tariff action on Canada, rebuilds trade data when new monthly figures publish, and triggers automatic redeployment (57 automated refresh commits from October 11 to December 23, 2026)
+- Added data-integrity checks that block publishing if totals don't reconcile or Washington's figures don't match the Embassy of Canada's published numbers (within 3%), growing to 8 publish gates in the main build plus 16, 5 and 4 checks in the Washington/Idaho, corridor and counter-tariff pipelines
+- Added Washington and Idaho trade, border, energy and investment data: Census trade by NAICS industry, BTS crossings at all 15 Washington and Idaho ports, Canadians returning through the 15 B.C. crossings facing them, EIA and Canada Energy Regulator gas, crude and electricity links, jobs in 6 border counties, and Canadian-owned company employment
+- Built a cross-border corridors view covering all 25 PNWER province/territory × state pairs across 21 HS product sections since 1990, with a Grubel-Lloyd supply-chain integration score, built on a teammate's Statistics Canada cleaning notebook and reproducing its 77,616 values exactly, plus 2-page corridor fact sheets for the 14 corridors with at least US$250M of trade a year
+- Built an indicative tariff-impact tracker (a difference-in-differences of the product sections a tariff hit against the corridor's other trade, with a pre-trend check); for example, B.C. to Washington wood ran about 28% below the corridor's other trade after the Section 232 lumber tariff
+- Built unusual-movement alerts (beyond 2.5 standard deviations of a series' own history and at least C$5M) that open a monthly trade-alert GitHub issue, backtested since 2019 at a median of 4 flags a month; when the first alert flagged Saskatchewan to Oregon chemicals down 90%, traced it to potash switching routes (Saskatchewan's potash exports to all countries fell only 2%) and added product-level context to every alert
+- Costed Canada's counter-tariffs for each PNWER member from the 3 surtax orders in force (335, 294 and 19 tariff items), matched to Canada's own import records by 8-digit tariff item and checked against the government's announced values (steel and aluminum C$15.6B vs. C$15.6B announced)
+- Reconciled a teammate's B.C./Alberta data page with the dashboard (the same customs records agreed within 0.04%) and added a 0.5% publish gate between the two
+- Applied two rounds of client feedback: industry partners' clarity feedback (all figures in US$, one "Not available" label, a "Risk level" key, update dates, a glossary page), which also surfaced and fixed unpublished Canadian job figures showing as zero (B.C., Alberta and Saskatchewan auto sheets showed 0 jobs; NWT minerals jobs went from 335 to about 1,850), and PNWER's December fact-sheet feedback (PNWER logo, border wording, placeholder quotes switched off)
+- Verified all 21 tariff-timeline events against their official sources (Federal Register, Canada Gazette, Supreme Court, Finance Canada) in December 2026, correcting the IEEPA collection end date, lumber AD/CVD dates and Section 338 coverage
+- Diagnosed and fixed four failed automation runs (two Statistics Canada source outages, a missing BLS import price index after the October 2025 federal shutdown, and a provincial-data job broken by a shared-module dependency), and redesigned the site's visual identity from green to PNWER's navy/royal blue/sky blue palette at the client's request
+- Added a pull-request check that runs all 70 automated tests (47 Python pipeline tests, 23 site data tests), lint and the build, with documented rollback steps
+- Moved hosting from Vercel to Cloudflare Pages when the repo transferred to PNWER's GitHub organization (Vercel's free plan is personal-use only, some government networks block vercel.app, and Vercel deployed only the account owner's commits), and set up PNWER's own address, trade.pnwer.org, which pnwer.org now embeds
+- Wrote the team's technical documentation, including a decision log of 36 architecture, data-method and design decisions, a team guide and a setup guide
 - Conducted Washington and Idaho research across all industries (trade, tariffs, industry landscape, politics, and PNWER's existing ties), delivered as a 7-page summary and 11-page full report with 14 follow-up questions for the client
 - Presented the policy question and project timeline (slides 3-4) at the team's October 29 midterm review
 
-**Key Metrics:** 360 auto-generated two-page fact sheets (10 jurisdictions × 36 sectors/businesses), each with PDF and PNG export | Public-data-only pipeline across 5 official sources (Census, StatCan, BLS, BEA, Bank of Canada) | Daily automated refresh with build-time data validation against a second independent source | 28-decision architecture/tradeoff log | 2 production incidents diagnosed and fixed (Statistics Canada outages) | 4 in-depth jurisdictions + 6 summary-level jurisdictions covering a $2.2T regional economy
+**Key Metrics:** Live at trade.pnwer.org, embedded on pnwer.org | 360 auto-generated two-page fact sheets (10 jurisdictions × 36 scopes) plus 14 corridor fact sheets, each PDF-ready with PNG chart export | Public data from 9 official statistical sources (Census, StatCan, BLS, BEA, Bank of Canada, EIA, Canada Energy Regulator, BTS, Federal Reserve) plus the Federal Register and Canada Gazette | 25 province/territory × state corridors × 21 HS sections since 1990 | 8 publish gates plus 25 pipeline checks | 70 automated tests run on every pull request | 57 automated daily refreshes (Oct 11 to Dec 23, 2026) | 36-decision architecture/tradeoff log | 4 automation failures diagnosed and fixed | 21 of 22 hand-written commits | 10 jurisdictions (4 tagged in-depth: WA, ID, BC, AB) covering a $2.2T regional economy
+
+---
+
+### PROJECT 27: Deskscope - Real-Time Desk Vision with Classical vs. Learned Recognition and Depth-Aware AR
+**Timeline:** September 2026 - December 2026 (grew out of computer vision coursework at Northeastern University)
+**GitHub:** https://github.com/vatsalp2008/Deskscope
+**Technologies:** C++17, OpenCV, ONNX Runtime, Core ML, PyTorch (torchvision ResNet18), Python (uv), CMake, GoogleTest, GitHub Actions, Depth Anything V2
+
+**Description:**
+- Built a real-time desk vision system in C++17 that finds every object on a desk, names it three ways (hand-built shape features, a pretrained ResNet18 embedding, and a ResNet18 CNN fine-tuned on 65 photos), learns a new object from a single view, and flags objects it has never seen, to measure how far classical vision gets and where learned models earn their cost
+- Wrote the classical stages on raw pixels (blur, saturation darkening, per-frame ISODATA thresholding, morphology, two-pass union-find region labelling, central moments, oriented boxes and Hu-moment invariant features), each tested against OpenCV's own implementation
+- Put three recognisers behind one interface, each with its own rule for unknown objects (scaled-Euclidean nearest-neighbour radius, cosine distance to the nearest stored view, softmax confidence); the shape and embedding recognisers learn new objects at run time from a key press, or automatically when an unknown object is held still
+- Trained the CNN in PyTorch (augmentation, fixed seeds, Apple GPU via MPS) and exported both networks to ONNX, run from C++ through ONNX Runtime on the CPU or Core ML, with the C++ preprocessing verified against PyTorch's output on a test fixture
+- Scored all three recognisers on the same segmented regions (937 frames of 10 learned objects, 182 frames of 3 never-learned objects): shape features reached 95.4% accuracy at 0.007 ms per object, against 96.7% for the embedding (11.8 ms CPU, 7.0 ms Core ML) and 97.5% for the fine-tuned CNN (16.8 ms, 5.9 ms); only the embedding rejected 100% of never-learned frames, while the CNN rejected 56% and called a toy car a watch in 64 of 71 frames
+- Built "find similar" retrieval over 11 colour and texture features plus the embedding: the embedding reached 97.5% precision at 1, against 90.5% for the best colour feature (rg chromaticity histogram), 79.0% for the best texture feature (Laws texture energy) and 10% chance
+- Built augmented reality on three targets after calibrating an iPhone camera from 38 checkerboard views (0.218 px RMS reprojection error): a checkerboard (found in 94.3% of 662 frames), The Starry Night via SIFT matching, a RANSAC homography and IPPE pose with Lucas-Kanade optical-flow tracking (100% of 1,412 frames, 0.283 px, 2.2 ms per tracked frame), and ArUco markers (99.6% of 985 frames), drawing an animated, flat-shaded 3D scene with cast shadows using no 3D library
+- Added depth-aware occlusion from monocular depth (Depth Anything V2 Small, 145 ms on the CPU, 37 ms on Core ML): a robust plane fit (least median of squares, then Tukey biweight reweighting), the network's scale recovered from the pose, and a test against the virtual scene's own depth, so a passing hand hides the scene only during the pass, with nothing hidden in 131 unobstructed frames
+- Built a temporal depth stabiliser that cuts frame-to-frame depth flicker by 70% (2.47 to 0.74 grey levels) on the stillest frames at 0.37 ms per frame, and reported its lag cost (it keeps 59% of the change on a moving stretch)
+- Added style effects (sepia, a cartoon effect after Winnemöller et al. 2006, quantisation, colour pop, depth fog, depth edges) that never change what an object is called, and 8 command-line tools (crops, db, eval, search, bench, render, calibrate, ar) that reproduce every number in the README
+- Covered it with 238 GoogleTest tests (each hand-written stage against OpenCV, geometry through a synthetic camera, C++ preprocessing against PyTorch), CI on Ubuntu without ONNX Runtime and on macOS with it, warnings treated as errors in CI, and 4 architecture decision records
+
+**Note:** All results come from one desk in one session (65 training photos, 5 to 8 per object), timed on an Apple M3 Pro; the data set isn't published, and the README states these limits.
+
+**Key Metrics:** 238 GoogleTest tests | 3 recognisers compared on the same regions (937 learned + 182 never-learned frames) | Shape features 95.4% vs. embedding 96.7% vs. fine-tuned CNN 97.5% accuracy | Shape features over 1,000x faster than either network on the CPU (0.007 ms vs. 11.8 / 16.8 ms per object) | Embedding rejected 100% of never-learned frames vs. 56% for the CNN | 17 ms to segment a 640×480 frame | Depth Anything V2 Small 145 ms CPU vs. 37 ms Core ML | 70% less depth flicker from the stabiliser | AR: 0.218 px calibration error; targets found in 94.3% / 100% / 99.6% of frames | 8 CLI tools | 4 ADRs
 
 ---
 
@@ -542,11 +592,12 @@
 
 ---
 
-### Event Assistant
+### Operations Assistant
 **Organization:** Northeastern University, Seattle Campus | **Timeline:** May 2026 - Present
 
 - Coordinate logistics for 10+ on-campus events (space setup, venue resets, supply restocking) for student/faculty/prospective-visitor programming
 - Deliver campus tours for prospective students and families as a direct point of contact
+- Staff the front desk for Northeastern University's Seattle campus, the first point of contact for students, faculty and visitors
 - Provide operational support across Seattle Campus Operations, including front desk and AV/video conferencing equipment
 - Support major university ceremonies including commencement events
 - Collaborate with admissions and student services teams
@@ -596,8 +647,8 @@
 ## SUMMARY STATISTICS
 
 ### Overview
-- **Total Projects:** 26 (24 personal/team projects + 2 open-source contributions, both merged)
-- **Total Professional Experience:** 6 positions (BAPS Charities + Event Assistant + Student Proctor + Graduate TA + 2 Kalini internships)
+- **Total Projects:** 27 (25 personal/team projects + 2 open-source contributions, both merged)
+- **Total Professional Experience:** 6 positions (BAPS Charities + Operations Assistant + Student Proctor + Graduate TA + 2 Kalini internships)
 - **Programming Languages:** 15 total — Python, Java, TypeScript, JavaScript, Swift, Kotlin, C++, Rust (2 uses: Seattle Transit + spiceai), C, Go (E-commerce Notification service), Ruby (chef/chef contribution), C# (confirmed, no project tie yet), PowerShell (confirmed, no project tie yet), R, SQL, Shell/Bash
 
 ### Chronological Timeline
@@ -606,7 +657,7 @@
 
 **2025:** Jan-May Investment Prediction | Jun-Oct F1 Analytics | Sep-Oct Seattle Transit | Sep-Nov Chess AI | Nov-Dec AI Agent Discovery | Dec 2025-Jan 2026 StreamLine + NutriTrack
 
-**2026:** Jan-May Graduate TA | Mar-Apr MoodMeals + Traffic Accident | Apr-Jun Student Proctor | Apr-May theManager + FORUM + SWARM | May-Present Event Assistant | Jun-Jul Wardrobe + PulseTrader + ScenarioForge + PerceptNet + TransitLens + EchoCoach | Jul-Aug ExperimentIQ | Jul-Present Open Source (spiceai/spiceai, merged) | Aug Open Source (chef/chef, merged) + EchoCoach fine-tuning/serving work | Sep-Oct Afterglow | Sep-Dec PNWER Trade & Tariffs (Experience Expo)
+**2026:** Jan-May Graduate TA | Mar-Apr MoodMeals + Traffic Accident | Apr-Jun Student Proctor | Apr-May theManager + SWARM | Apr-Present FORUM | May-Present Operations Assistant | Jun-Jul Wardrobe + PulseTrader + ScenarioForge + PerceptNet + TransitLens + EchoCoach | Jul-Aug ExperimentIQ | Jul-Present Open Source (spiceai/spiceai, 3 PRs merged: Aug and Dec) | Aug Open Source (chef/chef, merged) + EchoCoach fine-tuning/serving work | Sep-Oct Afterglow | Sep-Dec PNWER Trade & Tariffs (Experience Expo, complete) | Sep-Dec Deskscope
 
 **Ongoing (multi-year, no fixed start date):** Head Coordinator, BAPS Charities
 
@@ -635,11 +686,12 @@
 19. PerceptNet → https://github.com/vatsalp2008/PerceptNet
 20. TransitLens → https://github.com/vatsalp2008/TransitLens
 21. ExperimentIQ → https://github.com/vatsalp2008/ExperimentIQ
-22. Open Source: spiceai/spiceai → https://github.com/spiceai/spiceai (merged, PR #13507)
+22. Open Source: spiceai/spiceai → https://github.com/spiceai/spiceai (merged: PRs #13507, #13508, #13510)
 23. Open Source: chef/chef → https://github.com/chef/chef (fork: https://github.com/vatsalp2008/chef, PR #16260, merged)
 24. EchoCoach → https://github.com/vatsalp2008/EchoCoach
 25. Afterglow → https://github.com/vatsalp2008/Afterglow
-26. PNWER Trade & Tariffs → https://github.com/vatsalp2008/PNWER_Trade-Tariffs (live: https://pnwer-trade-tariffs.vercel.app)
+26. PNWER Trade & Tariffs → https://github.com/PacificNWEconomicRegion/PNWER_Trade-Tariffs (live: https://trade.pnwer.org; personal fork: https://github.com/vatsalp2008/PNWER-Trade-Tariff-Explorer)
+27. Deskscope → https://github.com/vatsalp2008/Deskscope
 
 ---
 
@@ -657,7 +709,7 @@ React, Next.js, Angular (confirmed real for at least one application — verify 
 Swift 5.9, SwiftUI, UIKit (interactive animations/gesture-driven transitions), Vision Framework, Core ML, Core Data, AVFoundation, Combine, WeatherKit, CryptoKit, PhotosUI, UserNotifications, WebSocket, gRPC
 
 ### Backend Development
-Spring Boot, Flask, FastAPI, Express, Node.js, REST APIs, GraphQL, WebSocket, gRPC
+Spring Boot, Flask, FastAPI, Express, Node.js, REST APIs, GraphQL, WebSocket, gRPC, **JSON (new)**
 
 ### Machine Learning & AI
 - **Frameworks:** TensorFlow, PyTorch, Scikit-learn, XGBoost, LightGBM, Statsmodels
@@ -668,10 +720,11 @@ Spring Boot, Flask, FastAPI, Express, Node.js, REST APIs, GraphQL, WebSocket, gR
 - **Computer Vision/GPU:** CUDA-accelerated inference (PerceptNet), TensorRT, ONNX
 - **Voice AI:** OpenAI Whisper (speech-to-text), ElevenLabs (text-to-speech), Cognee (graph-vector memory)
 - **Model Optimization:** LoRA fine-tuning, quantization (fp16/INT8/INT4), LLM-as-judge evaluation harnesses, statistical significance testing (t-tests)
+- **Classical Computer Vision/AR (Deskscope):** OpenCV, ONNX Runtime, Core ML, Depth Anything V2, camera calibration, SIFT/ArUco pose estimation, optical flow
 - **Real-Time Computer Vision/Graphics:** MediaPipe Tasks Vision (HandLandmarker), signal filtering (One Euro, Kalman, EMA), gesture state machines, Three.js (WebGL2), onnxruntime-web, Yjs CRDTs for real-time collaboration
 
 ### Databases & Data Warehousing
-PostgreSQL, MongoDB, MySQL, Supabase, Redis, DuckDB, Snowflake, BigQuery, SQLite, Drizzle ORM, dbt, Cosmos DB, DynamoDB
+PostgreSQL, MongoDB, MySQL, Supabase, Redis, DuckDB, Snowflake, BigQuery, SQLite, Drizzle ORM, dbt, Cosmos DB, DynamoDB, **SQL Server (new)**, **Databricks (new)**
 
 **Database framing:** Projects built with PostgreSQL (e.g., E-Commerce Platform, ExperimentIQ, Seattle Transit, Housing Price Prediction) have also genuinely been implemented with MySQL, and projects built with DynamoDB (e.g., Investment Prediction Platform's NoSQL layer) have also genuinely been implemented with MongoDB. When tailoring a resume, match the database framing to whichever specific SQL or NoSQL product the job description names.
 
@@ -679,7 +732,7 @@ PostgreSQL, MongoDB, MySQL, Supabase, Redis, DuckDB, Snowflake, BigQuery, SQLite
 Microservices, Kafka, Event-Driven Architecture, Saga Pattern, Docker, Kubernetes
 
 ### Cloud & DevOps
-AWS, Google Cloud (including BigQuery), Azure (Cosmos DB), Vercel, Fly.io, Docker, Kubernetes, Terraform, CI/CD, GitHub Actions
+AWS, Google Cloud (including BigQuery), Azure (Cosmos DB), Vercel, Cloudflare Pages, Fly.io, Docker, Kubernetes, Terraform, CI/CD, GitHub Actions, **Jenkins (new)**
 
 ### Data Science & Visualization
 Pandas, NumPy, Apache Spark, Matplotlib, Seaborn, Folium, Arcade, Tableau, Power BI, **Excel (new)**, D3.js (geographic/choropleth mapping), Recharts
@@ -693,10 +746,15 @@ U.S. Census Bureau, Statistics Canada, BLS, BEA, Bank of Canada, Federal Registe
 Stripe API (SWARM), QuickBooks API (theManager)
 
 ### Tools & Platforms
-Git, GitHub, VS Code, Jupyter, Postman, Figma, Tauri, Playwright, Browserbase
+Git, GitHub, VS Code, Jupyter, Postman, Figma, Tauri, Playwright, Browserbase, CMake, GoogleTest, **Jira (new)**, **GitHub Copilot (new)**, **ChatGPT (new)**, **Integration testing (new)**
+
+### Productivity & Office
+**Microsoft Office (new)**, **Word (new)**, **PowerPoint (new)**, **Outlook (new)**, Excel
+
+**Note:** SQL Server, Databricks, Jenkins, JSON, Jira, GitHub Copilot, ChatGPT, integration testing and Microsoft Office (Word, PowerPoint, Outlook, Excel) are confirmed genuine hands-on skills (Vatsal, 2026-12-23), not yet tied to a specific master-list project entry, like C#, PowerShell, HTML and Excel.
 
 ### Open Source
-Merged contribution to spiceai/spiceai (Rust, Apache DataFusion query engine) — PR #13507 merged to trunk, plus a bug report that drove the CEO's own 2,244-line correctness overhaul
+Merged contributions to spiceai/spiceai (Rust, Apache DataFusion query engine): PRs #13507, #13508 and #13510 merged to trunk, plus a bug report that drove the CEO's own 2,244-line correctness overhaul
 Merged contribution to chef/chef (Ruby, Chef Infra Client) — PR #16260 merged to main, 2026-08-31
 
 ---
@@ -765,12 +823,12 @@ VC-Backable, Bootstrapped, Grant-Funded — SWARM (real Stripe integration), pha
 ✅ E-commerce ✅ Sports analytics (Power BI) ✅ FinTech (PulseTrader, BigQuery) ✅ Autonomous Vehicles ✅ Healthcare/wellness ✅ Fashion/Style ✅ Public safety (Tableau) ✅ Accessibility ✅ Civic tech ✅ Developer tools ✅ Legal/compliance ✅ Experimentation/data infra ✅ Open-source distributed data systems (spiceai/spiceai, merged) ✅ Open-source infrastructure/config management (chef/chef, merged) ✅ Voice AI / interview coaching (EchoCoach) ✅ Creative tools / real-time computer vision (Afterglow) ✅ Trade & economic policy analytics (PNWER)
 
 ### Standout Qualities
-✅ Research capability ✅ Entrepreneurial execution ✅ Production mindset ✅ Ethical awareness ✅ Open source commitment (2 merged contributions: spiceai/spiceai, chef/chef) ✅ Scale handling (7.7M records, 10M+ simulated events) ✅ Community leadership (BAPS Charities: 20+ programs, 50+ participants, 30% attendance growth, 40% reach expansion) ✅ Rigorous, honest measurement (EchoCoach's eval harness surfaced a real tradeoff rather than a clean win) ✅ Systems engineering discipline under a phase-gated process (Afterglow: pure deterministic core, replay-based testing, documented ADRs, CI-enforced performance budgets) ✅ Real-world client delivery (PNWER: direct nonprofit client, 6-person team, live production site with daily automation and documented decision-making)
+✅ Research capability ✅ Entrepreneurial execution ✅ Production mindset ✅ Ethical awareness ✅ Open source commitment (4 merged PRs across 2 projects: 3 in spiceai/spiceai, 1 in chef/chef) ✅ Scale handling (7.7M records, 10M+ simulated events) ✅ Community leadership (BAPS Charities: 20+ programs, 50+ participants, 30% attendance growth, 40% reach expansion) ✅ Rigorous, honest measurement (EchoCoach's eval harness surfaced a real tradeoff rather than a clean win) ✅ Systems engineering discipline under a phase-gated process (Afterglow: pure deterministic core, replay-based testing, documented ADRs, CI-enforced performance budgets) ✅ Real-world client delivery (PNWER: direct nonprofit client, 6-person team, live production site with daily automation and documented decision-making)
 
 ---
 
 **Last Updated:** November 2026
 **Document Version:** v23.0 (supersedes v21.0 and the v22.0 update layer)
-**Total Projects:** 26 | **Total Professional Experience:** 6
+**Total Projects:** 27 | **Total Professional Experience:** 6
 **Contact:** https://github.com/vatsalp2008
 **Portfolio:** https://vatsalp2008.github.io/Portfolio/

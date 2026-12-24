@@ -72,13 +72,14 @@ PROJECT_IDS: list[tuple[str, str]] = [
     ("echocoach", r"^EchoCoach\b"),
     ("afterglow", r"^Afterglow\b"),
     ("pnwer", r"^PNWER\b"),
+    ("deskscope", r"^Deskscope\b"),
 ]
 # Searched in "<heading> | <organization>".
 EXPERIENCE_IDS: list[tuple[str, str]] = [
     ("ta", r"Teaching Assistant"),
     ("kalini_ml", r"^Machine Learning Intern\b.*Kalini"),
     ("kalini_sde", r"^Software Development Intern\b.*Kalini"),
-    ("event_assistant", r"^Event Assistant\b"),
+    ("event_assistant", r"^(?:Event|Operations) Assistant\b"),  # renamed Operations Assistant (Vatsal, 2026-12-23)
     ("student_proctor", r"^Student Proctor\b"),
     ("baps", r"BAPS"),
 ]

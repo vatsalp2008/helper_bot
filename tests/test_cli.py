@@ -60,7 +60,7 @@ def test_convert_writes_master_yaml_and_prints_a_summary(repo: Path) -> None:
     result = runner.invoke(app, ["convert"])
     assert result.exit_code == 0, result.output
     assert (repo / "data" / "master.yaml").is_file()
-    assert "Projects: 26 parsed, the file says 26" in result.output
+    assert "Projects: 27 parsed, the file says 27" in result.output
     assert "Experience: 6 parsed, the file says 6" in result.output
     assert "Could not parse: nothing" in result.output
 

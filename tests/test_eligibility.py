@@ -546,6 +546,20 @@ def test_not_hiring_interns_who_need_sponsorship_including_cpt_opt_excludes_him(
     assert not _visa_exclusions(_sentences("We are not currently hiring interns who need sponsorship; OPT students are welcome."))
 
 
+def test_not_considering_candidates_with_opt_excludes_him() -> None:  # Farm Bureau Financial Services, 2026-12-23
+    from helper.eligibility import _sentences, _visa_exclusions
+    assert _visa_exclusions(_sentences("For example, we are not considering candidates with OPT status."))
+    assert not _visa_exclusions(_sentences("We are considering candidates with OPT status."))
+
+
+def test_sponsorship_including_student_programs_not_available_excludes_him() -> None:  # BMS, 2026-12-23
+    from helper.eligibility import _sentences, _visa_exclusions
+    text = ("Visa sponsorship, including for student or temporary work authorization programs, is not available for "
+            "this role.")
+    assert _visa_exclusions(_sentences(text))
+    assert not _visa_exclusions(_sentences("Visa sponsorship is not available for this role."))
+
+
 def test_must_not_need_sponsorship_naming_f1_excludes_him() -> None:  # Murphy Oil, 2026-12-23
     from helper.eligibility import _sentences, _visa_exclusions
     text = "Applicants must not need sponsorship now or in the future (e.g., F1) to work in the United States."
@@ -679,6 +693,11 @@ def test_paired_months_name_a_summer() -> None:  # Trimble, 2026-12-17: read as 
     assert (trimble.season, trimble.season_year, trimble.grad_date) == ("summer", 2027, "December 2027")
 
 
+def test_begin_in_may_of_the_year_is_a_summer() -> None:  # RELEX, 2026-12-23: read as no season, so May 2027
+    relex = check("The program will begin in May of 2027 and will last for 10-14 weeks.", title="Technical Analyst Intern")
+    assert (relex.season, relex.season_year, relex.grad_date) == ("summer", 2027, "December 2027")
+
+
 def test_a_title_naming_its_graduates_is_a_window() -> None:  # Appian, 2026-12-17
     appian = check("Join our Solution Engineering team in McLean.", title="Solution Engineering Analyst (Dec 2026 Grads)")
     assert levels(appian)["grad_window"] == "blocker"
@@ -738,6 +757,12 @@ def test_a_phd_only_posting_pauses() -> None:  # ASML, 2026-11-16
     studying = check("Studying towards a PhD degree in Physics, Engineering, Scientific computing or a related technical "
                      "discipline.", title="Internship: AI & Computational Science")  # ASML, 2026-11-30
     assert studying.blocked and levels(studying)["phd_only"] == "blocker"
+    nbme = check("Over an 8-week period, interns will have the opportunity to collaborate with NBME staff and interact "
+                 "with fellow graduate students as they complete a research project.\nRequirements\n- Active enrollment "
+                 "in a doctoral program in measurement, statistics, computer science, or related field.\n- Completion of "
+                 "at least one year of your PhD program by Summer 2027.",
+                 title="NBME VIRTUAL Summer Internship in Measurement and Data Science")  # 2026-12-23
+    assert nbme.blocked and levels(nbme)["phd_only"] == "blocker" and levels(nbme)["research_role"] == "blocker"
     # Marvell, 2026-12-08: what PhD interns are paid isn't who may apply
     marvell = check("Currently pursuing a Bachelor's degree in Business Administration, Operations Management, Finance, "
                     "or a related field, with an expected graduation date between Fall 2027 and Summer 2028. Additional "

@@ -120,13 +120,16 @@ class _Entry:
     pattern: re.Pattern[str]
 
 
-def _pattern(spelling: str, case_sensitive: bool) -> re.Pattern[str]:
+def _pattern(spelling: str, case_sensitive: bool, masking: bool = False) -> re.Pattern[str]:
     parts = [re.escape(p) for p in re.split(r"[\s-]+", spelling) if p]
     body = r"[\s-]+".join(parts)
     if not case_sensitive and spelling[-1].isalpha():
         body += r"(?:s|es)?"
     flags = 0 if case_sensitive else re.IGNORECASE
-    return re.compile(r"(?<![\w.#+-])" + body + r"(?![\w#+²³])", flags)
+    # an ignored phrase that ends in a symbol masks whatever follows it: "C$" in "C$5M" (Canadian dollars, PNWER's
+    # entry, 2026-12-23) had a digit after it and stayed, so "C" read as the C language
+    tail = "" if masking and not spelling[-1].isalnum() else r"(?![\w#+²³])"
+    return re.compile(r"(?<![\w.#+-])" + body + tail, flags)
 
 
 class TechVocabulary:
@@ -151,7 +154,7 @@ class TechVocabulary:
             reverse=True,
         )
         # Any capitalization: Zebra's "Go To Market" read as the Go language past "go-to-market" (2026-12-10)
-        self._ignore = [_pattern(p, False) for p in sorted(ignore, key=len, reverse=True)]
+        self._ignore = [_pattern(p, False, masking=True) for p in sorted(ignore, key=len, reverse=True)]
 
     @property
     def canonical_names(self) -> set[str]:

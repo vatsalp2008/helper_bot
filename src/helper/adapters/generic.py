@@ -1030,10 +1030,25 @@ def eightfold_apply_link(url: str, session: Optional[Any] = None) -> Optional[st
     return link
 
 
+# Avature's application step names the job only by its folder: jobs.siemens.com/en_US/externaljobs/ApplicationMethods
+# ?folderId=531926 shows the sign-in, and the description is on .../JobDetail/531926 (three Siemens runs tailored to the
+# sign-in page, 2026-12-23)
+_AVATURE_APPLY_RE = re.compile(r"(?i)^(https?://[^/?#]+/(?:[\w-]+/)*?)ApplicationMethods\?(?:[^#]*&)?(?:folderId|jobId)=(\d+)")
+# (University of Phoenix's uop.avature.net names it jobId: .../ApplicationMethods?jobId=26122, 2026-12-23)
+
+
+# Jobvite's .../job/<id>/apply is the form alone: the Port Authority's Strategic Analysis run had no description
+# (2026-12-23)
+_JOBVITE_APPLY_RE = re.compile(r"(?i)^(https?://jobs\.jobvite\.com/[\w-]+/job/\w+)/apply/?(?:[?#].*)?$")
+
+
 def posting_page(url: str) -> str:
     """The page that holds the posting's description, for a link that goes straight to its form."""
-    m = _BREEZY_APPLY_RE.match(url or "")
-    return m.group(1) if m else url
+    m = _BREEZY_APPLY_RE.match(url or "") or _JOBVITE_APPLY_RE.match(url or "")
+    if m:
+        return m.group(1)
+    m = _AVATURE_APPLY_RE.match(url or "")
+    return f"{m.group(1)}JobDetail/{m.group(2)}" if m else url
 
 
 def fetch_job(url: str, session: Optional[Any] = None, scan: Callable[[str], Scan] = scan_posting) -> Job:
@@ -1144,7 +1159,18 @@ def decline_cookies(page: Any) -> bool:
                 continue
             if clicked:
                 page.wait_for_timeout(500)
-            return bool(clicked)
+                return True
+            break
+        # a notice the page script can't see (a shadow root): Siemens' "We value your privacy" with "Reject Cookies"
+        # stayed over Log in twice (2026-12-23). Playwright's role lookup reaches inside; only a button that names
+        # cookies, or "Reject all", is clicked
+        named = page.get_by_role("button", name=re.compile(
+            r"^\s*(?:(?:reject|decline|refuse)(?: all)?(?: optional)? cookies|(?:reject|decline) all)\s*$", re.I))
+        for i in range(min(named.count(), 3)):
+            if named.nth(i).is_visible():
+                named.nth(i).click(timeout=3000)
+                page.wait_for_timeout(500)
+                return True
         return False
     except Exception:
         return False

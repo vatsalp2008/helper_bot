@@ -195,6 +195,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "have or be willing to obtain a REAL ID, or TSA approved alternative" (WM, 2026-12-01): No, Vatsal's word
     ("real_id", r"\breal\W?id\b", 0.95),
     ("followup_na", r"\bif referred\b.{0,60}\b(name|referr\w*)\b"
+                    # 'If "Employee Referral" was selected ... please type the full name of the referring employee. If
+                    # not, please type in "N/A".' got his how-did-you-hear answer, "Career site" (iCapital, 2026-12-23)
+                    r"|^\W*if\W+(an\s+)?(employee\s+)?referral\W*\s+(was|is|has been)\s+(selected|chosen|checked|picked)\b"
+                    r"|\bname of the referr(ing|er)\b"
                     r"|\brelationship (with|to) (the|this|your) (known )?(family member|relative|employee)\b"
                     # "please provide the employee's first and last name" under "Were you referred by an internal
                     # Xometry employee?" got his own name (2026-12-04)
@@ -434,7 +438,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                   r"\b(ok|okay) with\b|"
                   # "This role requires you to work from the posting location(s) 1 day per week. Are you willing and
                   # able to meet this requirement...?" (Elevance, 2026-12-03): went to his city
-                  r"\bwork (from|at|in) the (posting|job|office|work) locations?\b.{0,200}\b(willing|able|meet)\b",
+                  r"\bwork (from|at|in) the (posting|job|office|work) locations?\b.{0,200}\b(willing|able|meet)\b|"
+                  # "Are you available to work on-site in Cleveland for the full internship (start date determined
+                  # with candidate)?" got "May 1, 2027" as a start date (Cleveland Guardians, 2026-12-23)
+                  r"\bavailab\w* to work\b.{0,20}\b(on-?site|in[- ]office|in person|in-person)\b",
      0.9),
     # "Will you graduate between December 2027 - May 2029?" (Boston Scientific, 2026-12-08): his run's date against it
     ("grad_in_window", r"^\W*(will|do|are) you (expect(ed)? to |going to |planning to )?graduat\w*\b.{0,30}"
@@ -458,6 +465,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                             r"\b(after|at the end of|following|once)\b.{0,20}\b(internship|co-?op)\b",
      0.9),
     ("enrolled", r"\bcurrently enrolled\b.*\?\s*$|\bare you (currently )?(a )?(student|enrolled)\b"
+                 # "What best describes your current education status?" with Currently Enrolled / Completing Final
+                 # Coursework / Completed / Not enrolled (Siemens, 2026-12-23)
+                 r"|\bcurrent (education|educational|enrollment|student) status\b"
                  # "Are you currently pursuing a bachelors, masters, or PhD degree?" (The Hartford, 2026-12-02): yes, his
                  # master's (Vatsal, 2026-12-02). A question that starts there, never "What degree are you pursuing?"
                  r"|(?:^|[.?!:]\s+)\W*are you (currently |presently |now )?(pursuing|working (toward|towards|on)|"
@@ -560,6 +570,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
      0.9),
     ("start_date", r"\bstart date\b|\bwhen (can|could|would|will) you (be able to |be available to )?(start|begin)\b"
                    r"|\bavailab\w* to (start|begin)\b"
+                   # "Date you could start" (The Clearing House's Workday, 2026-12-23)
+                   r"|\bdate (you|I) (can|could|would|will) (start|begin)\b"
                    r"|\bearliest\b.*\b(start|begin)\b"
                    # "How soon after accepting an offer would you be able to start working?" (Little Caesars, 2026-12-07)
                    r"|\bhow soon\b.{0,60}\b(start|begin)\b", 0.9),
@@ -780,6 +792,9 @@ def searched_place(key: Optional[str], q: FormQuestion, address: Any) -> Optiona
 
 
 _FILE_KEYS = ("resume", "cover_letter", "transcript")
+# an upload that asks for a document only he has: never the resume in its place
+_OTHER_DOCUMENT_RE = re.compile(r"(?i)\b(writing|work|code|design) samples?\b|\bportfolio\b|\b(letters? of )?recommendation\b|"
+                                r"\breferences?\b|\bcertificat(e|ion)s?\b|\bdriver'?s licen[cs]e\b|\bphoto\b")
 _PLUS_PHONE_SITES = ("greenhouse", "lever", "ashby", "workday", "icims",  # take "+1..." as typed
                      "successfactors")  # Hyundai's Primary Phone took it (2026-12-03)
 _DATE_KEYS = ("graduation_date", "start_date", "signature_date", "full_time_start")
@@ -802,6 +817,13 @@ _ACKNOWLEDGE_ONLY_RE = re.compile(
 def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
     if q.field_name in FIELD_KEYS:
         return FIELD_KEYS[q.field_name], 1.0
+    own = (q.field_name or "").split(":", 1)[-1].lower()
+    if own in FIELD_KEYS and q.options and q.label.strip() and any(
+            o.strip().lower().startswith(q.label.strip().lower()) for o in q.options):
+        # a radio group labeled by its first choice: "Hispanic or Latino" over the race list read as the Hispanic
+        # question, and "Male" over gender found no match (Dallas Mavericks' Paycor form, 2026-12-23). The input's own
+        # name says what it asks
+        return FIELD_KEYS[own], 0.95
     if q.type == "file" and re.search(r"(?i)(?:^|[:_.-])(?:resume|cv)(?:$|[_.-])", q.field_name or ""):
         # an upload box named "resume" whose label is only instructions: "Use the button below to upload any files
         # associated with your application..." (isolvedhire, Capstone Research, 2026-12-23)
@@ -875,6 +897,19 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
                 q.field_name or ""):
             continue  # TalentLink's degree box is "Name (Required)" under Degree Information, named
             # education_history_..._degree_name: it got his name (Spectrum Brands, 2026-12-20)
+        if key == "location_city" and re.search(
+                r"(?i)\blocations?\b.{0,40}\b(for|of) (the|this) (role|position|job|internship)\b|\boffice[- ]first\b",
+                text):
+            # "iCapital is an office-first culture ... identify the specified location/s for the role" asks for the
+            # role's office: it got his home city, where four earlier runs had "New York, NY" (iCapital, 2026-12-23)
+            continue
+        if key in ("email", "phone", "start_date") or key.startswith("address_"):
+            if re.search(r"(?i)work[-_. ]?history|employment[-_. ]?history|job[-_. ]?history|employer|"
+                         r"previous[-_. ]?(?:job|employ)", q.field_name or "") or (
+                    key in ("phone", "email") and re.search(r"(?i)\b(company|employer)('s)? (phone|email)\b", text)):
+                # a past job's own phone, address and start date aren't his: Paycor's Work History got his phone, his
+                # home address and the internship's start date (Pennon, 2026-12-23)
+                continue
         if key in ("email", "phone") and re.search(
                 r"(?i)\b(supervisor|manager|reference|referee|emergency contact)'?s?\b", text):
             continue  # "Supervisor Name, Title, Email and Phone Number" is someone else's (Medical Associates, 2026-12-18)
@@ -1510,6 +1545,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             # "Are you currently enrolled at, or about to graduate from, a UPenn Engineering Program?" (CodeRabbit,
             # 2026-11-25) asks about one school, not whether he's a student
             return Value("No", f"profile education (the question names {named}, not his school)")
+        status = [o for o in q.options if re.fullmatch(r"(?i)\W*(currently )?enrolled\W*", o)]
+        if current and status:  # a status list: he's in his master's now (Vatsal, 2026-12-02)
+            return Value(status[0], "profile education (a master's in progress)")
         program = [o for o in q.options if re.search(r"(?i)\bmaster", o)]
         if current and q.options and not any(re.fullmatch(r"(?i)\W*(yes|no)\b.*", o) for o in q.options):
             # "What academic program are you currently enrolled in?" lists programs, not Yes/No (Plains, 2026-11-24)
@@ -1553,6 +1591,13 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         yes = citizen if key == "work_authorization" else not citizen
         return Value("Yes" if yes else "No", f"profile citizenship (the question is about working in {country})")
     if key == "work_authorization":
+        if re.search(r"(?i)\bwithout\b.{0,60}\bsponsor", text) and re.search(
+                r"(?i)\b(OPT|CPT|optional practical training|curricular practical training|temporary (work )?"
+                r"authori[sz]ation)\b", text):
+            # "...without the need for employer sponsorship now or in the future (including after the expiration of any
+            # temporary work authorization such as OPT or CPT)?" counts the time after his OPT as needing sponsorship:
+            # the profile's Yes was planned (RAVE Aerospace, 2026-12-23)
+            return Value("No", "rule: authorized without sponsorship, counted past OPT/CPT (his authorization is temporary)")
         return tier2(t2.work_authorization, "work_authorization")
     if key == "visa_status":
         none = re.search(r"(?i)\b(not applicable|n/?a)\b[^.?]{0,60}\b(do not|don't) (require|need)\b|\b(do not|don't) "
@@ -1938,10 +1983,22 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         if q.options and t1.how_did_you_hear:
             best, score = match_option(t1.how_did_you_hear, q.options, aliases)
             if best is None or score < 0.8:  # not offered: social media, else Other, else any (Vatsal, 2026-11-16)
+                # never claims a referral, an agency, a contact or a past job: BMO's list put "Agency: Staffing Firm"
+                # first, it was picked, and a required "Please clarify" box asked for the agency (2026-12-23)
                 real = [o for o in q.options if not re.match(r"(?i)^\W*(select|choose|--)", o)
-                        and not re.search(r"(?i)referr|employee|recruiter|friend", o)]  # never claims a referral
-                pick = next((o for o in real if re.search(r"(?i)social media", o)), None) \
+                        and not re.search(r"(?i)referr|employee|recruiter|friend|agency|staffing|rehire|former|"
+                                          r"i know someone|networking|association|diversity", o)]
+                # only a generic source is honest: not an event he didn't attend (Figma's "On-campus event") nor a
+                # named platform he didn't use (Shield AI's "LinkedIn Post"), so those fall to the rule's order
+                pick = next((o for o in real if re.search(r"(?i)job (board|site|search)|online|website|internet|"
+                                                          r"search engine|career (site|page)", o)
+                             and not re.search(r"(?i)event|fair|campus|fest|linkedin|post\b|sponsored|\bad\b", o)),
+                            None) \
+                    or next((o for o in real if re.search(r"(?i)social media", o)), None) \
                     or next((o for o in real if re.match(r"(?i)^\W*other\b", o)), None) or (real[0] if real else None)
+                if pick is None:
+                    return Value(None, "rule: any source when the usual one isn't listed (Vatsal, 2026-11-16)",
+                                 note="no honest source among the choices")
                 return Value(pick, "rule: any source when the usual one isn't listed (Vatsal, 2026-11-16)")
         return Value(t1.how_did_you_hear, "profile how_did_you_hear", fallback_other=True, aliases=aliases)
     if key == "age_18":
@@ -2082,6 +2139,10 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
         base = dict(field=q.field_name, label=q.label, type=q.type, required=q.required, options=q.options,
                     section=q.section, key=key, max_length=q.max_length, description=q.description,
                     searchable=q.searchable)
+        if q.type == "file" and key is None and q.required and _OTHER_DOCUMENT_RE.search(q.label or ""):
+            # a required "Writing Sample" got the resume (Illinois Policy, 2026-12-23): a document only he has
+            answers.append(PlannedAnswer(**base, kind="unknown", note="a document only Vatsal has: upload it yourself"))
+            continue
         if key == "resume" or (q.type == "file" and key is None and q.required):
             answers.append(PlannedAnswer(**base, kind="file", confidence=1.0, source="the tailored resume PDF"))
             continue
@@ -2141,7 +2202,12 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
     return AnswerPlan(answers=answers)
 
 
-_GENERIC_UPLOAD = re.compile(r"(?i)^\W*(file|upload( a)?( file)?|attach(ment)?( a)?( file)?|choose (a )?file|browse)\W*$")
+_GENERIC_UPLOAD = re.compile(r"(?i)^\W*(file|upload( a)?( file)?|attach(ment)?( a)?( file)?|choose (a )?file|browse)\W*$"
+                             # Paycor's "Apply with a Resume" box: "Upload a text, word or pdf file by clicking a link
+                             # below, or drag and drop into this box. Choose a File Google Drive Dropbox" was skipped
+                             # as optional and the form refused Submit (Dallas Mavericks, 2026-12-23)
+                             r"|^\W*upload an? (text|word|pdf|doc\w*)\b[\w ,/]{0,30}\bfile\b(?!.*\b(additional|other|"
+                             r"supporting|cover|transcript)\b)")
 
 
 def _generic_uploads(answers: list[PlannedAnswer], questions: list[FormQuestion], ctx: AnswerContext) -> None:
