@@ -2227,3 +2227,11 @@ synonyms:
       - "already approved: Technical Writing, Technical Documentation is in the master text"
     approved: true
     note: Added 2026-12-23 for Servco's 2027 Summer Intern - Digital Solutions ("Experience with Excel or other spreadsheet tools, data analysis, AI tools, process documentation, or research is helpful"). The posting's name for the setup guide, team guide and documented rollback steps he wrote for his own projects; no SOPs, business-process maps or controlled documents are claimed.
+
+  - term: Data Validation
+    evidence:
+      - "pnwer: added data-integrity checks that block publishing if totals don't reconcile or Washington's figures don't match the Embassy of Canada's published numbers (within 3%), growing to 8 publish gates in the main build plus 16, 5 and 4 checks in the Washington/Idaho, corridor and counter-tariff pipelines"
+      - "pnwer: reconciled a teammate's B.C./Alberta data page with the dashboard (the same customs records agreed within 0.04%) and added a 0.5% publish gate between the two"
+      - "already approved: Data Quality, Data Reconciliation, Data Quality Control"
+    approved: true
+    note: Added 2026-12-24 for Guardant Health's Performance Analytics Intern, R-101707 ("Basic SQL skills and an introductory understanding of databases, including tables, joins, and data validation"; "Use SQL and database tools to retrieve, validate, and organize data"). The posting's name for the automated checks that block publishing when PNWER's figures don't reconcile; no data validation tool or framework (Great Expectations and the like) is claimed.

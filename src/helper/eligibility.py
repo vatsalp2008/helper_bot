@@ -234,7 +234,10 @@ _SPONSORSHIP_WITHHELD_RE = re.compile(
 _INCLUDES_VISA_RE = re.compile(
     # "This includes H-1B sponsorship, as well as any candidates currently requiring or anticipated to require OPT,
     # CPT, or STEM OPT extension sponsorship." (AmFam, 2026-12-08)
-    rf"(?i)^(?:this|that)\s+(?:also\s+)?(?:includes?|applies to|extends to)\b[^.\n]{{0,120}}?\b{_VISA}\b"
+    # "This includes, for example, situations where a candidate may have temporary work authorization while enrolled in
+    # school or upon graduation (e.g., CPT, OPT) but would need H-1B visa sponsorship within a few years" (Zions
+    # Bancorporation, 2026-12-24): read with _no_abbreviations, so "e.g." doesn't end the reach
+    rf"(?i)^(?:this|that)\s+(?:also\s+)?(?:includes?|applies to|extends to)\b[^.\n]{{0,160}}?\b{_VISA}\b"
     r"(?![^.\n]{0,40}?\b(?:welcome|are eligible|is eligible|encouraged)\b)")
 # "Candidates must be legally authorized to work in the U.S. without requiring immigration sponsorship now or in the
 # future. This includes holders of H-1B, H4, L-1, L-2, TN, OPT, CPT, and other nonimmigrant visas." (Allianz,
@@ -542,9 +545,14 @@ def _visa_exclusions(sentences: list[str]) -> list[str]:
     the list after it."""
     found = _matching(sentences, *_EXCLUSION_RES)
     found += [_quote(f"{a} {b}") for a, b in zip(sentences, sentences[1:])
-              if (_SPONSORSHIP_WITHHELD_RE.search(a) and _INCLUDES_VISA_RE.search(b))
+              if (_SPONSORSHIP_WITHHELD_RE.search(a) and _INCLUDES_VISA_RE.search(_no_abbreviations(b)))
               or (_WITHOUT_SPONSORSHIP_RE.search(a) and _INCLUDES_H1B_LIST_RE.search(b))]
     return found
+
+
+def _no_abbreviations(sentence: str) -> str:
+    """The sentence with "e.g." and "i.e." written without their periods, for patterns that stop at a period."""
+    return re.sub(r"(?i)\b(e)\.\s?(g)\.|\b(i)\.\s?(e)\.", lambda m: "".join(g for g in m.groups() if g), sentence)
 
 
 def _matching(sentences: list[str], *patterns: re.Pattern[str]) -> list[str]:

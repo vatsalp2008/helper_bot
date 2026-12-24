@@ -1219,6 +1219,17 @@ def test_opt_named_in_immigration_support_or_includes_lists_blocks() -> None:  #
     assert "visa_excluded" not in levels(check("This role is not eligible for visa sponsorship. This includes H-1B."))
 
 
+def test_cpt_opt_named_after_e_g_in_an_includes_sentence_blocks() -> None:  # Zions Bancorporation, 2026-12-24
+    zions = check("Zions Bancorporation's Internship and Banker Development Program positions are not eligible for "
+                  "employment visa sponsorship (e.g., H-1B visa). This includes, for example, situations where a "
+                  "candidate may have temporary work authorization while enrolled in school or upon graduation (e.g., "
+                  "CPT, OPT) but would need H-1B visa sponsorship within a few years of employment in order to maintain "
+                  "employment eligibility.", title="Intern- Software Engineer")
+    assert zions.blocked and levels(zions)["visa_excluded"] == "blocker"
+    welcome = check("Visa sponsorship is not available. This includes, e.g., H-1B; students on CPT or OPT are welcome.")
+    assert "visa_excluded" not in levels(welcome)
+
+
 def test_opt_listed_with_h1b_after_a_without_sponsorship_rule_blocks() -> None:  # Allianz, 2026-12-11
     allianz = check("Candidates must be legally authorized to work in the U.S. without requiring immigration sponsorship "
                     "now or in the future. This includes holders of H-1B, H4, L-1, L-2, TN, OPT, CPT, and other "
