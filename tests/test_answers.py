@@ -445,6 +445,10 @@ def test_choice_answers_are_remembered_for_later_postings(repo: Path) -> None:
     asked = PlannedAnswer(field="q1", label="Do you have experience with semiconductor equipment?", type="select",
                           required=True, kind="auto", value="No", options=["Yes", "No"], status="needs_review")
     assert remember(paths, [asked]) == 1 and remember(paths, [asked]) == 0  # saved once
+    for label, value in (("Fall 2027", "Yes"), ("Spring 2027", "No"), ("Yes", "Yes"), ("None of the above", "No")):
+        box = PlannedAnswer(field="cb", label=label, type="boolean", required=False, kind="auto", value=value,
+                            options=["Yes"])
+        assert remember(paths, [box]) == 0, label  # a box named only by its choice (Evolv, 2026-12-23)
     essay = PlannedAnswer(field="q2", label="Why us?", type="textarea", required=True, kind="auto", value="Because.")
     assert remember(paths, [essay]) == 0  # written answers are saved only when Vatsal asks
     approved = AnswersFile.model_validate(load_yaml(paths.answers))
@@ -899,6 +903,26 @@ def test_an_upload_box_named_resume_takes_the_resume_and_a_paste_box_doesnt() ->
     assert plan["generic:text"].kind != "file"
     letter = one(q("Cover Letter", "textarea", required=False, name="generic:cl"))
     assert letter.key == "cover_letter"  # a letter box still gets the letter's text
+
+
+def test_an_employer_follow_up_isnt_the_school_and_a_read_box_is_ticked() -> None:  # KIPP DC, 2026-12-23
+    team = one(q("If yes, which school or team were you employed with?", "text", required=False))
+    assert team.key != "school" and team.value != "Northeastern University"
+    read = one(q("I have read and understand this statement.", "boolean", ["I have read and understand this statement."],
+                 required=False))
+    assert (read.key, read.value) == ("terms_consent", "Yes")
+
+
+def test_an_i_agree_to_a_named_privacy_policy_box_is_ticked() -> None:  # BE&K's ApplicantPro, 2026-12-23
+    box = one(q("I agree to isolved Talent Acquisition's Privacy Policy.", "boolean",
+                ["I agree to isolved Talent Acquisition's Privacy Policy."]))
+    assert (box.key, box.value) == ("terms_consent", "Yes")
+
+
+def test_an_if_referred_box_gets_the_word_it_asks_for() -> None:  # State of Indiana, 2026-12-23
+    box = one(q('If referred, include the name of the referrer. If this does not apply to you, type "None" in this '
+                "field.", "textarea"))
+    assert (box.key, box.value) == ("followup_na", "None")
 
 
 def test_an_ai_tool_opt_out_notice_gets_opt_in() -> None:  # Neurocrine, 2026-12-23

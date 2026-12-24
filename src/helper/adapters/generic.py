@@ -41,7 +41,8 @@ _WALL_RE = re.compile(r"(?i)\b(sign in|log in|login|create (an |your )?account|r
 # name, email, ZIP, a terms box and "Send Me Jobs") was filled in place of the application, which starts with an
 # identity check (Capstone Research, 2026-12-23). Its hidden phone box also passed for the form's anchor.
 _ALERT_WIDGET_JS = r"""
-  const ALERT_BUTTON = /^(send me jobs|subscribe( now)?|sign up for (job )?alerts|get job alerts|create (a )?job alert|set up (a )?job alerts?)$/i;
+  // SuccessFactors' career sites: "Create Alert" with "Select how often (in days) to receive an alert" (PACCAR, 2026-12-23)
+  const ALERT_BUTTON = /^(send me jobs|subscribe( now)?|sign up for (job )?alerts|get job alerts|create (a )?(job )?alert|set up (a )?job alerts?)$/i;
   const alertWidget = c => {
     if (c.closest('.refer-widget, #refer-widget, #job_piper_alerts_widget')) return true;
     const f = c.closest('form');
@@ -781,6 +782,17 @@ def scan_page(page: Any) -> Scan:
         return Scan(delegate=delegate)
     title, company, description = read_posting(page)
     scan = Scan(title=title, company=company, description=description, location=_page_location(page))
+    # SuccessFactors' career-site builder on the company's own host (jobs.franke.com, workforindiana.in.gov): its Apply
+    # is /talentcommunity/apply/<id>/, the account page helper fills as SuccessFactors (2026-12-23: read as a plain
+    # company page, so the windows stopped at a sign-in wall)
+    try:
+        rmk = page.evaluate("() => { const a = [...document.querySelectorAll('a[href*=\"/talentcommunity/apply/\"]')]"
+                            ".map(x => x.href).find(h => /\\/talentcommunity\\/apply\\/\\d+/.test(h)); return a || ''; }")
+    except Exception:
+        rmk = ""
+    if rmk:
+        scan.apply_url = rmk
+        return scan
     form = _form_frame(page)
     if form is None and jobvite_consent(page):  # Jobvite's data consent before the form (BioMarin, 2026-12-10)
         form = _form_frame(page)

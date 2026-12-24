@@ -531,6 +531,35 @@ def test_a_workday_id_stored_in_another_form_is_the_same_posting() -> None:  # S
     assert "duplicate" not in levels(check_url(neuro, [other]))
 
 
+def test_completing_a_degree_between_two_dates_is_a_graduation_window() -> None:  # Freeman, 2026-12-23
+    from helper.eligibility import _grad_window, _sentences
+    text = "Completing their college degree or program between December 2026 and May 2027."
+    assert _grad_window(_sentences(text))[:2] == ((2026, 12), (2027, 5))
+    assert _grad_window(_sentences("You will complete a project between June 2027 and August 2027."))[:2] == (None, None)
+
+
+def test_not_hiring_interns_who_need_sponsorship_including_cpt_opt_excludes_him() -> None:  # Cincinnati Financial
+    from helper.eligibility import _sentences, _visa_exclusions
+    text = ("We are not currently hiring interns for this role if they will need sponsorship at any time in the future, "
+            "including Optional Practical Training (OPT) or Curricular Practical Training (CPT).")
+    assert _visa_exclusions(_sentences(text))
+    assert not _visa_exclusions(_sentences("We are not currently hiring interns who need sponsorship; OPT students are welcome."))
+
+
+def test_must_not_need_sponsorship_naming_f1_excludes_him() -> None:  # Murphy Oil, 2026-12-23
+    from helper.eligibility import _sentences, _visa_exclusions
+    text = "Applicants must not need sponsorship now or in the future (e.g., F1) to work in the United States."
+    assert _visa_exclusions(_sentences(text))
+
+
+def test_workable_short_and_long_links_are_one_job() -> None:  # Evolv, 2026-12-23
+    sent = "https://apply.workable.com/evolv-technology/j/164E81E772/apply"
+    stored = dup(14, url=sent).model_copy(update={"ats": "workable"})
+    assert levels(check_url("https://apply.workable.com/j/164E81E772", [stored]))["duplicate"] == "blocker"
+    other = dup(15, url="https://apply.workable.com/evolv-technology/j/46D1F60503/apply").model_copy(update={"ats": "workable"})
+    assert "duplicate" not in levels(check_url("https://apply.workable.com/j/164E81E772", [other]))
+
+
 def test_a_tracked_but_unsent_posting_is_only_noted() -> None:
     e = check_url(GH, [dup(3, status="drafted", url=GH)])
     assert levels(e)["already_tracked"] == "note" and not e.blocked

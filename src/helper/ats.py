@@ -56,6 +56,9 @@ _JOB_ID_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # a 1 or 2 digit repost suffix is dropped, never the id's own part ("_R-26-21766", 2026-12-02; see find.workday_req)
     ("workday", re.compile(r"/job/(?:[^/]+/)*[^/]*?_([A-Za-z]*-?\d[\w-]*?)(?:-\d{1,2})?(?:/|$|\?)")),
     ("smartrecruiters", re.compile(r"smartrecruiters\.com/[^/]+/(\d{6,})")),
+    # apply.workable.com/j/164E81E772 and apply.workable.com/evolv-technology/j/164E81E772/apply are one job (Evolv,
+    # 2026-12-23: the short link came back as a new posting)
+    ("workable", re.compile(r"workable\.com/(?:[^/]+/)?j/([A-Za-z0-9]{6,12})(?:/|$|\?)")),
     ("icims", re.compile(r"/jobs/(\d+)/")),
 ]
 

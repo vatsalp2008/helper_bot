@@ -1288,6 +1288,10 @@ _GENERIC_LABEL_RE = re.compile(r"(?i)^\W*(make (a |your )?selection( here)?|(ple
                                r"|answer|response|your answer)\W*$")
 
 
+_BARE_OPTION_RE = re.compile(r"(?i)^\W*(?:yes|no|none(?: of the above)?|other|n/?a|(?:spring|summer|fall|autumn|winter)\b"
+                             r"[\w\s/]*\d{4}|\d{4}(?: or (?:later|earlier))?)\W*$")
+
+
 def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
     """Save answers to choice questions (dropdowns, radios, checkboxes) in data/answers.yaml, so the same question
     is answered the same way on later postings (Vatsal, 2026-11-15). Returns how many were added or changed."""
@@ -1301,6 +1305,11 @@ def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
     changed = 0
     for a in answers:
         if a.type not in CHOICE_TYPES or not a.value or a.key in NEVER_REMEMBERED or _GENERIC_LABEL_RE.search(a.label):
+            continue
+        if a.type == "boolean" and (len(re.findall(r"\w+", a.label)) <= 3 or _BARE_OPTION_RE.search(a.label)):
+            # a checkbox labelled only with its choice belongs to a question it doesn't name: Evolv's graduation boxes
+            # were saved as "Fall 2027" = Yes and "Spring 2027" = No, which a later availability question would have
+            # reused (2026-12-23)
             continue
         hit = next((e for e in current.answers if any(re.search(p, a.label, re.IGNORECASE)
                                                        for p in e.question_patterns)), None)

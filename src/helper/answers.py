@@ -161,6 +161,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "I, hereby declare that all the information contained in this form will be true to the best of my knowledge..."
     # (Siemens' Avature, 2026-12-20): a declaration box he ticks with every application, like the acknowledgments
     ("terms_consent", r"\bhereby (declare|certify)\b.{0,80}\binformation\b.{0,80}\b(true|accurate|correct)\b", 0.9),
+    # "I agree to isolved Talent Acquisition's Privacy Policy." (BE&K's ApplicantPro, 2026-12-23): no "the"
+    ("terms_consent", r"^\W*I\s+agree\s+to\s+[^.]{0,60}\b(privacy (policy|notice|statement)|terms of (use|service))\W*$", 0.9),
     ("terms_consent", r"\b(read and accept|accept the|acknowledge (the|that)|agree to the)\b.{0,100}\b(privacy|terms|notice|"
                       r"policy|conditions)\b|\b(privacy|data protection) (notice|policy)\b.{0,60}\b(accept|acknowledge|"
                       r"agree|consent)\b|\bconfirm\b.{0,40}\b(read|agree)\b.{0,60}\b(privacy|notice|nda|"
@@ -192,7 +194,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # family member?", "Please provide WM Employee Name and Location", "Hire Date with Waste Management" (WM, 2026-12-01)
     # "have or be willing to obtain a REAL ID, or TSA approved alternative" (WM, 2026-12-01): No, Vatsal's word
     ("real_id", r"\breal\W?id\b", 0.95),
-    ("followup_na", r"\brelationship (with|to) (the|this|your) (known )?(family member|relative|employee)\b"
+    ("followup_na", r"\bif referred\b.{0,60}\b(name|referr\w*)\b"
+                    r"|\brelationship (with|to) (the|this|your) (known )?(family member|relative|employee)\b"
                     # "please provide the employee's first and last name" under "Were you referred by an internal
                     # Xometry employee?" got his own name (2026-12-04)
                     r"|\bprovide\b.{0,30}\bemployee'?s? ((first|full|legal)\s*((&|and|/)\s*last\s*)?)?names?\b"
@@ -823,6 +826,11 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
         # "Would you require an export license under the circumstances described below?" with the countries only in
         # its description (Waymo, 2026-12-08)
         return "export_license_listed", 0.95
+    if q.type == "boolean" and q.options and len(q.options) == 1 and _ACKNOWLEDGE_ONLY_RE.fullmatch(q.options[0]) and \
+            _ACKNOWLEDGE_ONLY_RE.fullmatch(text):
+        # an optional box that only says "I have read and understand this statement." is an acknowledgment too: helper
+        # ticks those itself (Vatsal, 2026-11-28; KIPP DC's was left empty, 2026-12-23)
+        return "terms_consent", 0.9
     if q.required and q.options and len(q.options) == 1 and q.type not in ("text", "textarea") and \
             _ACKNOWLEDGE_ONLY_RE.fullmatch(q.options[0]):
         # EXL's Oracle form (2026-12-17): four required statements (restricted work locations, background and I-9
@@ -855,6 +863,8 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             # nor can a paste box: isolvedhire's "Text Resume" beside its upload took the resume, and the upload box
             # was left empty (Capstone Research, 2026-12-23). A cover letter box still gets the letter's text
             continue
+        if key == "school" and re.search(r"(?i)\b(?:employed|employment|worked|work(?:ing)? (?:at|for))\b", text):
+            continue  # "If yes, which school or team were you employed with?" isn't his school (KIPP DC, 2026-12-23)
         if key.startswith("location") and re.search(r"(?i)\bemployee'?s? name\b|\breferr", text):
             continue  # "Please provide WM Employee Name and Location (or City/State)" isn't his city (WM, 2026-12-01)
         if key in ("full_name", "first_name", "last_name", "preferred_first_name") and re.search(
@@ -1840,6 +1850,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
     if key == "followup_na":  # no relatives, referrer or past job at the company, so the box under it is N/A
         if q.options or q.type not in ("text", "textarea"):
             return Value(None, "rule: follow-up box", note="a choice under a relative or past-employer question")
+        word = re.search(r"(?i)\btype\s+[\"“']?(none|n/?a|not applicable)[\"”']?", text)
+        if word:  # "If this does not apply to you, type "None" in this field." (State of Indiana, 2026-12-23)
+            return Value(word.group(1), "rule: the word the box asks for when it doesn't apply (no referrer)")
         return Value("N/A", "rule: follow-up to no relatives or past work at the company (Vatsal, 2026-11-15)")
     if key == "if_yes_na":  # the follow-up to a question his rules answer No, which says to enter N/A
         why = "rule: the follow-up to a question answered No (Vatsal, 2026-12-01)"

@@ -2071,3 +2071,68 @@ synonyms:
       - "already approved: Dashboard Design, Data Visualization, Business Intelligence"
     approved: true
     note: Added 2026-12-23 for National Interstate Insurance's Associate Data Scientist - 2027 Graduate Development Program, R10019 ("Proficiency in data visualization tools (e.g., Tableau, Power BI) and dashboard development"). The posting's name for the approved Dashboard Design; dashboards he built in his own projects (Power BI, Tableau, React/D3.js).
+
+  - term: Data Management
+    evidence:
+      - "pnwer: Python (pandas) pipeline pulling official public data from 5 sources (U.S. Census Bureau, Statistics Canada, BLS, BEA, Bank of Canada), refreshed daily with GitHub Actions, behind data-integrity checks that block publishing if totals don't reconcile against a second independent source"
+      - "experimentiq: dbt transformation layer (staging/intermediate/marts, 12 dbt models in 3 tiers) over DuckDB and Snowflake"
+      - "ai_agent_discovery: data collection pipeline gathering info on 100+ AI agents into a searchable store with category filtering"
+      - "already approved: Information Management, Database Management, Data Governance, Data Quality"
+    approved: true
+    note: Added 2026-12-23 for The Freeman Company's 2027 TFC Summer Internship Program - Business Technology, req 94686 ("Interested in business processes, enterprise systems, and data management"). The posting's general name for the approved Information Management, Database Management and Data Quality; data he collected, validated and modeled in his own projects. No master data management (MDM) platform, data lineage or data catalog tooling is claimed; those stay gaps.
+
+  - term: Data Quality Control
+    evidence:
+      - "pnwer: data-integrity checks that block publishing if totals don't reconcile or Washington's figures don't match the Embassy of Canada's published numbers"
+      - "traffic_accident: preprocessing with leakage detection and imputation on a stratified 772,840-row sample; Folium geographic heatmap validated against WSDOT data"
+      - "already approved: Data Quality, Data Reconciliation, Data Profiling, Data Cleaning"
+    approved: true
+    note: Added 2026-12-23 for the City of Johns Creek's Geographic Information Systems (GIS) Intern ("Performing quality assurance and quality control on the building footprints data layer"). Checks on the accuracy of data in his own projects; no GIS data layers, ESRI tools or formal QA/QC program is claimed.
+
+  - term: Industry Research
+    evidence:
+      - "pnwer: conducted Washington and Idaho research across all industries (trade, tariffs, industry landscape, politics, and PNWER's existing ties), delivered as a 7-page summary and 11-page full report with 14 follow-up questions for the client"
+      - "pnwer: 360 two-page fact sheets covering 10 jurisdictions x 36 sectors/businesses"
+      - "already approved: Business Analysis, Impact Analysis, Report Writing"
+    approved: true
+    note: Added 2026-12-23 for Illinois Tool Works' Strategic Market Analyst Graduate Intern - Summer 2027, JR11645 ("Executes research projects in a broad range of B2B, B2B2C, and B2C end-markets & product categories"). Research across industries for the PNWER client; no market research, market sizing or competitive analysis work is claimed, and those stay gaps.
+
+  - term: Secondary Research
+    evidence:
+      - "pnwer: a public-data-only platform whose Python (pandas) pipeline pulls official published data (U.S. Census Bureau, Statistics Canada, BLS, BEA, Bank of Canada, Federal Register), since PNWER has no internal data, with data-integrity checks against a second independent source before publishing"
+      - "pnwer: Washington and Idaho research across all industries delivered as a 7-page summary and 11-page full report"
+      - "ai_agent_discovery: data collection pipeline gathering info on 100+ AI agents from GitHub, Hugging Face Spaces and LangChain docs"
+      - "already approved: Open Data, Data Extraction, Information Retrieval"
+    approved: true
+    note: Added 2026-12-23 for Illinois Tool Works' Strategic Market Analyst Graduate Intern - Summer 2027, JR11645 ("synthesizes secondary market data"; "assesses quality and alignment of secondary data sources"). Research built on data others published (official statistics, public repositories and docs); no primary research such as surveys or expert interviews, and no market research, is claimed.
+
+  - term: Document Parsing
+    evidence:
+      - "themanager: ingests PRDs/SRS via Gemma 4 and auto-generates kanban boards with structured user stories (an LLM parsing requirement documents into structured records)"
+      - "already approved: Document Extraction, Document Processing, Structured Outputs"
+    approved: true
+    note: Added 2026-12-23 for Silna Health's AI Deployment Analyst Intern ("Interest in applied AI, natural language processing, or document parsing"). The posting's name for the approved Document Extraction; LLM parsing of requirement documents in his own project. No OCR, PDF form-field extraction or healthcare document work is claimed; those stay gaps.
+
+  - term: Data Modelling
+    evidence:
+      - "experimentiq: dbt transformation layer of 12 dbt models in 3 tiers (staging/intermediate/marts) over DuckDB and Snowflake"
+      - "ecommerce_platform: migrated one service's database from PostgreSQL to Cosmos DB, comparing relational and non-relational data modeling within the same database-per-service architecture"
+      - "already claimable: Data Modeling (master text); already approved: Database Design, Schema Design, Data Architecture"
+    approved: true
+    note: Added 2026-12-23 for Weave's Data Engineer Intern ("Experience or coursework in database concepts and data modelling basics"). The posting's British spelling of the already-claimable Data Modeling; the dbt data models and the relational vs. non-relational modeling he did in his own projects.
+
+  - term: Data Hygiene
+    evidence:
+      - "pnwer: data-integrity checks that block publishing if totals don't reconcile or Washington's figures don't match the Embassy of Canada's published numbers; build-time data validation against a second independent source"
+      - "traffic_accident: preprocessing with leakage detection, imputation and weather bucketing on a stratified 772,840-row sample"
+      - "housing_price: preprocessing pipeline for missing values, encoding and scaling on 50,000+ property records"
+      - "already approved: Data Cleaning, Data Cleansing, Data Quality, Data Cleanup"
+    approved: true
+    note: Added 2026-12-23 for Galderma's Summer 2027 Intern, Sales Capabilities Data Analyst ("Help review, validate, and purge outdated or unnecessary data as part of data hygiene efforts"). The posting's name for the approved Data Cleaning and Data Quality; checks and cleaning in his own pipelines. No certification, sales or LMS data is claimed.
+
+  - term: Vector Search
+    evidence:
+      - "ai_agent_discovery: semantic search via LangChain, local Ollama embeddings and ChromaDB vector storage in a RAG discovery platform over 100+ indexed AI agents (embedding similarity search over a vector store)"
+      - "already approved: Vector Databases, Information Retrieval"
+    approved: true
+    note: Added 2026-12-23 for Alexion's Summer 2027 Statistical Programming Intern, R-266761 ("Familiarity with RAG, LangChain/LangGraph, and vector search"). The posting's name for the embedding-based semantic search over ChromaDB in his RAG project; no other vector database or search engine is claimed.

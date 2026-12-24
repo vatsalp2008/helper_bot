@@ -137,6 +137,10 @@ _CPT_OPT = r"(?-i:CPT|OPT)(?!-(?i:in|out)\b)"
 _VISA = (rf"(?:F-?1|STEM OPT|{_CPT_OPT}|student visas?|international students?|Curricular Practical Training"
          r"|Optional Practical Training)")
 _EXCLUSION_RES = [
+    # "not currently hiring interns for this role if they will need sponsorship at any time in the future, including
+    # Optional Practical Training (OPT) or Curricular Practical Training (CPT)" (Cincinnati Financial, 2026-12-23)
+    re.compile(rf"(?i)\bnot\s+(?:currently\s+)?(?:hiring|considering|accepting)\b[^.\n]{{0,80}}?\bsponsorship\b"
+               rf"[^.\n]{{0,60}}?\b(?:including|such as|incl\.|e\.g\.)\s[^.\n]{{0,20}}?{_VISA}"),
     # "This position is not open for Visa sponsorship or to existing Visa holders" (Daimler Truck, 2026-12-18): an F-1
     # student holds a visa, so it excludes him; no pattern read it and the run was built for auto-submit
     re.compile(r"(?i)\b(?:not open|not available|closed|(?:unable to|cannot|can't|will not|won't|do not|does not) "
@@ -165,8 +169,9 @@ _EXCLUSION_RES = [
     # Intern says "would not require visa support including H-1B, CPT/OPT/STEM" (2026-11-23)
     # "...authorized to work in the United States without sponsorship assistance (CPT, H1B, F1, L etc.)" (CME Group,
     # 2026-12-03): the statuses in parentheses right after it
-    re.compile(rf"(?i)\b(?:(?:do|does|will|would|shall)\s+not\b[^.\n]{{0,40}}?\b(?:require|need)\w*|without)\b"
-               rf"[^.\n]{{0,40}}?\b(?:sponsorship|support|assistance)\b(?:[^.\n]{{0,20}}?\b(?:including|such as|incl\.|"
+    # "...must not need sponsorship now or in the future (e.g., F1)" (Murphy Oil, 2026-12-23): "must not" too
+    re.compile(rf"(?i)\b(?:(?:do|does|will|would|shall|must|cannot|can't)\s+not\b[^.\n]{{0,40}}?\b(?:require|need)\w*|without)\b"
+               rf"[^.\n]{{0,40}}?\b(?:sponsorship|support|assistance)\b(?:[^.\n]{{0,40}}?\b(?:including|such as|incl\.|"
                rf"e\.g\.)|\s*\()[^.\n]{{0,60}}?\b{_VISA}\b"
                rf"(?![^.\n]{{0,40}}?\b(?:welcome|are eligible|is eligible|encouraged)\b)"),
     # "Individuals with temporary visas such as E, F-1, H-1, H-2, L, B, J, or TN or who need sponsorship for work
@@ -581,8 +586,12 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
     evidence = []
     # "Degree completed between May 2025 and August 2026" (General Motors, 2026-11-24)
     # "Current rising junior (grad dates between Dec 2027 - May 2029)" (Boston Scientific, 2026-12-08)
+    # "Completing their college degree or program between December 2026 and May 2027" (Freeman, 2026-12-23: read as
+    # no window, so the run got December 2027)
     grad = re.compile(r"(?i)\bgraduat\w*|\bgrad\.?\s+dates?\b|\bclass of\b|\bdegree (?:completion|conferral)"
-                      r"|\bdegrees? (?:completed|conferred|awarded|earned)\b|\b\d{4}\s+grads?\b")
+                      r"|\bdegrees? (?:completed|conferred|awarded|earned)\b|\b\d{4}\s+grads?\b"
+                      r"|\b(?:complet|finish)\w*\s+(?:their|your|his|her|a|the)?\s*(?:college\s+|university\s+)?"
+                      r"(?:degree|program|studies)\b")
     # "This internship runs full-time over the Summer (May 2027 - August 2027), with ... full-time offer upon
     # graduation" (Teleflex, 2026-12-19): an offer after graduation says nothing about when the degree ends, and the
     # internship's own dates were read as a graduation window (May 2027 instead of December 2027)

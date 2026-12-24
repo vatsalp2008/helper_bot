@@ -147,6 +147,29 @@ def test_eightfolds_profile_chooser_takes_manual_entry(browser: Any) -> None:  #
     page.close()
 
 
+def test_a_successfactors_create_alert_box_is_not_the_form(browser: Any) -> None:  # PACCAR, 2026-12-23
+    page = browser.new_page()
+    page.set_content("<h1>Pricing & Sales Analytics Intern</h1><a href='/talentcommunity/apply/1'>Apply now</a>"
+                     "<form><label for=f>Select how often (in days) to receive an alert:</label><input id=f name=frequency>"
+                     "<label for=e>Email</label><input id=e type=email name=email><button type=button>Create Alert</button></form>")
+    assert generic._form_frame(page) is None
+    page.close()
+
+
+def test_a_career_site_with_a_successfactors_apply_link_is_read_as_one(browser: Any) -> None:  # Franke, 2026-12-23
+    page = browser.new_page()
+    page.route("https://jobs.example-co.com/**", lambda r: r.fulfill(body="<h1>Information Technology Intern</h1>"
+               "<p>Join our IT team.</p><a href='/talentcommunity/apply/1468386433/?locale=en_US'>Apply now</a>"
+               "<form><label for=f>Select how often (in days) to receive an alert:</label><input id=f name=frequency>"
+               "<button type=button>Create Alert</button></form>", content_type="text/html"))
+    page.goto("https://jobs.example-co.com/job/Smyrna-IT-Intern/1468386433/")
+    scan = generic.scan_page(page)
+    assert scan.apply_url == "https://jobs.example-co.com/talentcommunity/apply/1468386433/?locale=en_US"
+    from helper.adapters import successfactors
+    assert successfactors.is_rmk_apply(scan.apply_url)
+    page.close()
+
+
 def test_a_page_that_says_the_job_closed_is_a_closed_posting(browser: Any) -> None:  # NetApp's Eightfold, 2026-12-23
     page = browser.new_page()
     page.set_content("<header>NetApp</header><main><img alt=''><p>The job you are looking for may have closed.</p>"
