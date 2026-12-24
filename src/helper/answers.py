@@ -150,6 +150,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                    r"\buse of (AI|artificial intelligence)\b.{0,40}\bmatch\w*\b|\bAI (matching|screening)\b|"
                    r"\b(consent|opt[- ]?in|agree)\b.{0,80}\b(AI|artificial intelligence)\b|"
                    r"\b(AI|artificial intelligence)\b.{0,80}\b(consent|opt[- ]?in)\b|"
+                   # "Company may use an artificial intelligence (AI) tool to support parts of the hiring process...
+                   # Optionally you may opt-out" with Opt-In / Opt-Out (Neurocrine, 2026-12-23)
+                   r"\b(AI|artificial intelligence)\b.{0,30}\btools?\b.{0,60}\bhiring process\b.{0,200}\bopt[- ]?out\b|"
                    # "Do you permit Labcorp to process your data using Artificial Intelligence (AI) tools to evaluate
                    # you...?" (Labcorp, 2026-11-17: always Yes)
                    r"\b(permit|allow)\b.{0,100}\b(AI|artificial intelligence)\b|"
@@ -168,6 +171,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                       # each with the one choice "I Acknowledge/Accept this Statement". Vatsal: helper ticks these
                       # acknowledgments itself, arbitration included ("u dont need me to do that")
                       r"|\b(arbitration|gdpr|privacy)\b.{0,40}\b(acknowledg\w*|agreement)\b"
+                      # "Accept Terms of Service", with no "the" (isolvedhire's wording, 2026-12-23)
+                      r"|\baccept\w*\s+(our\s+)?terms\s+(of\s+(service|use)|and\s+conditions)\b"
                       r"|\b(acknowledge|accept|agree to)\b.{0,60}\barbitration\b"
                       # a label that is only the notice's name, its one choice "I acknowledge receipt of the Applicant
                       # Privacy Notice." (Smartsheet, 2026-12-07)
@@ -794,6 +799,10 @@ _ACKNOWLEDGE_ONLY_RE = re.compile(
 def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
     if q.field_name in FIELD_KEYS:
         return FIELD_KEYS[q.field_name], 1.0
+    if q.type == "file" and re.search(r"(?i)(?:^|[:_.-])(?:resume|cv)(?:$|[_.-])", q.field_name or ""):
+        # an upload box named "resume" whose label is only instructions: "Use the button below to upload any files
+        # associated with your application..." (isolvedhire, Capstone Research, 2026-12-23)
+        return "resume", 0.95
     # "AI‑assisted" with a non-breaking hyphen and "<b>Just-In-Time Notice</b>" markup (Crowe, 2026-11-25)
     text = re.sub(r"[\u2010-\u2015\u2212]", "-", re.sub(r"<[^>]+>", " ", q.label))
     if q.type == "date" and re.search(r"(?i)\b(today['’]?s|the current) date\b", text):
@@ -841,6 +850,10 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
         if q.type == "file" and key not in _FILE_KEYS:  # an upload takes a document, never a zip code (Riot: ".zip")
             continue
         if key in _FILE_KEYS and q.type == "text":  # a one-line box can't take a document
+            continue
+        if key in ("resume", "transcript") and q.type == "textarea":
+            # nor can a paste box: isolvedhire's "Text Resume" beside its upload took the resume, and the upload box
+            # was left empty (Capstone Research, 2026-12-23). A cover letter box still gets the letter's text
             continue
         if key.startswith("location") and re.search(r"(?i)\bemployee'?s? name\b|\breferr", text):
             continue  # "Please provide WM Employee Name and Location (or City/State)" isn't his city (WM, 2026-12-01)
@@ -1664,6 +1677,21 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             return Value("40", "rule: a summer internship or full-time role is full time, 40 hours a week")
         return Value(None, "rule: hours per week", note="school-year hours are Vatsal's to give")
     if key == "onsite_ok":
+        # "Yes, I am local and can work out of the office" beside "I need to relocate but can work out of the office":
+        # he lives elsewhere, so the relocating yes unless the office is in his own city (Cognitiv's San Mateo office
+        # got "I am local", 2026-12-23)
+        if q.options:
+            home = (t1.address.city or "").strip().lower()
+            where = f"{q.label} {ctx.job.location if ctx.job is not None else ''}".lower()
+            in_town = bool(home) and re.search(rf"\b{re.escape(home)}\b", where) is not None
+            refusal = re.compile(r"(?i)^\s*no\b|\b(cannot|can't|unable|not able|won't|will not)\b")
+            moving = [o for o in q.options if re.search(r"(?i)\brelocat", o) and not refusal.search(o)]
+            local = [o for o in q.options if re.search(r"(?i)\b(?:i am|i'm|currently)\s+(?:local|in the area)\b", o)
+                     and not refusal.search(o)]
+            if len(moving) == 1 and len(local) == 1:
+                pick = local[0] if in_town else moving[0]
+                return Value(pick, "rule: on-site work is yes, relocating where the office isn't his city (Vatsal, "
+                                   "2026-11-15 and 2026-11-17)", confidence=0.95)
         return Value("Yes", "rule: commuting and on-site work, always yes (Vatsal, 2026-11-15)",
                      aliases=("yes", "i can", "i am willing", "i am able"))
     open_to_all = "all" in (t1.work_location_preferences or "").lower()
@@ -2139,7 +2167,14 @@ def _apply_remembered(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
         stored = _approved_answer(FormQuestion(label=a.label, field_name=a.field, type=a.type), ctx.approved)
         if not stored:
             continue
-        if a.options:
+        if a.options and a.type == "multi_select":
+            # each remembered choice on its own: "Spark; Flink; Kafka; PyTorch; SQL at scale" came back as "Spark"
+            # alone (Cognitiv, 2026-12-23)
+            picks = [match_option(part.strip(), a.options) for part in stored.split(";") if part.strip()]
+            if not picks or any(best is None or score < 0.8 for best, score in picks):
+                continue
+            stored = "; ".join(dict.fromkeys(best for best, _ in picks if best))
+        elif a.options:
             best, score = match_option(stored, a.options)
             if best is None or score < 0.8:
                 continue

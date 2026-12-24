@@ -37,6 +37,19 @@ _APPLY_RE = re.compile(r"(?i)^\s*(apply|apply now|apply (for|to) (this )?(job|po
                        r"|start (your )?application|i'?m interested)\s*$")
 _WALL_RE = re.compile(r"(?i)\b(sign in|log in|login|create (an |your )?account|register)\b")
 
+# A job-alert sign-up beside the application is never its form: isolvedhire's Refer.io box ("Sign Up For Job Alerts!":
+# name, email, ZIP, a terms box and "Send Me Jobs") was filled in place of the application, which starts with an
+# identity check (Capstone Research, 2026-12-23). Its hidden phone box also passed for the form's anchor.
+_ALERT_WIDGET_JS = r"""
+  const ALERT_BUTTON = /^(send me jobs|subscribe( now)?|sign up for (job )?alerts|get job alerts|create (a )?job alert|set up (a )?job alerts?)$/i;
+  const alertWidget = c => {
+    if (c.closest('.refer-widget, #refer-widget, #job_piper_alerts_widget')) return true;
+    const f = c.closest('form');
+    return !!f && [...f.querySelectorAll('button, input[type=submit]')]
+      .some(b => ALERT_BUTTON.test((b.innerText || b.value || '').replace(/\s+/g, ' ').trim()));
+  };
+"""
+
 # One entry per question: {key, label, type, required, options}. Each question's wrapper gets data-helper-key, so
 # dom.fill_dom_form-style filling finds it again.
 DISCOVER_JS = r"""
@@ -63,8 +76,10 @@ DISCOVER_JS = r"""
   const trap = x => ['INPUT', 'TEXTAREA'].includes(x.tagName) && x.tabIndex === -1
     && !['radio', 'checkbox', 'file'].includes((x.type || '').toLowerCase())
     && (!!x.closest('[aria-hidden=true]') || x.getBoundingClientRect().right <= 0);
+  /*ALERT_WIDGET*/
   const all = [...document.querySelectorAll(CONTROLS)].filter(c => {
     if (c.closest('header, nav, footer, [role=search], [role=navigation]')) return false;
+    if (alertWidget(c)) return false;
     if (twin(c) || trap(c)) return false;
     if (!isField(c)) {  // a radio group with real inputs, or a combobox wrapping its input, is read by those inputs
       if (c.querySelector('input, select, textarea')) return false;
@@ -253,6 +268,7 @@ DISCOVER_JS = r"""
   return out;
 }
 """
+DISCOVER_JS = DISCOVER_JS.replace("/*ALERT_WIDGET*/", _ALERT_WIDGET_JS)
 
 SUBMIT_WATCH_JS = r"""
 () => {
@@ -488,6 +504,7 @@ def sf_classic_title(url: str, title: str, company: str, text: str) -> tuple[str
     Engineering Intern (Summer 2027) (14912)" is the role with the site's words and the requisition number around it
     (Teleflex and Corbion, 2026-12-19)."""
     param = (parse_qs(urlparse(url).query).get("company") or [""])[0]
+    param = re.sub(r"(?<=[a-z]{3})P\d*$", "", param)  # "freemanP1" is Freeman's production site (2026-12-23)
     if re.fullmatch(r"[A-Za-z]{3,24}", param) and (not company or re.fullmatch(r"(?i)career\d*", company.strip())):
         company = as_spelled(param, text)
     title = re.sub(r"(?i)^\s*career opportunities\s*:\s*", "", title)
@@ -644,15 +661,27 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
 _FORM_SIZE_JS = r"""
 () => {
   const visible = el => !!(el.offsetParent || el.getClientRects().length);
+  /*ALERT_WIDGET*/
   const fields = [...document.querySelectorAll('input, select, textarea')].filter(c => {
     const t = (c.type || '').toLowerCase();
     return !['hidden', 'submit', 'button', 'reset', 'image', 'search', 'password', 'range', 'color'].includes(t)
-      && !c.closest('header, nav, footer, [role=search], [role=navigation]') && (visible(c) || t === 'file');
+      && !c.closest('header, nav, footer, [role=search], [role=navigation]') && !alertWidget(c)
+      && (visible(c) || t === 'file');
   });
   const key = fields.some(c => c.type === 'email' || c.type === 'file' || /mail|resume|cv/i.test(c.name || c.id || ''));
   return {count: fields.length, key};
 }
 """
+_FORM_SIZE_JS = _FORM_SIZE_JS.replace("/*ALERT_WIDGET*/", _ALERT_WIDGET_JS)
+
+# a frame holds the application when one of its anchors (an email, upload, written-answer or phone box) is outside any
+# job-alert sign-up: the sign-up's hidden phone box passed for the form (isolvedhire, Capstone Research, 2026-12-23)
+_ANCHORED_JS = r"""
+anchors => {
+  /*ALERT_WIDGET*/
+  return anchors.some(a => [...document.querySelectorAll(a)].some(c => !alertWidget(c)));
+}
+""".replace("/*ALERT_WIDGET*/", _ALERT_WIDGET_JS)
 
 
 def _has_form(root: Any) -> bool:
@@ -1163,6 +1192,12 @@ def residence_choice(options: list[str], state: Optional[str], country: Optional
     us = [o for o in real if _US_RESIDENCE.search(split(o)[0]) and not leaves_him_out(split(o)[1])]
     if us:
         return next((o for o in us if re.search(r"(?i)\benglish\b", o)), us[0])
+    # a list of languages alone, no places: "Deutsch", "English" (INNIO, 2026-12-23: nothing was picked and the form
+    # never opened)
+    if real and all(re.fullmatch(r"[^\W\d_]+(?:\s*\([^)]*\))?", o) for o in real):
+        english = [o for o in real if re.match(r"(?i)english\b", o)]
+        if len(english) == 1:
+            return english[0]
     if mine is None:
         return None
     named = [o for o in real if mine.search(split(o)[0]) and not split(o)[1]]
@@ -1211,13 +1246,69 @@ def jobvite_consent(page: Any, wait_ms: int = 10000) -> bool:
         return False
 
 
+def _anchored_form(page: Any, timeout_ms: int) -> Optional[Any]:
+    """common.find_form's frame, the page itself or a frame it embeds, skipping anchors inside a job-alert sign-up."""
+    deadline = time.monotonic() + timeout_ms / 1000
+    while True:
+        for frame in _frames(page):
+            try:
+                if frame.evaluate(_ANCHORED_JS, list(ANCHORS)):
+                    return frame
+            except Exception:
+                continue
+        if time.monotonic() > deadline:
+            return None
+        page.wait_for_timeout(500)
+
+
+# passed to Playwright, which runs them as JavaScript: the flag, never an inline "(?i)"
+_PROFILE_CHOOSER = re.compile(r"\bcreate your profile\b", re.IGNORECASE)
+_MANUAL_ENTRY = re.compile(r"^\s*enter information\s*$", re.IGNORECASE)
+
+
+def eightfold_manual_entry(page: Any, wait_ms: int = 3000) -> bool:
+    """Eightfold's "Create your profile with existing information" chooser after sign-in (Starbucks, 2026-12-23):
+    Vatsal chose Manual Entry ("Enter information") over "Upload your resume", and the profile form follows. True when
+    helper clicked it."""
+    try:
+        if not page.get_by_text(_PROFILE_CHOOSER).count():
+            return False
+        button = page.get_by_role("button", name=_MANUAL_ENTRY).locator("visible=true")
+        if not button.count():
+            button = page.get_by_text(_MANUAL_ENTRY).locator("visible=true")
+        if not button.count():
+            return False
+        button.first.click(timeout=5000)
+        page.wait_for_timeout(wait_ms)
+        return True
+    except Exception:
+        return False
+
+
+def _profile_form(page: Any) -> Optional[Any]:
+    """Eightfold's "Create your profile" form after Manual Entry: names, phone and location in a dialog, with none of
+    the boxes ANCHORS look for (Starbucks, 2026-12-23: helper filled 0 of 0 fields and left the site's own guesses,
+    his email's user name, in First and Last Name)."""
+    try:
+        if page.get_by_text(_PROFILE_CHOOSER).count() and page.get_by_label(
+                re.compile(r"first name", re.IGNORECASE)).locator("visible=true").count():
+            return page.main_frame
+    except Exception:
+        pass
+    return None
+
+
 def find_form(page: Any, timeout_ms: int = 15000) -> Optional[Any]:
     decline_cookies(page)
     jobvite_consent(page)
-    form = common.find_form(page, ANCHORS, timeout_ms=timeout_ms)
+    form = _anchored_form(page, timeout_ms)
+    if form is None and eightfold_manual_entry(page):
+        form = _anchored_form(page, min(timeout_ms, 5000)) or _profile_form(page)
     if form is None and _click_apply(page) is not None:
         jobvite_consent(page)  # the consent step can come after the posting's Apply button too
-        form = common.find_form(page, ANCHORS, timeout_ms=timeout_ms)
+        form = _anchored_form(page, timeout_ms)
+        if form is None and eightfold_manual_entry(page):  # the profile chooser after Apply too
+            form = _anchored_form(page, min(timeout_ms, 5000)) or _profile_form(page)
     # a banner drawn after the form covers it: Workable's cookie notice came up after the first decline, and its
     # backdrop blocked the clicks that open the dropdowns to read their choices (Thorlabs, 2026-12-08)
     decline_cookies(page)
@@ -1388,6 +1479,26 @@ def _iso_date(value: str) -> str:
         return f"{m[3]}-{int(m[1]):02d}-{int(m[2]):02d}"
     my = parse_month_year(value.replace(",", "").replace(" 1 ", " "))
     return f"{my.year:04d}-{my.month:02d}-01" if my else value
+
+
+# A page that says the posting is gone: NetApp's Eightfold site, "The job you are looking for may have closed."
+# (2026-12-23: helper left an empty window open for a day)
+_CLOSED_RE = re.compile(
+    r"(?i)\b(?:the )?(?:job|position|posting|role|opening)s?(?: posting)? you(?:'re| are) (?:looking for|trying to "
+    r"(?:view|apply (?:to|for))) (?:may have|has|is|was|have) (?:been )?(?:closed|filled|expired|removed|no longer "
+    r"available)|\b(?:this|the) (?:job|position|posting|role|opening|requisition)(?: posting)? (?:is|has been|was) "
+    r"(?:closed|filled|expired|removed|no longer (?:available|open|accepting applications))\b|\bno longer accepting "
+    r"applications\b|the page you are looking for (?:doesn.t|does not) exist")
+
+
+def posting_closed(page: Any) -> Optional[str]:
+    """The page's own words when it says the posting is gone, else None. Asked only when no form came up."""
+    try:
+        text = page.locator("body").inner_text(timeout=3000)
+    except Exception:
+        return None
+    m = _CLOSED_RE.search(" ".join((text or "").split()))
+    return f"the site says '{m.group(0)}'" if m else None
 
 
 def no_form_reason(page: Any) -> str:

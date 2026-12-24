@@ -235,6 +235,12 @@ def company_name(data: dict[str, Any], ref: WorkdayRef) -> str:
     spelled = _tenant_in_text(text, ref.tenant)
     if spelled:
         return spelled
+    # a shared hosting tenant names no employer, but the site may: talentmanagementsolution's "jonassoftwareusa" is
+    # Jonas Software, as its posting writes it (2026-12-23: read as "Talentmanagementsolution")
+    site = re.sub(r"(?i)(?:_?(?:usa|us|external|careers?|jobs))+$", "", ref.site)
+    spelled = _tenant_in_text(text, site) if site.lower() != ref.tenant.lower() else ""
+    if spelled:
+        return spelled
     return ref.tenant.upper() if re.fullmatch(r"[a-z]{2,3}", ref.tenant) else ref.tenant.replace("-", " ").title()
 
 

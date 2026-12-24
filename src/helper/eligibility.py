@@ -19,7 +19,7 @@ from typing import Literal, Optional
 
 from pydantic import Field
 
-from .ats import detect_ats, job_id_from_url, normalize_url
+from .ats import detect_ats, job_id_from_url, job_id_key, normalize_url
 from .companies import contains_word, norm_title, same_company
 from .dates import parse_month_year
 from .htmltext import plain_spaces
@@ -77,7 +77,7 @@ def find_duplicates(url: Optional[str], company: str, role_title: str, applicati
     for a in applications:
         a_ats, a_id = a.ats or detect_ats(a.job_url), a.job_id or job_id_from_url(a.job_url)
         if job_id and a_id and ats == a_ats and ats != "unknown":
-            if job_id == a_id:
+            if job_id_key(job_id) == job_id_key(a_id):
                 found.append(Duplicate(application=a, kind="exact", reason="same job id"))
             continue  # both have ids: different ids are different postings
         a_norm = normalize_url(a.job_url)

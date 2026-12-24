@@ -395,6 +395,7 @@ def rescan(paths: Paths, cfg: Config, run_id: str, scan: Optional[Any] = None) -
     job = Job.model_validate(read_json(folder / "job.json"))
     link = job.apply_url or job.url or ""
     adapter = adapter_for(link)
+    wall = False
     if adapter is ashby:
         # Ashby's form is read from its page too (Illumio, 2026-11-23: a phone box with a consent choice was read as
         # the choice alone), so a refill after a reading fix needs it read again
@@ -403,10 +404,14 @@ def rescan(paths: Paths, cfg: Config, run_id: str, scan: Optional[Any] = None) -
     elif adapter is generic:
         result = (scan or generic.scan_posting)(link)
         questions, apply_url = result.questions, result.apply_url
+        wall = bool(getattr(result, "login_wall", False))
     else:
         raise HelperError(f"--rescan is for company-site and Ashby forms; {job.ats} forms are read from the site's own "
                           "data.")
-    if not questions:
+    # a sign-in or identity step before the form: the old plan's fields weren't the application's (isolvedhire's
+    # "verify your identity" step, where the first read took the job-alert box beside it for the form; Capstone
+    # Research, 2026-12-23). It's set aside, and the fill reads the form once Vatsal is past that step.
+    if not questions and not wall:
         raise HelperError("helper couldn't read the form's questions again (the posting may have closed, or the page "
                           "turned helper's hidden browser away). The old plan stays as it was.")
     job.questions = questions

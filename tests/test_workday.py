@@ -182,6 +182,16 @@ def test_northrops_ngc_tenant_is_northrop_grumman() -> None:  # 2026-11-30: read
     assert wd.company_name({"hiringOrganization": {"name": ""}}, pae) == "Amentum"
 
 
+def test_a_hosting_tenant_takes_the_employer_from_its_site() -> None:  # 2026-12-23: read as "Talentmanagementsolution"
+    ref = wd.parse_ref("https://talentmanagementsolution.wd3.myworkdayjobs.com/jonassoftwareusa/job/Remote---USA/"
+                       "Software-Engineer---Intern_R55584")
+    data = {"hiringOrganization": {"name": "", "url": ""},
+            "jobPostingInfo": {"jobDescription": "<p>Jonas Software is a leading provider of enterprise software.</p>"}}
+    assert wd.company_name(data, ref) == "Jonas Software"  # type: ignore[arg-type]
+    # a site the posting never names leaves the tenant
+    assert wd.company_name({"hiringOrganization": {"name": ""}}, ref) == "Talentmanagementsolution"
+
+
 def test_iheartmedia_and_first_financial_tenants_name_their_brands() -> None:  # 2026-12-04
     iheart = wd.parse_ref("https://iheartmedia.wd5.myworkdayjobs.com/External_iHM/job/New-York-NY-55th-St/"
                           "Digital-Product-Management-Intern_Req39758-3")

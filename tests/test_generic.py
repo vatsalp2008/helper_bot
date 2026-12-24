@@ -124,6 +124,76 @@ def test_a_video_player_and_a_get_notified_box_are_not_an_application_form(brows
     page.close()
 
 
+def test_eightfolds_profile_chooser_takes_manual_entry(browser: Any) -> None:  # Starbucks, Vatsal 2026-12-23
+    page = browser.new_page()
+    page.set_content("""<div role=dialog><h2>Create your profile with existing information</h2>
+      <p>Choose one option to get started.</p>
+      <div><p>Resume</p><button id=up>Upload your resume</button></div><span>Or</span>
+      <div><p>Manual Entry</p><button id=manual onclick="document.body.insertAdjacentHTML('beforeend',
+        '<form><label for=fn>First Name</label><input id=fn name=firstName>'
+        + '<label for=em>Email</label><input id=em type=email name=email></form>')">Enter information</button></div>
+      </div>""")
+    assert generic.find_form(page, timeout_ms=300) is not None
+    assert page.locator("#em").count() == 1  # the manual-entry form came up, never the resume upload's chooser
+    # Starbucks' own profile form: names and a phone in a dialog, no email, phone-type or upload box
+    page.set_content("""<div role=dialog><h2>Create your profile with existing information</h2>
+      <button onclick="this.parentElement.innerHTML = '<h2>Create your profile</h2>'
+        + '<label for=f>First Name*</label><input id=f value=guess>'
+        + '<label for=l>Last Name*</label><input id=l value=guess>'
+        + '<label for=p>Phone Number</label><input id=p type=text><button>Submit</button>'">Enter information</button>
+      </div>""")
+    assert generic.find_form(page, timeout_ms=300) is not None
+    assert page.locator("#f").count() == 1
+    page.close()
+
+
+def test_a_page_that_says_the_job_closed_is_a_closed_posting(browser: Any) -> None:  # NetApp's Eightfold, 2026-12-23
+    page = browser.new_page()
+    page.set_content("<header>NetApp</header><main><img alt=''><p>The job you are looking for may have closed.</p>"
+                     "</main><footer>Powered by eightfold.ai</footer>")
+    assert generic.posting_closed(page) == "the site says 'The job you are looking for may have closed'"
+    page.set_content("<p>This position is no longer accepting applications.</p>")
+    assert generic.posting_closed(page) is not None
+    page.set_content("<h1>Software Engineer Intern</h1><p>We closed our Series B and are hiring.</p>"
+                     "<p>Apply below.</p>")
+    assert generic.posting_closed(page) is None
+    page.close()
+
+
+def test_a_job_alert_sign_up_beside_the_application_is_not_its_form(browser: Any) -> None:
+    # isolvedhire (Capstone Research, 2026-12-23): the application starts with "Apply now: How would you like to
+    # verify your identity?", and helper filled the Refer.io "Sign Up For Job Alerts!" box beside it instead
+    alert = ("<ul id=job_piper_alerts_widget><li><div id=refer-widget><div class='refer-widget refer-sidebar'>"
+             "<h3>Sign Up For Job Alerts!</h3><form id=refer-widget-form>"
+             "<input type=text name=name id=refer-name placeholder='Full name'>"
+             "<input type=text name=email id=refer-email placeholder='Email'>"
+             "<input type=text name=location id=refer-location placeholder='City, state or zip code'>"
+             "<div style=display:none><input type=tel name=phone id=refer-phone></div>"
+             "<label><input type=checkbox name=tos-accept id=refer-tos-accept aria-label='Accept Terms of Service'>"
+             " I agree to the terms of service</label><button type=button>Send Me Jobs</button>"
+             "</form></div></div></li></ul>")
+    page = browser.new_page()
+    page.set_content("<body><a href='#'>Jobs</a> <a href='#'>Login</a><h1>Software Engineer Intern</h1><p>"
+                     + "Develop algorithms for software tool automation in Python. " * 15 + "</p>"
+                     "<div id=apply_now><h2>Apply now</h2><p>How would you like to verify your identity?</p>"
+                     "<button type=button>Continue with phone</button><button type=button>Continue with email"
+                     "</button></div>" + alert
+                     + "<form id=faq_bar_form><input type=text name=searchCriteria placeholder='Search the FAQ'>"
+                     "<button type=submit>Go</button></form></body>")
+    assert generic._form_frame(page) is None and generic.find_form(page, timeout_ms=300) is None
+    scan = generic.scan_page(page)
+    assert scan.questions == [] and scan.login_wall
+    assert "sign in or create an account" in generic.no_form_reason(page)
+    # once the application shows, its own questions are read and the alert box's are left out
+    page.set_content("<body><form id=app><label>First Name <input name=first></label><label>Last Name "
+                     "<input name=last></label><label>Email <input type=email name=email></label><label>Resume "
+                     "<input type=file name=resume></label><button type=submit>Submit Application</button></form>"
+                     + alert + "</body>")
+    assert generic._form_frame(page) is not None and generic.find_form(page, timeout_ms=300) is not None
+    assert [q.label for q in generic.discover(page.main_frame)] == ["First Name", "Last Name", "Email", "Resume"]
+    page.close()
+
+
 def test_an_oracle_posting_is_read_whole(browser: Any) -> None:
     # Atlantic Health (2026-11-19): the page's JobPosting data held only the description, so "PharmD student" and the
     # work authorization rule in its qualifications never reached the eligibility check
@@ -1656,6 +1726,10 @@ def test_jobvite_residence_by_region_picks_the_one_for_his_state(browser: Any, m
     assert generic.residence_choice(["United States (except California)", "California"], "WA") == \
         "United States (except California)"
     assert generic.residence_choice(["United States (except California)", "California"], "CA") == "California"
+    # languages alone, no places (INNIO, 2026-12-23): English
+    assert generic.residence_choice(["Select your location of residence and language", "Deutsch", "English"],
+                                    "WA", "United States") == "English"
+    assert generic.residence_choice(["Deutsch", "English"], "WA", "Canada") is None  # still only for a U.S. address
     monkeypatch.setitem(generic.RESIDENCE, "state", "WA")
     monkeypatch.setitem(generic.RESIDENCE, "country", "United States")
     page = browser.new_page()
@@ -1832,6 +1906,9 @@ def test_a_classic_successfactors_posting_names_its_company_and_role() -> None: 
     # a code in the link isn't a name, and a real name stays
     assert sf_classic_title(url.replace("corbion", "C0001P"), "Data Lab Intern", "Career2", "")[1] == "Career2"
     assert sf_classic_title(url, "Data Lab Intern", "Corbion N.V.", "")[1] == "Corbion N.V."
+    # a production site's "P1" after the name (Freeman, 2026-12-23: read as "Career8")
+    url = "https://career8.successfactors.com/career?career_ns=job_listing&company=freemanP1&career_job_req_id=94685"
+    assert sf_classic_title(url, "Strategic Analytics", "Career8", "The Freeman Company is a global leader")[1] == "Freeman"
     assert paycor_employer("Careers | Atlas Oil") == "Atlas Oil"
     assert paycor_employer("AI Projects Intern") == ""
 

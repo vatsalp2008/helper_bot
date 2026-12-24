@@ -366,6 +366,11 @@ def test_privacy_notices_and_terms_are_accepted() -> None:
     assert one(q("Do you have any employment restrictions such as a non-compete?", "select", ["Yes", "No"])).kind == "unknown"
 
 
+def test_an_accept_terms_of_service_box_is_ticked() -> None:  # isolvedhire's wording, 2026-12-23
+    tos = one(q("Accept Terms of Service", "boolean", ["Accept Terms of Service"], required=False))
+    assert (tos.key, tos.kind, tos.value) == ("terms_consent", "auto", "Yes")
+
+
 def test_a_non_compete_question_follows_the_profile() -> None:
     profile = PROFILE.model_copy(deep=True)
     profile.tier2.employment_restrictions.auto_answer, profile.tier2.employment_restrictions.value = True, "No"
@@ -541,6 +546,17 @@ def test_commuting_and_on_site_questions_are_always_yes() -> None:  # Vatsal, 20
                   ["Yes, I acknowledge the work location expectations for this role.",
                    "No, I do not acknowledge the work location expectation for this role."]))
     assert (oscar.key, oscar.value) == ("onsite_ok", "Yes, I acknowledge the work location expectations for this role.")
+
+
+def test_an_office_question_that_asks_local_or_relocating_gets_relocating() -> None:  # Cognitiv, 2026-12-23
+    options = ["Yes, I am local and can work out of the office MTW.",
+               "I need to relocate but can work out of the office MTW.",
+               "No, I cannot work out of the office MTW."]
+    away = one(q("We have a hybrid culture. Are you able to work out of our San Mateo CA office Monday, Tuesday and "
+                 "Wednesday?", "select", options))
+    assert (away.key, away.value) == ("onsite_ok", "I need to relocate but can work out of the office MTW.")
+    home = one(q("Are you able to work out of our Springfield office Monday, Tuesday and Wednesday?", "select", options))
+    assert home.value == "Yes, I am local and can work out of the office MTW."
 
 
 def test_a_question_about_school_work_is_not_the_school_name() -> None:  # Shield AI, 2026-11-23
@@ -872,6 +888,38 @@ def test_remembered_written_answers_never_beat_a_rule() -> None:  # a remembered
                                                      answer="Winter '27", approved_on="2026-11-16")])
     grad = q("What is your anticipated graduation date?", "text")
     assert one(grad, approved=remembered, grad_date="December 2027").value == "December 2027"
+
+
+def test_an_upload_box_named_resume_takes_the_resume_and_a_paste_box_doesnt() -> None:  # Capstone, 2026-12-23
+    upload = q("Use the button below to upload any files associated with your application. Please only use DOC, DOCX, "
+               "TXT or PDF files 10 MB or smaller", "file", required=False, name="generic:resume")
+    paste = q("Text Resume", "textarea", required=False, name="generic:text")
+    plan = {a.field: a for a in plan_answers([paste, upload], ctx()).answers}
+    assert (plan["generic:resume"].key, plan["generic:resume"].kind) == ("resume", "file")
+    assert plan["generic:text"].kind != "file"
+    letter = one(q("Cover Letter", "textarea", required=False, name="generic:cl"))
+    assert letter.key == "cover_letter"  # a letter box still gets the letter's text
+
+
+def test_an_ai_tool_opt_out_notice_gets_opt_in() -> None:  # Neurocrine, 2026-12-23
+    label = ("Company may use an artificial intelligence (AI) tool to support parts of the hiring process, such as "
+             "reviewing applications, analyzing resumes, or assessing responses. Optionally you may opt-out to exclude "
+             "your application from (AI) tool evaluation.")
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.ai_screening_consent.value = "Yes"
+    answer = one(q(label, "select", ["Opt-In", "Opt-Out"]), profile=profile)
+    assert (answer.key, answer.value) == ("ai_consent", "Opt-In")
+
+
+def test_a_remembered_multi_select_keeps_every_choice() -> None:  # Cognitiv, 2026-12-23: only "Spark" came back
+    remembered = AnswersFile(answers=[ApprovedAnswer(id="tools", question_patterns=[r"which of these have you used"],
+                                                     answer="Spark; Flink; Kafka; PyTorch; SQL at scale",
+                                                     approved_on="2026-12-23")])
+    tools = q("Which of these have you used hands-on (internship, research or project, not just a class)?",
+              "multi_select", ["Spark", "Flink", "Kafka", "Airflow", "PyTorch", "SQL at scale", "None"])
+    assert one(tools, approved=remembered).value == "Spark; Flink; Kafka; PyTorch; SQL at scale"
+    fewer = tools.model_copy(update={"options": ["Spark", "Flink", "None"]})  # a choice this form lacks: not remembered
+    assert one(fewer, approved=remembered).source != "data/answers.yaml (remembered)"
 
 
 def test_a_sponsorship_question_that_says_visa_status_stays_a_sponsorship_question() -> None:

@@ -519,6 +519,18 @@ def test_applying_twice_to_the_same_posting_blocks() -> None:
     assert levels(by_link)["duplicate"] == "blocker" and "same link" in by_link.flags[0].message
 
 
+def test_a_workday_id_stored_in_another_form_is_the_same_posting() -> None:  # Signet, 2026-12-23
+    sent = "https://signetjewelers.wd1.myworkdayjobs.com/SignetCorporateCareers/job/Support-Center---Akron-OH/Developer-Intern_REQ_84731"
+    again = "https://signetjewelers.wd1.myworkdayjobs.com/en-US/signetcorporatecareers/job/Support-Center---Akron-OH/Developer-Intern_REQ_84731"
+    stored = dup(11, url=sent).model_copy(update={"job_id": "REQ_84731", "ats": "workday"})
+    assert levels(check_url(again, [stored]))["duplicate"] == "blocker"
+    neuro = "https://neurocrine.wd5.myworkdayjobs.com/Neurocrinecareers/job/US-CA-San-Diego/Data-Platform-Intern_R7596"
+    upper = dup(12, url=neuro).model_copy(update={"job_id": "R7596", "ats": "workday"})
+    assert levels(check_url(neuro.replace("Neurocrinecareers", "en-US/neurocrinecareers"), [upper]))["duplicate"] == "blocker"
+    other = dup(13, url=neuro).model_copy(update={"job_id": "R7599", "ats": "workday"})
+    assert "duplicate" not in levels(check_url(neuro, [other]))
+
+
 def test_a_tracked_but_unsent_posting_is_only_noted() -> None:
     e = check_url(GH, [dup(3, status="drafted", url=GH)])
     assert levels(e)["already_tracked"] == "note" and not e.blocked

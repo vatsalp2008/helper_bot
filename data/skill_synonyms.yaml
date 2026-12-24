@@ -2061,3 +2061,13 @@ synonyms:
       - "already approved: Data Cleaning, Data Cleansing, Data Wrangling, Data Transformation"
     approved: true
     note: Added 2026-12-22 for Northwell's Software Engineer Intern, Urology ("Participates in the collection and preparation of data relative to the work of the department"). Preprocessing and cleaning of datasets for his own analyses and models; no clinical or hospital data is claimed.
+
+  - term: Dashboard Development
+    evidence:
+      - "f1_analytics: interactive React.js/D3.js dashboard with race predictions, confidence intervals and driver comparisons, plus a genuine Power BI report as an additional reporting layer"
+      - "traffic_accident: built a Tableau Public dashboard translating model findings into a visual narrative for non-technical stakeholders"
+      - "pnwer: built an interactive dashboard where a user picks a sector or business and a jurisdiction on a map to see trade volume, jobs, GDP, tariff costs and an \"if USMCA ends\" scenario projection"
+      - "experimentiq: React/TypeScript dashboard (experiment builder, results, diagnostics, causal inference, SQL explorer)"
+      - "already approved: Dashboard Design, Data Visualization, Business Intelligence"
+    approved: true
+    note: Added 2026-12-23 for National Interstate Insurance's Associate Data Scientist - 2027 Graduate Development Program, R10019 ("Proficiency in data visualization tools (e.g., Tableau, Power BI) and dashboard development"). The posting's name for the approved Dashboard Design; dashboards he built in his own projects (Power BI, Tableau, React/D3.js).

@@ -345,6 +345,15 @@ def test_rescan_reads_a_company_form_again_and_hands_new_questions_to_claude(
     # a form the page no longer shows leaves everything as it was
     with pytest.raises(HelperError, match="couldn't read the form's questions again"):
         ap.rescan(paths, cfg, run_id, scan=lambda url: generic.Scan())
+    # a page that now shows a sign-in or identity step before its form sets the old plan aside: the fill reads the
+    # form once Vatsal is past that step (isolvedhire, Capstone Research, 2026-12-23)
+    monkeypatch.setattr(ap, "plan_answers", lambda qs, ctx: AnswerPlan(answers=[]))
+    monkeypatch.setattr(ap, "_needed", lambda *args: {"questions": []})
+    ap.rescan(paths, cfg, run_id, scan=lambda url: generic.Scan(login_wall=True))
+    assert Job.model_validate(read_json(folder / "job.json")).questions == []
+    assert AnswerPlan.model_validate(read_json(folder / "answers_plan.json")).answers == []
+    monkeypatch.setattr(ap, "plan_answers", lambda qs, ctx: planned)
+    monkeypatch.setattr(ap, "_needed", lambda *args: {"questions": [new[0].label]})
     # forms from a known system are read from its own data, not rescanned
     job = Job.model_validate(read_json(folder / "job.json"))
     job.url = job.apply_url = "https://job-boards.greenhouse.io/acme/jobs/1"

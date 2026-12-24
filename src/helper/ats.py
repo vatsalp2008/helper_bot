@@ -72,6 +72,14 @@ def job_id_from_url(url: Optional[str]) -> Optional[str]:
     return None
 
 
+def job_id_key(job_id: Optional[str]) -> str:
+    """A job id in one form for comparing: Workday's API gives "REQ_84731" and "R7599" where the link reads "84731"
+    and "r7599", so Signet's Developer Intern came back as new after he applied (2026-12-23). Case, separators and a
+    leading "REQ" don't count."""
+    key = re.sub(r"[^a-z0-9]", "", (job_id or "").lower())
+    return re.sub(r"^req(?=\d)", "", key)
+
+
 # Taleo's jobdetail.ftl?job=54700 and classic SuccessFactors' career?company=teleflex&career_job_req_id=14912 name the job
 # only in the query: without these keys every posting on one site read as one link (Chicago Transit's four, 2026-12-20)
 _ID_QUERY_KEYS = {"token", "gh_jid", "jobid", "job_id", "jid", "id", "req", "reqid", "requisitionid", "job",

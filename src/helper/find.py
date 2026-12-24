@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import urljoin, urlparse
 
-from .ats import clean_url, detect_ats, job_id_from_url, normalize_url
+from .ats import clean_url, detect_ats, job_id_from_url, job_id_key, normalize_url
 from .config import Paths, load_yaml
 
 # --------------------------------------------------------------------------- what counts
@@ -717,7 +717,7 @@ def _icims_key(url: str) -> str:
 def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> list[Found]:
     """Drop what he applied to or listed already (by job id or link), and repeats across sources (a feed's link wins
     over a list's)."""
-    ids = {i.lower() for i in known_ids}
+    ids = {job_id_key(i) for i in known_ids} - {""}
     paths_known = {key for key in (_path_key(u) for u in known_urls if u) if key}
     links_known = {normalize_url(u) for u in known_urls if u} | {_icims_key(u) for u in known_urls if u} - {""}
     out: dict[str, Found] = {}
@@ -726,7 +726,7 @@ def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> lis
     for f in sorted(found, key=lambda f: f.source.startswith("list")):
         # a list's link carries no id of its own, and its ".../application?embed=true" ending hid the Ashby posting
         # the feed had already found (DriveWealth, 2026-11-18): read the id from the link and compare clean links
-        key_id = (f.job_id or job_id_from_url(f.url) or "").lower()
+        key_id = job_id_key(f.job_id or job_id_from_url(f.url))
         link = normalize_url(f.url) or ""
         path = _path_key(f.url)
         icims = _icims_key(f.url)
