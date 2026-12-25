@@ -555,6 +555,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                r"(\bschool\b|\buniversity\b|\bcollege\b|\binstitution\b)", 0.85),
     ("relocate_from", r"\b(moving|relocat\w*|move) from\b|\bcity,? state,? (and )?zip\b", 0.9),
     ("relocate", r"\breloca", 0.9),
+    # "Which city do you live in now?" got "Open to all locations" as an office preference (Anyware Robotics, 2026-12-24)
+    ("current_city", r"\b(which|what) city( and state| or town)? do you (currently |now )?(live|reside)\b"
+                     r"|\bwhere do you (currently )?(live|reside)\b|\b(live|reside) in now\b", 0.9),
     # "Please provide any military service experience including branch of the military, start date, end date..." is
     # about military service, not his start date: it got "May 1, 2027" (S&T Bank, 2026-11-30). Veteran-status
     # questions keep their own rule.
@@ -824,7 +827,11 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
         # question, and "Male" over gender found no match (Dallas Mavericks' Paycor form, 2026-12-23). The input's own
         # name says what it asks
         return FIELD_KEYS[own], 0.95
-    if q.type == "file" and re.search(r"(?i)(?:^|[:_.-])(?:resume|cv)(?:$|[_.-])", q.field_name or ""):
+    if q.type == "file" and re.search(r"(?i)(?:^|[:_.\[-])cover[_-]?letter(?:$|[\]_.-])", q.field_name or ""):
+        # Gusto's "job_applicant[cover_letter]" box, labeled only "Click or drag over to replace the file", went without
+        # the letter (Anyware Robotics, 2026-12-24)
+        return "cover_letter", 0.95
+    if q.type == "file" and re.search(r"(?i)(?:^|[:_.\[-])(?:resume|cv)(?:$|[\]_.-])", q.field_name or ""):
         # an upload box named "resume" whose label is only instructions: "Use the button below to upload any files
         # associated with your application..." (isolvedhire, Capstone Research, 2026-12-23)
         return "resume", 0.95
@@ -1732,6 +1739,13 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             return Value("40", "rule: a summer internship or full-time role is full time, 40 hours a week")
         return Value(None, "rule: hours per week", note="school-year hours are Vatsal's to give")
     if key == "onsite_ok":
+        # "This internship is onsite ... 5 days a week (Mon-Fri). How many days per week can you work onsite in
+        # Fremont?" as a text box got "Yes" (Anyware Robotics, 2026-12-24): the days the question names, 5 if none
+        if not q.options and re.search(r"(?i)\bhow many days\b", q.label):
+            m = re.search(r"(?i)\b([1-7])\s*days?\s*(?:a|per|each)\s*week\b", text)
+            days = m.group(1) if m else "5"
+            return Value(days if q.type == "number" else f"{days} days a week",
+                         "rule: on-site work is yes, every day the office asks (Vatsal, 2026-11-15)")
         # "Yes, I am local and can work out of the office" beside "I need to relocate but can work out of the office":
         # he lives elsewhere, so the relocating yes unless the office is in his own city (Cognitiv's San Mateo office
         # got "I am local", 2026-12-23)
@@ -1765,6 +1779,20 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         typed = re.search(r"(?i)\btype\s+['\"“‘]?(relocating|relocate|willing to relocate)\b", text)
         if typed and not q.options and willing:
             return Value(typed.group(1).lower(), "rule: the word the form asks a relocating applicant to type")
+        # "Which city and state do you live in now? If outside the SF Bay Area, are you willing to relocate to Fremont
+        # before starting, and by when?" got "Yes" (Anyware Robotics, 2026-12-18 and 2026-12-24): where he lives, then
+        # the yes, before the start date the form gets elsewhere
+        lives = re.search(r"(?i)\b(which|what) city\b|\bwhere do you (currently )?live\b|\blive in now\b", q.label)
+        if lives and not q.options and willing and t1.address.city:
+            a = t1.address
+            place = ", ".join(p for p in (a.city, _US_STATES.get((a.state or "").upper(), a.state or "")) if p)
+            office = re.split(r"[,;|/(]", ctx.job.location or "")[0].strip() if ctx.job is not None else ""
+            if office and office.lower() == a.city.strip().lower():  # the office is in his own city: nothing to move
+                return Value(f"I live in {place}.", "profile address")
+            answer = f"I live in {place}. Yes, I'm willing to relocate{' to ' + office if office else ''} before starting"
+            start = _start_date(ctx).text if re.search(r"(?i)\bby when\b|\bwhen\b", q.label) else None
+            return Value(answer + (f", by {start}." if start else "."),
+                         "rule: where he lives (profile address), then open to relocation (profile willing_to_relocate)")
         if q.options and willing and ctx.job.location:
             places = [p.strip().lower() for p in re.split(r"[;|/]|\bor\b", ctx.job.location) if p.strip()]
             for o in q.options:
@@ -1772,6 +1800,10 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                 if len(city) > 2 and any(re.search(rf"\b{re.escape(city)}\b", p) for p in places):
                     return Value(o, "rule: the posting's own city among the offices listed (open to relocation)")
         return Value(t1.willing_to_relocate, "profile willing_to_relocate")
+    if key == "current_city":
+        a = t1.address
+        place = ", ".join(p for p in (a.city, _US_STATES.get((a.state or "").upper(), a.state or "")) if p)
+        return Value(place or None, "profile address")
     if key == "relocate_from":  # where he'd move from: home (Vatsal, 2026-11-15: "Seattle, Washington - 98105")
         a = t1.address
         state = _US_STATES.get((a.state or "").upper(), a.state or "")

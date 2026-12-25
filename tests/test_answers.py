@@ -461,6 +461,10 @@ def test_choice_answers_are_remembered_for_later_postings(repo: Path) -> None:
         box = PlannedAnswer(field="cb", label=label, type="boolean", required=False, kind="auto", value=value,
                             options=["Yes"])
         assert remember(paths, [box]) == 0, label  # a box named only by its choice (Evolv, 2026-12-23)
+    for field, value in (("sponsor", "No"), ("authorized", "Yes")):  # Anyware Robotics on Gusto, 2026-12-24
+        group = PlannedAnswer(field=field, label="Yes", type="radio", required=True, kind="auto", value=value,
+                              options=["Yes", "No"])
+        assert remember(paths, [group]) == 0  # a radio group read by its own first choice
     essay = PlannedAnswer(field="q2", label="Why us?", type="textarea", required=True, kind="auto", value="Because.")
     assert remember(paths, [essay]) == 0  # written answers are saved only when Vatsal asks
     approved = AnswersFile.model_validate(load_yaml(paths.answers))
@@ -936,6 +940,12 @@ def test_an_upload_box_named_resume_takes_the_resume_and_a_paste_box_doesnt() ->
     assert plan["generic:text"].kind != "file"
     letter = one(q("Cover Letter", "textarea", required=False, name="generic:cl"))
     assert letter.key == "cover_letter"  # a letter box still gets the letter's text
+    # Gusto labels both boxes "Click or drag over to replace the file"; their names say which is which (Anyware, 12-24)
+    gusto = [q("Click or drag over to replace the file", "file", required=False, name="generic:job_applicant[resume]"),
+             q("Click or drag over to replace the file", "file", required=False,
+               name="generic:job_applicant[cover_letter]")]
+    keys = {a.field: a.key for a in plan_answers(gusto, ctx()).answers}
+    assert keys == {"generic:job_applicant[resume]": "resume", "generic:job_applicant[cover_letter]": "cover_letter"}
 
 
 def test_an_employer_follow_up_isnt_the_school_and_a_read_box_is_ticked() -> None:  # KIPP DC, 2026-12-23
@@ -2221,6 +2231,32 @@ def test_how_you_specifically_heard_is_not_the_portfolio_link() -> None:  # Inve
     assert key_for(q(label, "text"))[0] == "how_did_you_hear"
     assert key_for(q("Portfolio website", "text"))[0] == "portfolio_url"
     assert key_for(q("Personal website or blog", "text"))[0] == "portfolio_url"
+
+
+def test_where_he_lives_and_how_many_onsite_days_get_real_answers() -> None:  # Anyware Robotics, 2026-12-18 and 12-24
+    """Both text boxes got "Yes": "Which city and state do you live in now? If outside the SF Bay Area, are you willing
+    to relocate to Fremont before starting, and by when?" and "How many days per week can you work onsite?"."""
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier1.willing_to_relocate = "Yes"
+    fremont = FIGMA.model_copy(update={"location": "Fremont, CA"})
+    where = one(q("Which city and state do you live in now? If outside the SF Bay Area, are you willing to relocate to "
+                  "Fremont before starting, and by when?", "text"), profile=profile, job=fremont, season="spring")
+    assert where.value.startswith(f"I live in {profile.tier1.address.city}, ")
+    assert "Yes, I'm willing to relocate to Fremont before starting, by " in where.value and where.value.endswith(".")
+    assert "\u2014" not in where.value and "\u2013" not in where.value
+    home = FIGMA.model_copy(update={"location": f"{profile.tier1.address.city}, ST"})
+    in_town = one(q("Which city and state do you live in now? If outside the area, are you willing to relocate?",
+                    "text"), profile=profile, job=home)
+    assert in_town.value == f"I live in {profile.tier1.address.city}, {profile.tier1.address.state}."
+    # a plain residence question is his city, never an office preference ("Open to all locations")
+    assert one(q("Which city do you live in now?", "text"), profile=profile, job=fremont).value == \
+        f"{profile.tier1.address.city}, {profile.tier1.address.state}"
+    assert key_for(q("Which city would you like to work in?", "text"))[0] == "work_location"
+    days = one(q("This internship is onsite at our Fremont, CA office 5 days a week (Mon\u2013Fri). How many days per "
+                 "week can you work onsite in Fremont?", "text"), profile=profile, job=fremont)
+    assert days.value == "5 days a week"
+    assert one(q("How many days per week can you work onsite?", "number"), job=fremont).value == "5"
+    assert one(q("Are you able to work onsite?", "select", ["Yes", "No"]), job=fremont).value == "Yes"
 
 
 def test_a_box_that_says_type_relocating_gets_that_word() -> None:  # Anthropic, 2026-12-18: it got "Yes"

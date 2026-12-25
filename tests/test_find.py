@@ -306,6 +306,9 @@ def test_a_placeholder_company_on_the_page_keeps_the_lists_name() -> None:  # Le
     assert real_company("UNAVAILABLE", "Lettuce Entertain You") == "Lettuce Entertain You"
     assert real_company("Unknown", "UKG") == "UKG"
     assert real_company("Lettuce Entertain You Restaurants", "Lettuce Entertain You") == "Lettuce Entertain You Restaurants"
+    assert real_company("Kp", "Kaiser Permanente") == "Kaiser Permanente"  # kp.taleo.net, 2026-12-24
+    assert real_company("IBM", "IBM") == "IBM"
+    assert real_company("Pega", "Pegasystems") == "Pega"
 
 
 # --------------------------------------------------------------------------- more lists, and feeds remembered (2026-12-17)

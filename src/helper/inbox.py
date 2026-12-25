@@ -118,6 +118,10 @@ _GENERIC = {"also", "match", "current", "box", "block", "scale", "square", "targ
             "forward", "point"}  # "move forward", "at some point" in rejections named Forward and Point72 (2026-12-16)
 _PLATFORMS = {"workday", "myworkday", "linkedin", "greenhouse", "lever", "ashby", "icims", "indeed", "glassdoor",
               "handshake", "simplify", "hackerrank", "codesignal", "oracle", "google"}
+# Everyday words a company's initials may spell, which would match any email that uses the word
+_COMMON_WORDS = {"the", "and", "for", "you", "our", "all", "new", "can", "not", "are", "was", "job", "its", "his", "her",
+                 "one", "now", "way", "may", "get", "see", "use", "any", "who", "how", "why", "per", "via", "has", "had",
+                 "did", "ask", "top", "day", "team", "role", "work", "next", "time", "care", "best"}
 _SUFFIXES = {"inc", "incorporated", "llc", "ltd", "limited", "corp", "corporation", "co", "company", "plc", "lp", "llp",
              "the", "group", "holdings", "usa", "us", "na"}
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -294,6 +298,11 @@ def company_keys(name: str) -> list[str]:
             keys.append(one)
         if len(words) > 1 and len(words[0]) >= 5 and words[0] not in _GENERIC | _PLATFORMS:
             keys.append(words[0])
+    if len(names) == 1:  # its initials: "fhlb@myworkday.com" and "FHLB Dallas" for Federal Home Loan Bank of Dallas
+        head = [w for w in key.split(" of ")[0].split() if w not in ("and", "the", "for")]  # (2026-12-24)
+        acronym = "".join(w[0] for w in head)
+        if 3 <= len(head) <= 5 and acronym not in _GENERIC | _PLATFORMS | _COMMON_WORDS:
+            keys.append(acronym)
     return list(dict.fromkeys(keys))
 
 

@@ -751,9 +751,12 @@ def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> lis
 def real_company(page: Optional[str], listed: str) -> str:
     """The page's company, unless it gave only a placeholder: then the list's name stays (UKG's "Unknown",
     2026-11-20; iCIMS's "UNAVAILABLE" for Lettuce Entertain You, 2026-12-01)."""
-    if page and page.strip().lower() not in ("unknown", "?", "unavailable", "not available", "n/a"):
-        return page
-    return listed
+    if not page or page.strip().lower() in ("unknown", "?", "unavailable", "not available", "n/a"):
+        return listed
+    words = re.findall(r"[A-Za-z]+", listed or "")
+    if len(words) > 1 and re.sub(r"[^a-z]", "", page.lower()) == "".join(w[0] for w in words).lower():
+        return listed  # a site host's initials: Taleo's kp.taleo.net read as "Kp" for Kaiser Permanente (2026-12-24)
+    return page
 
 
 def real_title(page: Optional[str], listed: str) -> str:

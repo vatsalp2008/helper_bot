@@ -245,6 +245,13 @@ def test_company_names_match_without_inc_or_punctuation() -> None:
         "midwest physicians administrative services dba duly health and care", "midwest", "duly health and care"]
     assert inbox.company_keys("Acme Inc. d/b/a Roadrunner Supply") == ["acme d b a roadrunner supply",
                                                                        "roadrunner supply", "roadrunner"]
+    # 2026-12-24: "FHLB Dallas" from fhlb@myworkday.com is Federal Home Loan Bank of Dallas, not the Dallas Mavericks
+    assert "fhlb" in inbox.company_keys("Federal Home Loan Bank of Dallas")
+    banks = {key: ["row"] for name in ("Federal Home Loan Bank of Dallas", "Dallas Mavericks")
+             for key in inbox.company_keys(name)}
+    assert "fhlb" in inbox.companies_in("Thanks again for your interest in FHLB Dallas.", banks, {"myworkday", "fhlb"})
+    assert inbox.company_keys("Electronic Arts") == ["electronic arts", "electronic"]  # two words: no initials
+    assert "and" not in inbox.company_keys("American Network Development")  # initials that spell an everyday word
 
 
 def test_a_trade_name_a_short_name_and_a_job_site_hiring_for_itself_find_their_applications(repo: Path) -> None:

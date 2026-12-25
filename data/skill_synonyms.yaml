@@ -2235,3 +2235,27 @@ synonyms:
       - "already approved: Data Quality, Data Reconciliation, Data Quality Control"
     approved: true
     note: Added 2026-12-24 for Guardant Health's Performance Analytics Intern, R-101707 ("Basic SQL skills and an introductory understanding of databases, including tables, joins, and data validation"; "Use SQL and database tools to retrieve, validate, and organize data"). The posting's name for the automated checks that block publishing when PNWER's figures don't reconcile; no data validation tool or framework (Great Expectations and the like) is claimed.
+
+  - term: AI Ethics
+    evidence:
+      - "forum: transparency architecture (audit trails, documented biases, confidence intervals, an append-only deviation log) and a binding input and output refusal layer (no persuasive messaging, no live-election forecasts within 60 days)"
+      - "swarm: AI agents behind human review gates, a user-as-principal legal posture with a permanent deny-list, PII redaction and default-deny compliance architecture"
+      - "traffic_accident: SHAP explainability on the severity classifier, with a Tableau dashboard explaining model findings to non-technical stakeholders"
+      - "master list Standout Qualities: Ethical awareness"
+      - "already approved: Responsible AI, AI Governance, Explainable AI"
+    approved: true
+    note: Added 2026-12-24 for Kaiser Permanente's Data Analytics-Bachelors-Intern, job 1468655 ("Exposure to healthcare analytics, AI ethics, or automation technologies"). The posting's name for the approved Responsible AI; no ethics coursework, bias audit of a deployed model or formal review board work is claimed.
+
+  - term: Microsoft SQL Server
+    evidence:
+      - "skills: SQL Server (Databases & Data Warehousing), confirmed as a genuine hands-on skill (Vatsal, 2026-12-23)"
+      - "SQL and relational database work in experimentiq (PostgreSQL composite index, ~800ms to ~40ms) and kalini_ml (Pandas and SQL data pipeline)"
+    approved: true
+    note: Added 2026-12-24 for Pega's Cloud Engineering Intern, job 24272 ("Familiarity with SQL and relational databases, such as PostgreSQL, MySQL, Oracle, or Microsoft SQL Server"). The posting's full product name for SQL Server, which the master Skills section lists without a project tie; no T-SQL, stored procedures or SQL Server DBA work is claimed, and Oracle stays a gap.
+
+  - term: Microsoft 365
+    evidence:
+      - "skills: Microsoft Office: Word, PowerPoint, Outlook, Excel (Productivity & Office), confirmed hands-on skills (Vatsal, 2026-12-23)"
+      - "already approved: Microsoft Excel, Microsoft Outlook, Spreadsheets"
+    approved: true
+    note: Added 2026-12-24 for Airborne Maintenance and Engineering Services' Software Engineering Intern - Airborne ILN, SOFTW005199 ("Working knowledge of Microsoft 365 applications (Excel, Word, Outlook, Teams)"). Microsoft's current name for the Office apps the master Skills section lists (Word, PowerPoint, Outlook, Excel); Microsoft Teams is not in the master list and stays a gap.

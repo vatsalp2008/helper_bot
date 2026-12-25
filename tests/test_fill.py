@@ -300,6 +300,40 @@ def test_replan_uses_todays_rules_and_keeps_claudes_answers(repo: Path, monkeypa
     assert ap.replan(paths, cfg, run_id) == []
 
 
+def test_replan_of_a_form_read_in_the_window_uses_the_plan_s_questions(repo: Path,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """Anyware Robotics on Gusto, 2026-12-24: the form was read in the window (the hidden browser met a robot check), so
+    job.json had no questions and the refill after the cover-letter fix said "no answers changed"."""
+    import helper.apply as ap
+    from helper.answers import AnswerPlan, PlannedAnswer
+    from helper.runs import read_json
+
+    paths = Paths(repo)
+    cfg = load_config(paths)
+    run_id = "20261224-000000-mock"
+    folder = paths.runs / run_id
+    folder.mkdir(parents=True)
+    write_json(folder / "job.json", Job(url="https://jobs.mockgusto.com/postings/x", company="Mock", role_title="Intern",
+                                        description_text="x", source="page", fetched_at="now").model_dump(mode="json"))
+    letter = PlannedAnswer(field="generic:job_applicant[cover_letter]", label="Click or drag over to replace the file",
+                           type="file", required=False, kind="skip", value="", confidence=1.0, source="")
+    write_json(folder / "answers_plan.json", AnswerPlan(answers=[letter]).model_dump(mode="json"))
+    seen: list[Any] = []
+
+    def plan(qs: Any, ctx: Any) -> Any:
+        seen.extend(qs)
+        return AnswerPlan(answers=[letter.model_copy(update={"kind": "file", "value": "VatsalPatel_CoverLetter.pdf",
+                                                             "source": "the cover letter PDF"})])
+
+    monkeypatch.setattr(ap, "_context", lambda *args: None)
+    monkeypatch.setattr(ap, "plan_answers", plan)
+    changes = ap.replan(paths, cfg, run_id)
+    assert [(q.field_name, q.type, q.label) for q in seen] == [
+        ("generic:job_applicant[cover_letter]", "file", "Click or drag over to replace the file")]
+    assert len(changes) == 1 and changes[0].startswith("Click or drag over to replace the file")
+    assert AnswerPlan.model_validate(read_json(folder / "answers_plan.json")).answers[0].kind == "file"
+
+
 def test_rescan_reads_a_company_form_again_and_hands_new_questions_to_claude(
         repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """apexanalytix on Rippling, 2026-11-18: the first read missed the form's dropdowns and rating questions, so a

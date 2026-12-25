@@ -35,6 +35,28 @@ _KNOWN = re.compile(
 # "Apply for requisition" (Spectrum Brands, 2026-12-20)
 _APPLY_RE = re.compile(r"(?i)^\s*(apply|apply now|apply (for|to) (this )?(job|position|role|requisition)|apply here"
                        r"|start (your )?application|i'?m interested)\s*$")
+# Gusto's button names the role: "Apply for Robotics Infrastructure Software Intern" (Anyware Robotics, 2026-12-24:
+# not taken for Apply, so the fill found no form). Counts only when the rest is the page's own heading.
+_APPLY_FOR_RE = re.compile(r"(?i)^\s*apply (?:for|to)(?: the)?\s+(.+?)\s*$")
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.sub(r"[^\w&+#/]+", " ", text or "").lower().split())
+
+
+def _is_apply(text: str, headings: list[str]) -> bool:
+    """A button's whole text is an Apply: the usual wordings, or "Apply for <the posting's heading>". A heading counts
+    line by line (Gusto's H1 holds the company, the title, the location and a link on separate lines), and the page
+    title counts before " at <company>" or a separator."""
+    if _APPLY_RE.match(text or ""):
+        return True
+    m = _APPLY_FOR_RE.match(text or "")
+    if not m:
+        return False
+    names = {_plain(part) for h in headings for line in (h or "").splitlines()
+             for part in [line, *re.split(r"\s+(?:at|\||-|\u2013|\u2014)\s+", line)[:1]]}
+    names.discard("")
+    return _plain(m.group(1)) in names
 _WALL_RE = re.compile(r"(?i)\b(sign in|log in|login|create (an |your )?account|register)\b")
 
 # A job-alert sign-up beside the application is never its form: isolvedhire's Refer.io box ("Sign Up For Job Alerts!":
@@ -123,6 +145,19 @@ DISCOVER_JS = r"""
     if (named) { labelEl = document.getElementById(ids[ids.length - 1]); return named; }
     return (g.getAttribute('aria-label') || '').trim();
   };
+  // Rails' collection radios: the question's <label for="x_selected_option_uuids"> names no element, and each radio's
+  // id is that id plus "_<option>" (Gusto, Anyware Robotics, 2026-12-24: the sponsorship and work-authorization
+  // questions both read as "Yes", their first option, and "No" couldn't be picked)
+  const prefixLabel = members => {
+    const ids = members.map(m => m.id || '');
+    if (!ids.every(Boolean)) return '';
+    for (const l of document.querySelectorAll('label[for]')) {
+      const f = l.getAttribute('for');
+      if (!f || document.getElementById(f)) continue;
+      if (ids.every(id => id.startsWith(f + '_') || id.startsWith(f + '-'))) { labelEl = l; return text(l); }
+    }
+    return '';
+  };
   const labelledBy = c => {
     const ids = (c.getAttribute('aria-labelledby') || '').split(/\s+/).filter(id => id && id !== c.id);
     const named = ids.map(id => text(document.getElementById(id))).join(' ').trim();
@@ -140,6 +175,8 @@ DISCOVER_JS = r"""
     }
     const group = members ? groupName(members) : '';
     if (group) return group;
+    const pre = members ? prefixLabel(members) : '';
+    if (pre) return pre;
     const by = c.getAttribute('aria-labelledby');
     if (by) {
       const ids = by.split(/\s+/).filter(id => id !== c.id);
@@ -160,6 +197,13 @@ DISCOVER_JS = r"""
       const inside = [...w.querySelectorAll(CONTROLS)].filter(x => !skipType((x.type || '').toLowerCase()) && !twin(x));
       if (inside.some(x => !members.includes(x) && !members.some(m => x.contains(m) || m.contains(x)))) break;
       best = w;
+    }
+    if (best && members.length > 1 && !members.every(m => best.contains(m))) {
+      // Gusto's choices share their box with the question's "Add note (optional)" box, so the widest clean ancestor
+      // held only "Yes" and "No" was out of reach (Anyware Robotics, 2026-12-24): the box around every choice
+      let up = members[0].parentElement;
+      while (up && up !== document.body && !members.every(m => up.contains(m))) up = up.parentElement;
+      if (up && up !== document.body) best = up;
     }
     if (best) return best;
     // no wrapper of its own (fields side by side in one parent): a single field is tagged itself, so tagging the
@@ -643,8 +687,9 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
     company = shout_to_title(company)  # "MEYER DISTRIBUTING" on Paylocity (2026-11-30)
     if not title.strip() or " ".join(title.split()).lower() == " ".join(company.split()).lower():
         title = labelled_title(data["text"]) or title  # Avature's h1 is the employer (Synopsys, 2026-12-14)
-    if re.fullmatch(r"(?i)\s*job\s+(?:description|details)\s*", title):
-        # Taleo's heading is "Job Description"; the role follows it: "Job Description - <role> (260007U1)" (MassDOT)
+    if re.fullmatch(r"(?i)\s*job\s+(?:description|details)\s*", title) or host.endswith("taleo.net"):
+        # Taleo's heading is "Job Description"; the role follows it: "Job Description - <role> (260007U1)" (MassDOT).
+        # Some Taleo pages lead with the "My Account" box instead (Kaiser Permanente, 2026-12-24)
         m = re.search(r"(?im)^[ \t]*job[ \t]+description[ \t]+-[ \t]+(\S[^\n]*?)[ \t]+\(\w+\)[ \t]*$", data["text"])
         title = m.group(1) if m else title
     text = data["text"].strip()
@@ -865,10 +910,14 @@ def _click_apply(page: Any, new_tab: bool = False) -> Optional[Any]:
     """Follow the page's Apply link or button (reading only: nothing is typed) and return the page to read next.
     With new_tab, a link that opens a new tab is clicked the way a person would (job boards often only allow that)
     and the new tab is returned."""
+    try:
+        headings = page.locator("h1, h2").all_inner_texts()[:20] + [page.title()]
+    except Exception:
+        headings = []
     # Paycor Recruiting's "Apply for this job" is a div that submits a hidden form (Atlas Oil, 2026-12-19)
     for el in page.locator("a, button, [role=button], div.gnewtonApplyBtn").all()[:400]:
         try:
-            if not el.is_visible() or not _APPLY_RE.match(el.inner_text(timeout=500) or ""):
+            if not el.is_visible() or not _is_apply(el.inner_text(timeout=500) or "", headings):
                 continue
             href = el.get_attribute("href")
             if new_tab and href and (el.get_attribute("target") or "").lower() == "_blank":

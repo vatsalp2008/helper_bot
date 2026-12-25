@@ -197,7 +197,8 @@ ignore: ["R&D", "Q&A", "C-suite", "C-level", "go-to-market", "A/B", "R squared",
          "tailwinds",  # Regal Rexnord's "secular demand tailwinds" isn't Tailwind CSS (2026-12-17)
          # PNWER's "Experience Expo" (Northeastern's program) isn't the Expo framework, and "C$5M" (Canadian dollars)
          # isn't the C language: both landed in PNWER's allowed tech (2026-12-23)
-         "Experience Expo", "C$", "B.C."]  # and "B.C." (British Columbia)
+         "Experience Expo", "C$", "B.C.",  # and "B.C." (British Columbia)
+         "Hong Kong"]  # Pega's footer lists its Hong Kong office: not the Kong API gateway (2026-12-24)
 
 implies:
   Supabase: [PostgreSQL]  # Supabase's database is PostgreSQL

@@ -27,7 +27,7 @@ from .browser import browser_session, captcha_visible, checkbox_captcha, make_pa
 from . import mailcodes
 from .config import Paths, env_value, load_yaml
 from .errors import HelperError, NeedsUser, WaitingForClaude, problems, window_closed
-from .models import AnswersFile, Config, Job, Profile, RunState
+from .models import AnswersFile, Config, FormQuestion, Job, Profile, RunState
 from .runs import load_state, read_json, rel, run_dir, save_state, set_step, write_json
 from .validate import RunOptions, load_context
 
@@ -345,10 +345,19 @@ def replan(paths: Paths, cfg: Config, run_id: str) -> list[str]:
     Claude. Returns the changes, one line each."""
     folder = run_dir(paths, run_id)
     job = Job.model_validate(read_json(folder / "job.json"))
-    if not job.questions or not (folder / PLAN).is_file():
+    if not (folder / PLAN).is_file():
         return []
     old = {a.field: a for a in AnswerPlan.model_validate(read_json(folder / PLAN)).answers}
-    new = plan_answers(job.questions, _context(paths, cfg, run_id, job))
+    # a form read in the window has no questions in job.json, only in its plan: Gusto's (behind a robot check for the
+    # hidden browser) kept skipping the cover letter after its rule was fixed, and the refill said "no answers changed"
+    # (Anyware Robotics, 2026-12-24)
+    questions = job.questions or [FormQuestion(label=a.label, field_name=a.field, type=a.type, options=a.options,
+                                               required=a.required, description=a.description, section=a.section,
+                                               max_length=a.max_length)
+                                  for a in old.values()]
+    if not questions:
+        return []
+    new = plan_answers(questions, _context(paths, cfg, run_id, job))
     changes: list[str] = []
     for i, a in enumerate(new.answers):
         before = old.get(a.field)
@@ -1328,6 +1337,11 @@ def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
             # "Do you live within a commutable distance (50 miles or less) from the required location?" is true for one
             # posting's office, not the next: a "No" saved from Tactile's Minneapolis form would answer a Seattle one
             # (2026-12-23)
+            continue
+        bare = " ".join(re.findall(r"\w+", a.label.lower()))
+        if bare and bare in {" ".join(re.findall(r"\w+", o.lower())) for o in a.options}:
+            # a radio group read by its own first choice: Gusto's sponsorship and work-authorization questions both
+            # came out as "Yes" and were saved as the question "Yes", one over the other (Anyware Robotics, 2026-12-24)
             continue
         if a.type == "boolean" and (len(re.findall(r"\w+", a.label)) <= 3 or _BARE_OPTION_RE.search(a.label)):
             # a checkbox labelled only with its choice belongs to a question it doesn't name: Evolv's graduation boxes

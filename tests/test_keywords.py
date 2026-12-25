@@ -120,6 +120,16 @@ def test_demand_tailwinds_are_no_css_framework(setup) -> None:  # type: ignore[n
     assert tailwind is not None and tailwind.count == 1
 
 
+def test_hong_kong_is_no_api_gateway(setup) -> None:  # type: ignore[no-untyped-def]
+    # Pega (2026-12-24): the footer's "Hong Kong" office listed the Kong API gateway as a keyword on four postings
+    master, vocab, sets = setup
+    footer = "Offices\n- Cambridge, London, Sydney, Hong Kong and Bangalore.\n"
+    assert extract_keywords(footer, master, vocab, sets, TechFamiliesFile()).term("Kong") is None
+    kw = extract_keywords(footer + "Requirements\n- Route APIs through Kong", master, vocab, sets, TechFamiliesFile())
+    kong = kw.term("Kong")
+    assert kong is not None and kong.count == 1
+
+
 def test_shapes_is_no_shap(setup) -> None:  # type: ignore[no-untyped-def]
     # Moderna (2026-11-23): "science that shapes the future of medicine" read as SHAP, a keyword no resume could sort
     master, vocab, sets = setup

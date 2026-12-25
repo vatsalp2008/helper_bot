@@ -1269,6 +1269,16 @@ def test_an_avature_page_whose_heading_is_the_employer_reads_the_job_title_line(
     title, _, _ = generic.read_posting(page)
     assert title == "IT Application Business Analyst Developer Intern Summer 2027"
     page.close()
+    # Kaiser Permanente's Taleo page leads with its "My Account" box (2026-12-24)
+    kp = ('<html><head><title>Job Description</title></head><body><h1>My Account</h1><main>'
+          '<div>Welcome. You are not signed in.</div><div>Job Description - Data Analytics-Bachelors-Intern (1468655)</div>'
+          + "<p>The analytics team builds NLP models for care navigation.</p>" * 6 + "</main></body></html>")
+    page = browser.new_page()
+    page.route("https://kp.taleo.net/**", lambda route: route.fulfill(status=200, content_type="text/html", body=kp))
+    page.goto("https://kp.taleo.net/careersection/external/jobdetail.ftl?job=1468655")
+    title, _, _ = generic.read_posting(page)
+    assert title == "Data Analytics-Bachelors-Intern"
+    page.close()
 
 
 def test_a_career_site_host_names_the_employer_without_the_sites_own_words() -> None:  # Crocs on SuccessFactors
@@ -1632,6 +1642,41 @@ def test_rippling_radios_are_named_by_their_options_and_picked(browser: Any, tmp
     page.close()
 
 
+def test_gusto_radio_questions_are_named_by_the_label_whose_for_prefixes_their_ids(browser: Any, tmp_path: Path) -> None:
+    """Gusto's custom questions (Rails collection radios): the question's <label for="..._selected_option_uuids">
+    names no element, and each radio's id adds "_<uuid>". Both questions read as "Yes", their first option, and "No"
+    couldn't be picked on the sponsorship one (Anyware Robotics, 2026-12-24)."""
+    from helper.answers import PlannedAnswer
+
+    def question(n: int, words: str) -> str:
+        base = f"ja_answers_{n}_selected_option_uuids"
+        name = f"job_applicant[answers][{n}][selected_option_uuids][]"
+        return (f'<div><input type="hidden" name="job_applicant[answers][{n}][question_type]" value="single_choice">'
+                f'<label for="{base}">{words}</label><div class="mt-1"><input type="hidden" name="{name}" value="">'
+                f'<label for="{base}_a1"><input name="{name}" required type="radio" value="a1" id="{base}_a1"> '
+                f'<span>Yes</span></label>'
+                f'<label for="{base}_b2"><input name="{name}" required type="radio" value="b2" id="{base}_b2"> '
+                f'<span>No</span></label>'
+                f'<input placeholder="Add note (optional)" type="text" name="job_applicant[answers][{n}][text]" '
+                f'id="ja_answers_{n}_text"></div></div>')
+
+    page = browser.new_page()
+    page.set_content("<form>" + question(0, "Do you now or will you in the future require visa sponsorship to work in "
+                                            "the United States?")
+                     + question(1, "Are you currently authorized to work in the United States?") + "</form>")
+    radios = [q for q in generic.discover(page) if q.type == "radio"]
+    assert [q.label for q in radios] == ["Do you now or will you in the future require visa sponsorship to work in the "
+                                         "United States?", "Are you currently authorized to work in the United States?"]
+    assert all(q.options == ["Yes", "No"] for q in radios)
+    sponsor = PlannedAnswer(field=radios[0].field_name, label=radios[0].label, type="radio", required=True,
+                            kind="auto", value="No", confidence=1.0, source="rule")
+    (result,) = generic.fill_form(page, [sponsor], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert result.ok, result.detail
+    assert page.evaluate("() => document.getElementById('ja_answers_0_selected_option_uuids_b2').checked")
+    assert not page.evaluate("() => document.getElementById('ja_answers_1_selected_option_uuids_b2').checked")
+    page.close()
+
+
 def test_an_eightfold_country_code_combobox_is_a_dropdown(browser: Any) -> None:
     """Eightfold's "Country code" is an input role=combobox that names only the list it controls (no aria-haspopup),
     and the list is drawn on a click: helper typed the country into it as text and the phone number was rejected
@@ -1850,6 +1895,41 @@ def test_a_breezy_link_to_its_form_reads_the_posting_and_skips_the_honeypot(brow
     title, _, _ = generic.read_posting(page)
     assert title == "Data Engineer I"
     assert all("hp_7f2b" not in q.field_name and "trap2" not in q.field_name for q in generic.discover(page))
+    page.close()
+
+
+def test_an_apply_button_that_names_the_posting_s_own_title_is_followed(browser: Any) -> None:
+    # Anyware Robotics on jobs.gusto.com (2026-12-24): the button said "Apply for Robotics Infrastructure Software
+    # Intern", wasn't taken for Apply, and the fill found no form. "Apply for <something else>" stays unclicked.
+    posting = ('<html><head><title>Careers</title></head><body><h1><div>MOCK ROBOTICS</div>'
+               '<div>Robotics Infrastructure Software  Intern</div><div>Fremont, CA · Intern</div>'
+               '<a href="https://mock.example">Company website</a></h1>'
+               '<a href="/alerts">Apply for job alerts</a>'
+               '<a href="/postings/mock-intern/apply">Apply for Robotics Infrastructure Software Intern</a>'
+               + "<p>Own one scoped infrastructure project for the robot fleet in Python and C++.</p>" * 8
+               + '</body></html>')
+    form = ('<html><body><h1>Robotics Infrastructure Software Intern</h1><form>'
+            '<div><label for="fn">First name</label><input id="fn" name="first_name"></div>'
+            '<div><label for="em">Email</label><input id="em" name="email" type="email"></div>'
+            '<div><label for="cv">Resume</label><input id="cv" type="file"></div>'
+            '<button type="submit">Submit application</button></form></body></html>')
+    alerts = '<html><body><form><label for="a">Email for alerts</label><input id="a" type="email"></form></body></html>'
+
+    def serve(route: Any) -> None:
+        url = route.request.url
+        body = form if url.endswith("/apply") else alerts if url.endswith("/alerts") else posting
+        route.fulfill(status=200, content_type="text/html", body=body)
+
+    page = browser.new_page()
+    page.route("https://jobs.mockgusto.com/**", serve)
+    page.goto("https://jobs.mockgusto.com/postings/mock-intern")
+    assert generic.find_form(page, timeout_ms=1000) is not None
+    assert page.url == "https://jobs.mockgusto.com/postings/mock-intern/apply"
+    assert generic._is_apply("Apply for Robotics Infrastructure Software Intern", ["Robotics Infrastructure Software Intern"])
+    assert not generic._is_apply("Apply for job alerts", ["Robotics Infrastructure Software Intern"])
+    assert not generic._is_apply("Apply for Robotics Infrastructure Software Intern", [])
+    assert generic._is_apply("Apply for Data Analyst Intern", ["Data Analyst Intern at Mock Credit Union"])  # page title
+    assert not generic._is_apply("Apply for Mock Credit Union", ["Data Analyst Intern at Mock Credit Union"])
     page.close()
 
 
