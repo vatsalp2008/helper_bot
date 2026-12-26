@@ -128,7 +128,15 @@ def _answers(paths: Paths, run_id: str, ids: dict[str, int], **extra: Any) -> No
     ]})
 
 
-def test_changes_wait_for_vatsal_then_reach_the_tracker_and_the_list(repo: Path) -> None:
+def test_changes_wait_for_vatsal_then_reach_the_tracker_and_the_list(repo: Path, monkeypatch: Any) -> None:
+    # the list shows to-dos from the last 30 days, and these emails are from Nov 2026: "today" is the day the test was
+    # written, so the calendar can't empty the list (it did on 2026-12-26)
+    class _Nov27(date):
+        @classmethod
+        def today(cls) -> date:
+            return date(2026, 11, 27)
+
+    monkeypatch.setattr(inbox, "date", _Nov27)
     paths, cfg, ids = _setup(repo)
     cfg = cfg.model_copy(update={"inbox_review": "before_apply"})  # config.yaml says auto (Vatsal, 2026-11-27)
     run_id = _start(paths, cfg, FakeSource(MAILS))

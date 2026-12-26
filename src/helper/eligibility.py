@@ -19,7 +19,7 @@ from typing import Literal, Optional
 
 from pydantic import Field
 
-from .ats import detect_ats, job_id_from_url, job_id_key, normalize_url
+from .ats import detect_ats, job_id_from_url, job_id_key, normalize_url, text_job_id
 from .companies import contains_word, norm_title, same_company
 from .dates import parse_month_year
 from .htmltext import plain_spaces
@@ -67,15 +67,22 @@ def _norm_location(text: Optional[str]) -> str:
 
 
 def find_duplicates(url: Optional[str], company: str, role_title: str, applications: list[CompanyApplication],
-                    location: Optional[str] = None) -> list[Duplicate]:
+                    location: Optional[str] = None, text: str = "") -> list[Duplicate]:
     """Spec 9 step 1. A posting is identified by its job id or its link. Postings often share a title while having
     different job ids, links or locations, so a title never makes two postings the same (Vatsal, 2026-11-14). Only
     when there is no link or id to compare does a match on company, title AND location count, as "possible"."""
     ats, job_id, norm, title = detect_ats(url), job_id_from_url(url), normalize_url(url), norm_title(role_title)
     place = _norm_location(location)
+    # one job on two of the company's sites: Siemens's Req ID 531443 on jobs.sw.siemens.com (a GUID link) and on
+    # siemens.avature.net/.../JobDetail/531443 (2026-12-25). The same id at the same company is the same job
+    ids = {job_id_key(i) for i in (job_id, text_job_id(text)) if i} - {""}
     found: list[Duplicate] = []
     for a in applications:
         a_ats, a_id = a.ats or detect_ats(a.job_url), a.job_id or job_id_from_url(a.job_url)
+        a_ids = {job_id_key(i) for i in (a.job_id, job_id_from_url(a.job_url)) if i} - {""}
+        if ids & a_ids and (a_ats != ats or ats == "unknown") and same_company(a.company, company):
+            found.append(Duplicate(application=a, kind="exact", reason="same job id on another of the company's sites"))
+            continue
         if job_id and a_id and ats == a_ats and ats != "unknown":
             if job_id_key(job_id) == job_id_key(a_id):
                 found.append(Duplicate(application=a, kind="exact", reason="same job id"))
@@ -166,6 +173,12 @@ _EXCLUSION_RES = [
     re.compile(rf"(?i)\b(?:will not|won't|cannot|can't|do not|does not|not able to|unable to)\s+(?:provide|offer|sign"
                rf"|give)\b[^.\n]{{0,120}}?\b(?:sponsorship|documentation|paperwork|assistance)\b[^.\n]{{0,40}}?"
                rf"\b(?:including|such as|incl\.)\s+{_VISA}\b"),
+    # "iA (Innovation Associates, Inc.) will not provide support for or sponsor work authorization or visas for this
+    # role, including but not limited to F-1 CPT, F-1 OPT, F-1 STEM OPT, J-1, H-1B, ..." (iA, 2026-12-25): F-1 CPT
+    # and OPT lead the list of what it won't support; a list that starts with H-1B stays a warning
+    re.compile(rf"(?i)\b(?:will not|won't|cannot|can't|do not|does not|not able to|unable to)\s+(?:(?:provide|offer|give)"
+               rf"\s+)?(?:support|sponsor\w*)\b[^.\n]{{0,80}}?\b(?:work authori[sz]ation|visas?|sponsorship)\b"
+               rf"[^.\n]{{0,40}}?\b(?:including|such as|incl\.)(?:,?\s*but\s+not\s+limited\s+to)?[,:\s]+{_VISA}\b"),
     # "Veeva does not provide sponsorship for employment visa status (e.g., H-1B, OPT, or TN status) for this
     # employment position" (Veeva, 2026-11-23): OPT named among the statuses it won't sponsor; only a warning before
     re.compile(rf"(?i)\b(?:will not|won't|cannot|can't|do not|does not|not able to|unable to)\s+(?:provide|offer)\b"
@@ -1067,7 +1080,7 @@ def check_eligibility(
 
     # 0. Duplicates (spec 9 step 1): by job id or link; a title alone never counts.
     posting_location = job.location or (m.group("loc").strip() if (m := _LOCATION_LINE_RE.search(text)) else None)
-    duplicates = find_duplicates(job.url, job.company, job.role_title, applications, posting_location)
+    duplicates = find_duplicates(job.url, job.company, job.role_title, applications, posting_location, text)
     for kind, level, fid, lead in (
         ("exact", "blocker", "duplicate", "You already applied to this posting"),
         ("exact", "note", "already_tracked", "This posting is already in your tracker"),

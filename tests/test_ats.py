@@ -40,3 +40,40 @@ def test_avature_job_ids_match_across_link_forms() -> None:  # University of Pho
     assert job_id_from_url("https://uop.avature.net/careers/JobDetail/26122") == "26122"
     assert job_id_from_url("https://uop.avature.net/careers/ApplicationMethods?jobId=26122") == "26122"
     assert job_id_from_url("https://jobs.siemens.com/en_US/externaljobs/ApplicationMethods?folderId=531926") is None  # not avature.net
+
+
+def test_adp_links_name_their_job_once() -> None:  # iA, 2026-12-25: its Nov 20 postings came back as new
+    from helper.ats import job_id_from_url, normalize_url
+    wfn = "https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=93fdfc70-37a2-4cde"
+    old, new = f"{wfn}&jobId=9200936414429_1", f"{wfn}&jobId=9200936414429_1&requisitionId=9200936414429_1"
+    assert normalize_url(old) == normalize_url(new)
+    assert normalize_url(old) != normalize_url(f"{wfn}&jobId=9200936413732_1")
+    assert job_id_from_url(new) == "9200936414429_1"
+    assert job_id_from_url("https://myjobs.adp.com/bradycorp/cx/job-details?reqId=5001242071800") == "5001242071800"
+
+
+def test_a_posting_s_own_labelled_id_is_read_from_its_text() -> None:  # Siemens, 2026-12-25
+    from helper.ats import text_job_id
+    assert text_job_id("Mason, OH\nReq ID: 531443\nHybrid") == "531443"
+    assert text_job_id("Student (Not Yet Graduated)\nJob ID\n531443") == "531443"
+    assert text_job_id("job requisition id R035782") == "r035782"
+    assert text_job_id("Requisition #: COOPP001495") == "coopp001495"
+    assert text_job_id("Requisition ID: 2082") is None  # too short to tell companies apart
+    assert text_job_id("Our job is to help you grow. Number one in service.") is None
+
+
+def test_ibm_openings_are_yours_to_apply_with_helper_assist() -> None:
+    # Vatsal, 2026-12-26: "put all IBM openings in helper assist" (its dropdown searches never answer helper's window)
+    import pytest
+
+    from helper.adapters import adapter_for, generic
+    from helper.errors import NeedsUser
+    from helper.find import YOU_APPLY
+
+    url = "https://careers.ibm.com/en_US/careers/JobDetail?jobId=130876"
+    assert detect_ats(url) == "ibm" and detect_ats("https://ibmglobal.avature.net/en_US/careers/x") == "ibm"
+    assert detect_ats("https://siemens.avature.net/en_US/careers/x") == "avature"
+    assert "ibm" in YOU_APPLY
+    assert adapter_for(url, purpose="resume") is generic  # the posting is still read for the resume
+    with pytest.raises(NeedsUser, match="helper assist"):
+        adapter_for(url)

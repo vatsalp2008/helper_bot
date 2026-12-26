@@ -673,6 +673,61 @@ def test_a_next_page_s_late_questions_and_follow_ups_are_filled(monkeypatch: Any
     assert any("1 more question(s) appeared on this page" in s for s in said), said
 
 
+_PREFILLED_STEP_FORM = """<form id="f"><label for="c">Country / Region of citizenship *</label>
+  <select id="c" name="country" required><option value="">Select</option><option value="X" selected>Freedonia</option>
+  </select><button type="button" id="next">NEXT</button></form>
+<script>
+document.getElementById('next').onclick = () => {
+  document.getElementById('f').innerHTML = '<label for="t">City *</label><input id="t" name="city" required>'
+    + '<button type="submit">Submit</button>';
+};
+</script>"""
+
+
+def test_a_box_the_page_already_shows_filled_doesn_t_wait_for_vatsal(monkeypatch: Any, tmp_path: Path) -> None:
+    """Siemens (2026-12-25): the citizenship box came filled from his account, but its list read only "Searching…",
+    so no answer was planned and helper waited for him to answer a box that already showed his answer."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    import helper.apply as ap
+    from helper.adapters import generic
+    from helper.answers import AnswerPlan, PlannedAnswer
+
+    def planned(questions: list[Any], ctx: Any) -> Any:
+        return AnswerPlan(answers=[PlannedAnswer(field=q.field_name, label=q.label, type=q.type, required=q.required,
+                                                 kind="auto" if q.label.startswith("City") else "unknown",
+                                                 value="Seattle" if q.label.startswith("City") else None)
+                                   for q in questions])
+
+    said: list[str] = []
+    monkeypatch.setattr(ap, "_say", said.append)
+    monkeypatch.setattr(ap, "_context", lambda *a, **k: SimpleNamespace(approved=None))
+    monkeypatch.setattr(ap, "_approved", lambda paths: None)
+    monkeypatch.setattr(ap, "plan_answers", planned)
+    monkeypatch.setattr(ap, "_ask_claude_midfill", lambda *a, **k: None)
+    monkeypatch.setattr(ap, "run_dir", lambda paths, run_id: tmp_path)
+    cfg = SimpleNamespace(drafts_need_review=False, human_pause_seconds=[0, 0])
+    monkeypatch.setattr(ap, "make_pause", lambda cfg: (lambda: None))
+    profile = SimpleNamespace(tier1=SimpleNamespace(address=SimpleNamespace(country=None, city=None)))
+    with playwright_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chromium isn't installed: {exc}")
+        context = browser.new_context()
+        page = context.new_page()
+        page.set_content(_PREFILLED_STEP_FORM)
+        form = page.main_frame
+        plan = planned(generic.discover(form), None)
+        results: list[Any] = []
+        _, form2, results = ap._more_pages(SimpleNamespace(), cfg, SimpleNamespace(run_id="r1"),
+                                           SimpleNamespace(ats="generic"), context, page, form, generic, plan,
+                                           results, tmp_path / "r.pdf", profile, 0.05, 0.1)
+        city = form2.locator("input[name=city]").input_value()
+        browser.close()
+    assert city == "Seattle", said
+    assert not any("Answer these yourself" in s for s in said), said
+
+
 def test_a_captcha_after_submit_holds_the_unverified_clock(monkeypatch: Any) -> None:  # Veeva, 2026-11-23
     # helper clicked Submit, a CAPTCHA appeared, Vatsal solved it after a few minutes and the thank-you page showed;
     # helper had given up after 60 seconds and logged submitted_unverified
@@ -801,3 +856,76 @@ def test_workday_holds_a_review_page_without_the_resume() -> None:  # Caterpilla
     assert resume_missing([failed], "Resume/CV\nVatsalPatel_Resume.pdf\n165.69 KB") is None
     ok = FieldResult("workday:resume", "Resume/CV", True, "VatsalPatel_Resume.pdf", "")
     assert resume_missing([ok, other], "Resume/CV\nNo Response") is None
+
+
+def test_an_unanswered_question_from_an_earlier_page_doesn_t_hold_the_last_one(monkeypatch: Any, tmp_path: Path) -> None:
+    """Siemens (2026-12-25): the citizenship box on the first page came filled from his account but was planned as
+    unanswered; the site took Next on that page, yet helper held the finished last page for him."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    import helper.apply as ap
+    from helper.adapters import generic
+    from helper.answers import AnswerPlan, PlannedAnswer
+
+    first = PlannedAnswer(field="generic:field-7", label="Country / Region of citizenship * Freedonia", type="select",
+                          required=True, kind="unknown", value=None)
+    city = PlannedAnswer(field="generic:city", label="City *", type="text", required=True, kind="auto", value="Seattle")
+    monkeypatch.setattr(ap, "_robot_check", lambda page: False)
+    with playwright_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chromium isn't installed: {exc}")
+        page = browser.new_page()
+        page.set_content("<form><label for=c>City *</label><input id=c name=city required value=Seattle>"
+                         "<button type=submit>Submit</button></form>")
+        form = page.main_frame
+        results = [SimpleNamespace(field="generic:city", label="City *", ok=True, value="Seattle")]
+        job = SimpleNamespace(ats="generic")
+        later = ap._auto_blockers(SimpleNamespace(), SimpleNamespace(), tmp_path, job, AnswerPlan(answers=[first, city]),
+                                  results, page, form, generic, {"captcha": False})
+        # the same question on the page in front still holds it
+        page.set_content("<form><label for=k>Country / Region of citizenship * Freedonia</label><select id=k required>"
+                         "<option value=''>Select</option></select><label for=c>City *</label><input id=c name=city "
+                         "required value=Seattle><button type=submit>Submit</button></form>")
+        here = ap._auto_blockers(SimpleNamespace(), SimpleNamespace(), tmp_path, job,
+                                 AnswerPlan(answers=[first, city]), results, page, page.main_frame, generic,
+                                 {"captcha": False})
+        browser.close()
+    assert later == [], later
+    assert any("citizenship" in r for r in here), here
+
+
+def test_an_earlier_steps_field_not_found_on_the_last_step_doesnt_hold_it(monkeypatch: Any, tmp_path: Path) -> None:
+    """Chartway's Cornerstone (2026-12-25): step 8 of 8 holds no boxes, only Submit; the earlier steps' Phone and
+    Degree came back "field not found on the page" there and held the finished application for him."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    import helper.apply as ap
+    from helper.adapters import generic
+    from helper.answers import AnswerPlan, PlannedAnswer
+
+    phone = PlannedAnswer(field="generic:field-3", label="Phone", type="text", required=True, kind="auto",
+                          value="555-0100")
+    monkeypatch.setattr(ap, "_robot_check", lambda page: False)
+    with playwright_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chromium isn't installed: {exc}")
+        page = browser.new_page()
+        page.set_content("<form><h3>Submit Application</h3><p>Review and send.</p>"
+                         "<label for=n>Note</label><input id=n name=note value=ok>"
+                         "<button type=submit>Submit</button></form>")
+        results = [SimpleNamespace(field="generic:field-3", label="Phone", ok=False, value=None,
+                                   detail="field not found on the page"),
+                   SimpleNamespace(field="generic:note", label="Note", ok=True, value="ok", detail="")]
+        job = SimpleNamespace(ats="generic")
+        last = ap._auto_blockers(SimpleNamespace(), SimpleNamespace(), tmp_path, job, AnswerPlan(answers=[phone]),
+                                 results, page, page.main_frame, generic, {"captcha": False})
+        # the same box on the page in front, failed, still holds it
+        page.set_content("<form><label for=p>Phone</label><input id=p name=phone required>"
+                         "<button type=submit>Submit</button></form>")
+        here = ap._auto_blockers(SimpleNamespace(), SimpleNamespace(), tmp_path, job, AnswerPlan(answers=[phone]),
+                                 results, page, page.main_frame, generic, {"captcha": False})
+        browser.close()
+    assert last == [], last
+    assert any("Phone" in r for r in here), here

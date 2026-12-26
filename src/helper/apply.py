@@ -7,6 +7,7 @@ in a headed browser, never clicks Submit, waits for Vatsal to submit, and logs t
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import time
@@ -223,10 +224,12 @@ def _merge(plan: AnswerPlan, provided: dict[str, Any]) -> list[str]:
             text = "; ".join(picks)
         elif a.options:
             best, score = match_option(text, a.options)
-            if best is None or score < 0.95:
+            if (best is None or score < 0.95) and not _PARTIAL_LIST_RE.search(a.options[-1]):
                 problems.append(f"{name}: '{text}' is not one of the options ({', '.join(a.options)})")
                 continue
-            text = best
+            # a list that loads more as it scrolls (Select2's "Loading more results…": IBM's Country showed ten
+            # countries, and "United States" was refused, 2026-12-25) is searched on the page for the answer
+            text = best if best is not None and score >= 0.95 else text
         a.value, a.kind, a.status, a.confidence = text, "auto", "needs_review", 1.0
         a.source = "Claude draft" if a.type in ("textarea", "text") and not a.options else "Claude (confirm)"
     return problems
@@ -249,6 +252,7 @@ def answers_step(paths: Paths, cfg: Config, run_id: str, approve: bool = False) 
                 f"drafts any written answers while it runs, and you review everything {stop} before you submit.")
     if not (folder / PLAN).is_file():
         plan = plan_answers(job.questions, _context(paths, cfg, run_id, job))
+        _job_rows(paths, cfg, run_id, plan.answers)
         write_json(folder / PLAN, plan.model_dump(mode="json"))
         if plan.open_items():
             write_json(folder / NEEDED, _needed(plan, job, state.options, paths, run_id))
@@ -358,6 +362,7 @@ def replan(paths: Paths, cfg: Config, run_id: str) -> list[str]:
     if not questions:
         return []
     new = plan_answers(questions, _context(paths, cfg, run_id, job))
+    _job_rows(paths, cfg, run_id, new.answers)
     changes: list[str] = []
     for i, a in enumerate(new.answers):
         before = old.get(a.field)
@@ -447,6 +452,12 @@ _HUNT: dict[str, Any] = {}  # the fill under way, so a stop for Vatsal shows on 
 
 
 def _say(text: str) -> None:
+    # the browser's driver can leave stdout non-blocking, and a long message into a full pipe then raised
+    # BlockingIOError and ended IBM's fill (2026-12-26): writes wait instead
+    try:
+        os.set_blocking(sys.stdout.fileno(), True)
+    except (OSError, ValueError, AttributeError):
+        pass
     print(text, flush=True)
     sys.stdout.flush()
     if _HUNT:
@@ -594,6 +605,21 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
             _say("The sign-in with the application login didn't go through, and helper never tries it again (rule 8). "
                  "Sign in in the window yourself and fill the application; helper still watches for the confirmation.")
             form = None
+        if form is None and signed is None and site_kind(job.ats) == "generic":
+            signed = _ibmid_sign_in(paths, state, page)  # IBM's Apply opens IBMid (Vatsal, 2026-12-25)
+            if signed:
+                _say("Signed in to IBMid with your application login.")
+                try:
+                    page.wait_for_load_state("networkidle", timeout=20000)
+                except Exception:
+                    pass
+                form = adapter.find_form(page)
+                if form is None:  # IBM's application page draws its form a while after the sign-in
+                    page, form = _await_form(page, adapter, 120, poll_seconds)
+            elif signed is False:
+                _say("The IBMid sign-in didn't go through with either password, and helper never tries it again "
+                     "(rule 8). Sign in in the window yourself; helper fills the form once it shows.")
+                signed = None  # the window still waits for him below
         wall = getattr(adapter, "login_wall", None)
         if form is None and signed is None and wall is not None and wall(page):
             # Vatsal signs in himself (rule 8: helper never creates the account), then helper reads the form from the
@@ -730,8 +756,17 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
             break
         yours = [a.label for a in current if a.required and a.type != "file"
                  and (a.kind in ("unknown", "skip") or a.value is None)]
+        if yours and hasattr(adapter, "empty_required"):
+            # a box the page already shows filled isn't his to answer: Siemens's citizenship box came filled from his
+            # account, its search list read only "Searching…", and helper waited for him on a finished page (2026-12-25)
+            empty = set(adapter.empty_required(form))
+            yours = [label for label in yours if label in empty]
         before_pages, sig = list(context.pages), adapter.form_signature(page)
         if yours:
+            try:  # the page as he got it, so Claude can read what a bare "Month" or "Day" box belongs to (IBM, 2026-12-25)
+                (run_dir(paths, state.run_id) / "form_page_held.html").write_text(page.content(), encoding="utf-8")
+            except Exception:
+                pass
             _say("Answer these yourself in the window, then click Next (helper continues on the next page):\n"
                  + "\n".join(f"  - {label[:120]}" for label in yours[:8]))
             moved = _await_step(context, page, sig, adapter, before_pages, wait * 60, poll_seconds)
@@ -742,14 +777,17 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
                 shown = visible_errors(form)
                 # what helper itself couldn't fill on this page (Disney, 2026-12-02: the page refused Next and showed
                 # no error, so the message named nothing to look at)
-                failed = [r.label for r in results if not r.ok][-6:]
+                # with the reason, numbers masked (IBM's school country failed six times with no reason shown,
+                # 2026-12-26)
+                failed = [r.label + (" (" + re.sub(r"[0-9]", "#", r.detail)[:140] + ")" if r.detail else "")
+                          for r in results if not r.ok][-6:]
                 try:  # the page as it refused Next, for tuning (Disney's pick-list read as a text box, 2026-12-02)
                     (folder / "form_page_stalled.html").write_text(page.content(), encoding="utf-8")
                 except Exception:
                     pass
                 _say("The form didn't go on to its next page" + (": it shows " + "; ".join(_clip(e) for e in shown[:3])
                                                                  if shown else "")
-                     + (". helper couldn't fill: " + "; ".join(_clip(f) for f in failed) if failed else "")
+                     + (". helper couldn't fill: " + "; ".join(_clip(f, 320) for f in failed) if failed else "")
                      + ". Fix it in the window yourself and click Next; helper continues on the next page.")
                 moved = _await_step(context, page, sig, adapter, before_pages, wait * 60, poll_seconds)
         if moved is None:
@@ -774,6 +812,8 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
         stop = False
         for _ in range(FORM_PAGES):
             current = plan_answers(_settled_questions(adapter, form, page), actx).answers
+            _job_rows(paths, cfg, state.run_id, current)
+            _keep_shown(adapter, form, current)
             here = adapter.form_signature(page)
             _ask_claude_midfill(paths, state, job, current, lambda here=here: adapter.form_signature(page) != here,
                                 wait * 60, poll_seconds)
@@ -803,6 +843,14 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
         if site_kind(getattr(job, "ats", "") or "") == "generic":
             # a question an answer draws below it, on a later page too: Disney's "If no, please select the answer
             # that best describes you" showed after the student visa answer and stayed empty (2026-12-22)
+            again = _shown_again(adapter, form, plan.answers, current)
+            if again:
+                # planned by an earlier fill of this run, so not new: Chartway's Race shows only after Ethnicity is
+                # picked, and a refill left it empty and stalled on the EEO page (2026-12-25)
+                _say(f"{len(again)} question(s) planned earlier appeared on this page; filling them.")
+                current.extend(again)
+                results += adapter.fill_form(form, again, pdf, country=profile.tier1.address.country,
+                                             city=profile.tier1.address.city, pause=make_pause(cfg))
             for _ in range(2):
                 late = _plan_live(paths, cfg, state, job, page, form, adapter, wait, poll_seconds,
                                   known=frozenset(a.field for a in plan.answers)
@@ -815,6 +863,25 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
                 results += adapter.fill_form(form, late, pdf, country=profile.tier1.address.country,
                                              city=profile.tier1.address.city, pause=make_pause(cfg))
     return page, form, results
+
+
+def _shown_again(adapter: Any, form: Any, planned: list[PlannedAnswer],
+                 current: list[PlannedAnswer]) -> list[PlannedAnswer]:
+    """Answers an earlier fill of this run planned whose question now shows on this page (same box and label) and
+    that this page's plan doesn't hold: the last one planned for each box."""
+    try:
+        here = {(q.field_name, _norm_label(q.label)) for q in adapter.discover(form)}
+    except Exception:
+        return []
+    mine = {a.field for a in current}
+    found: dict[str, PlannedAnswer] = {}
+    for a in planned:
+        if a.field in mine or (a.field, _norm_label(a.label)) not in here:
+            continue
+        if a.kind in ("skip", "unknown") or (a.value is None and a.type != "file"):
+            continue
+        found[a.field] = a
+    return list(found.values())
 
 
 SETTLE_SECONDS = 8.0
@@ -857,6 +924,8 @@ def _plan_live(paths: Paths, cfg: Config, state: Any, job: Job, page: Any, form:
     actx = _context(paths, cfg, state.run_id, job)
     actx.approved = _approved(paths)
     current = plan_answers(found, actx).answers
+    _job_rows(paths, cfg, state.run_id, current)
+    _keep_shown(adapter, form, current)
     here = adapter.form_signature(page)
     _ask_claude_midfill(paths, state, job, current, lambda: adapter.form_signature(page) != here, wait * 60,
                         poll_seconds)
@@ -865,6 +934,20 @@ def _plan_live(paths: Paths, cfg: Config, state: Any, job: Job, page: Any, form:
             if a.status == "needs_review" and a.source.startswith("Claude"):
                 a.status = "approved"
     return current
+
+
+def _keep_shown(adapter: Any, form: Any, answers: list[PlannedAnswer]) -> None:
+    """A required question the rules can't answer whose box the page already filled keeps what it shows, and isn't
+    asked of Claude: IBM's Avature filled Country and State from his account ("Country * United States"), and
+    Cornerstone filled 105 "Skill / Certification" rows and the job rows from the resume, and helper asked about every
+    one of them (2026-12-25)."""
+    unknown = [a for a in answers if a.kind == "unknown" and a.required and a.type != "file"]
+    shows = getattr(adapter, "shows_answer", None)
+    if not unknown or shows is None:
+        return
+    for a in unknown:
+        if shows(form, a.field):
+            a.kind, a.value, a.status, a.note = "skip", None, "ready", "the page already shows an answer"
 
 
 def _await_form(page: Any, adapter: Any, seconds: float, poll: float) -> tuple[Any, Optional[Any]]:
@@ -934,13 +1017,40 @@ def _auto_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, plan: Answ
 
     if site_kind(job.ats) == "generic":  # Vatsal, 2026-11-16: company sites submit once everything is filled
         reasons = []
-        empty = [a.label[:60] for a in plan.answers if a.required and a.kind in ("unknown", "skip")]
-        empty += [r.label[:60] for r in results if not r.ok and _required(plan, r.field)]
+        unknown = [a for a in plan.answers if a.required and a.kind in ("unknown", "skip")]
+        read = getattr(adapter, "DISCOVER_JS", None)
+        here: Optional[set[str]] = None
+        if form is not None and read is not None:
+            try:
+                here = {" ".join((f.get("label") or "").lower().split()) for f in form.evaluate(read)}
+            except Exception:
+                here = None
+        if here is not None:
+            # a question on a page the site already took Next on was answered there: Siemens's citizenship box came
+            # filled from his account but read as unanswered, and held the finished last page for him (2026-12-25)
+            unknown = [a for a in unknown if " ".join(a.label.lower().split()) in here]
+        empty = [a.label[:60] for a in unknown]
         # the form's own required fields, read live: a plan with no questions finds nothing missing (Serko's Workable
         # form, 2026-11-24: helper filled nothing and clicked Submit)
         live = getattr(adapter, "empty_required", None)
-        if form is not None and live is not None:
-            empty += [label[:60] for label in live(form)]
+        live_empty = live(form) if form is not None and live is not None else None
+        failed = [r for r in results if not r.ok and _required(plan, r.field)]
+        if here is not None:
+            # an earlier step's answer looked for on a later step: Cornerstone's last step (step 8 of 8) holds no
+            # boxes, and the earlier steps' Phone, Institution and Degree, "field not found on the page", held it
+            # for him though the site had taken every step (Chartway, 2026-12-25)
+            failed = [r for r in failed if "not found" not in (r.detail or "")
+                      or " ".join(r.label.lower().split()) in here]
+        if live_empty is not None:
+            # an upload the page shows as done isn't empty: Dover's resume box named VatsalPatel_Resume.pdf though
+            # helper's own upload timed out, and the finished form waited for him (Incepta, 2026-12-25)
+            files = {a.field for a in plan.answers if a.type == "file"}
+            shown = {re.sub(r"[\s*]+", " ", label).strip().lower() for label in live_empty}
+            failed = [r for r in failed
+                      if r.field not in files or re.sub(r"[\s*]+", " ", r.label).strip().lower() in shown]
+        empty += [r.label[:60] for r in failed]
+        if live_empty is not None:
+            empty += [label[:60] for label in live_empty]
         if empty:
             reasons.append("required fields still empty: " + "; ".join(dict.fromkeys(empty)))
         if not any(r.ok and r.value not in (None, "") for r in results):
@@ -1372,6 +1482,136 @@ def _plain(bullet: str) -> str:
     return " ".join(bullet.replace("**", "").split())
 
 
+_PARTIAL_LIST_RE = re.compile(r"(?i)^\s*(loading more|load more|more results|searching|no results( found)?|no matches( found)?|type to search)\b")
+_ROW_FIELD_RE = re.compile(r"^(generic:\d+)-(\d+)-(\d+)$")
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December")
+
+
+def _resume_jobs(paths: Paths, cfg: Config, run_id: str) -> list[dict[str, Any]]:
+    """The tailored resume's jobs, in its order: company, title, start and end ("January 1, 2026"), current."""
+    from .validate import load_context
+
+    folder = run_dir(paths, run_id)
+    try:
+        state = load_state(paths, run_id)
+        ctx = load_context(paths, cfg, RunOptions.model_validate(state.options["run"]))
+        tailor = read_json(folder / "tailor_output.json")
+    except Exception:
+        return []
+
+    def day(iso: Optional[str]) -> Optional[str]:
+        m = re.match(r"^(\d{4})-(\d{2})$", iso or "")
+        return f"{_MONTHS[int(m.group(2)) - 1]} 1, {m.group(1)}" if m else None
+
+    jobs = []
+    for e in tailor.get("experience", []):
+        item = ctx.master.item(e["entry_id"])
+        dates = item.dates
+        jobs.append({"company": item.organization or "", "title": e["title"], "start": day(dates.start if dates else None),
+                     "end": day(dates.end if dates else None),
+                     "current": bool(dates and (dates.end or "").lower() == "present")})
+    return jobs
+
+
+def _job_rows(paths: Paths, cfg: Config, run_id: str, answers: list[PlannedAnswer]) -> None:
+    """A company form's numbered job rows (IBM's Avature: Company, Position title, Start date, End date, "Is current
+    position?" as <id>-<column>-<row>) get the tailored resume's jobs in order. Their "Start date" took his
+    availability date, January 1, 2027, and IBM refused the page: "The date must be before 26-Dec-2026" (2026-12-25)."""
+    groups: dict[str, list[tuple[int, PlannedAnswer]]] = {}
+    for a in answers:
+        m = _ROW_FIELD_RE.match(a.field)
+        if m:
+            groups.setdefault(m.group(1), []).append((int(m.group(3)), a))
+    _school_rows(paths, run_id, [g for g in groups.values()
+                                 if any(_SCHOOL_LABEL_RE.match(a.label) for _, a in g)
+                                 and not any(re.match(r"(?i)\s*(company|employer)\b", a.label) for _, a in g)])
+    rows = [g for g in groups.values() if any(re.match(r"(?i)\s*(company|employer)\b", a.label) for _, a in g)]
+    if not rows:
+        return
+    jobs = _resume_jobs(paths, cfg, run_id)
+    for group in rows:
+        for row, a in group:
+            if row >= len(jobs):
+                continue
+            job, label = jobs[row], a.label.lower()
+            value: Optional[str] = None
+            if re.match(r"\s*(company|employer)\b", label):
+                value = job["company"]
+            elif re.search(r"\b(position|job)\s+title\b|^\s*title\b", label):
+                value = job["title"]
+            elif re.search(r"\bstart\s+date\b", label):
+                value = job["start"]
+            elif re.search(r"\bend\s+date\b", label):
+                value = None if job["current"] else job["end"]
+            elif re.search(r"\bcurrent\b", label):
+                want = "yes" if job["current"] else "no"
+                value = next((o for o in a.options if o.strip().lower() == want), None) if a.options else want.title()
+            if value:
+                a.kind, a.value, a.key, a.source, a.status = "auto", value, None, "the tailored resume's jobs", "ready"
+                a.confidence, a.note = 1.0, None
+
+
+_SCHOOL_LABEL_RE = re.compile(r"(?i)\s*(university|school|college|institution)\b")
+
+
+def _school_rows(paths: Paths, run_id: str, groups: list[list[tuple[int, PlannedAnswer]]]) -> None:
+    """A company form's numbered school rows (IBM's Avature: Degree name, Type of Degree, University, Start Date,
+    End date, Completed? as <id>-<column>-<row>) get the profile's schools in order. Each row took his master's
+    degree and his availability date, so the University of Mumbai row read "Master of Science, Northeastern
+    University" (2026-12-25)."""
+    if not groups:
+        return
+    try:
+        profile = Profile.model_validate(load_yaml(paths.profile))
+        run = RunOptions.model_validate(load_state(paths, run_id).options["run"])
+    except Exception:
+        return
+    _fill_school_rows(groups, profile.education, run.grad_date)
+
+
+def _fill_school_rows(groups: list[list[tuple[int, PlannedAnswer]]], schools: list[Any], grad_date: str) -> None:
+    def month(text: Optional[str]) -> Optional[str]:
+        from .dates import parse_month_year
+
+        my = parse_month_year(text or "")
+        return f"{_MONTHS[my.month - 1]} 1, {my.year}" if my else None
+
+    for group in groups:
+        for row, a in group:
+            label = a.label.lower()
+            value: Optional[str] = None
+            skip = False
+            if row < len(schools):
+                ed = schools[row]
+                end = grad_date if ed.end == "per_run" else ed.end
+                done = month(end) is not None and ed.end != "per_run"
+                if _SCHOOL_LABEL_RE.match(label):
+                    value = ed.school
+                elif re.search(r"\b(type|level)\s+of\s+degree\b|\bdegree\s+(type|level)\b", label):
+                    word = (ed.degree or "").split()[0].lower() if ed.degree else ""
+                    value = next((o for o in a.options if o.lower().startswith(word)), None) if word else None
+                    skip = value is None
+                elif re.search(r"\bdegree\b", label):
+                    value = ed.degree
+                elif re.search(r"\b(major|field of study|discipline)\b", label):
+                    value = ed.major
+                elif re.search(r"\bstart\s+date\b", label):
+                    value, skip = month(ed.start), True
+                elif re.search(r"\b(end|graduation|completion)\s+date\b", label):
+                    value, skip = month(end), True
+                elif re.search(r"\bcompleted\b", label):
+                    want = "yes" if done else "no"
+                    value = next((o for o in a.options if o.strip().lower() == want), None) if a.options else want.title()
+            else:
+                skip = True  # a row the profile has no school for keeps what the page put there
+            if value:
+                a.kind, a.value, a.key, a.source, a.status = "auto", value, None, "the profile's schools", "ready"
+                a.confidence, a.note = 1.0, None
+            elif skip or a.source in ("profile earliest_start_date",):
+                a.kind, a.value, a.key, a.status, a.note = "skip", None, None, "ready", None
+
+
 def _history(paths: Paths, cfg: Config, state: Any, folder: Path, profile: Profile) -> tuple[list[Any], list[Any]]:
     """The resume's experience entries and the profile's schools, for forms that ask for them one by one."""
     from .adapters.workday_page import SchoolEntry, WorkEntry
@@ -1600,9 +1840,16 @@ def _fill_summary(results: list[Any], failed_required: list[Any], wait: float) -
     results = _settled(results)
     ok = [r for r in results if r.ok]
     lines = [f"Filled {len(ok)} of {len(results)} field(s)."]
-    for r in results:
-        if not r.ok:
-            lines.append(f"  NOT filled: {r.label}: {r.detail}")
+    # once each, and not the answers planned for other pages of a multi-page form ("field not found on the page"
+    # hundreds of times for IBM's Avature pages, 2026-12-26): those are counted instead
+    elsewhere = 0
+    for line in dict.fromkeys(f"  NOT filled: {r.label}: {r.detail}" for r in results if not r.ok):
+        if line.endswith(": field not found on the page") or line.endswith(": not shown on this form"):
+            elsewhere += 1
+            continue
+        lines.append(line)
+    if elsewhere:
+        lines.append(f"  ({elsewhere} answer(s) planned for other pages weren't on this one.)")
     if failed_required:
         lines.append("Some required fields need you: fill them in the browser window.")
     lines.append("Review everything in the browser window, then click Submit yourself. helper never clicks it "
@@ -1635,7 +1882,12 @@ def _avature_sign_in(paths: Paths, state: RunState, page: Any) -> Optional[bool]
     except Exception:
         return None
     failed = set(_accounts_file(paths).get("avature_sign_in_failed", []))
-    if state.options.get("avature_sign_in_tried") or f"avature:{host}" in failed:  # one try per site until he looks
+    if f"avature:{host}" in failed:  # a refused sign-in: no window of the site tries again until he looks
+        return False
+    tried = state.options.get("avature_sign_in_tried")
+    # one try per fill; a refill's fresh window (after a helper fix) signs in again only when the run's earlier
+    # sign-in went through (Siemens LCS, 2026-12-25: the refill read its own earlier success as a refusal)
+    if tried and (tried is True or tried == os.getpid() or not state.options.get("avature_signed_in")):
         return False
     email, password = env_value(paths, "WORKDAY_EMAIL"), env_value(paths, "APPLICATION_PASSWORD_LONG")
     if not (email and password):
@@ -1643,7 +1895,8 @@ def _avature_sign_in(paths: Paths, state: RunState, page: Any) -> Optional[bool]
     from .adapters.generic import decline_cookies
 
     decline_cookies(page)  # Siemens' cookie notice lay over Log in, and the click never reached it (2026-12-20)
-    state.options["avature_sign_in_tried"] = True
+    state.options["avature_sign_in_tried"] = os.getpid()
+    state.options.pop("avature_signed_in", None)
     save_state(paths, state)
     secret = page.locator("input[type=password]:visible").first
     box = secret.locator("xpath=ancestor::form[1]")
@@ -1657,7 +1910,7 @@ def _avature_sign_in(paths: Paths, state: RunState, page: Any) -> Optional[bool]
         secret.fill(password, timeout=5000)
         button = box.locator("button[type=submit]:visible, input[type=submit]:visible").first
         if not button.count():
-            button = box.get_by_role("button", name=re.compile(r"(?i)^\s*(log ?in|sign ?in)\s*$")).first
+            button = box.get_by_role("button", name=re.compile(r"^\s*(log ?in|sign ?in)\s*$", re.I)).first
         try:
             button.click(timeout=5000)
         except Exception:
@@ -1685,7 +1938,136 @@ def _avature_sign_in(paths: Paths, state: RunState, page: Any) -> Optional[bool]
         data = _accounts_file(paths)
         data["avature_sign_in_failed"] = sorted(failed | {f"avature:{host}"})
         _write_accounts_file(paths, data)
+    else:
+        state.options["avature_signed_in"] = True
+        save_state(paths, state)
     return signed
+
+
+_IBMID_HOST = "login.ibm.com"
+_IBMID_KEY = f"ibmid:{_IBMID_HOST}"
+_IBMID_CODE_RE = re.compile(r"(?i)\b(verification code|one-time (pass)?code|one-time password|passcode|"
+                            r"code sent to your email|enter (the|email) code|verify (it's|it is) you|"
+                            r"verify your identity|two-factor|2fa)\b")
+_IBMID_PREFIX_RE = re.compile(r"\b([A-Z]\d{3,6})\s*-\s*$|\b([A-Z]\d{3,6})-(?!\d)", re.M)
+_IBMID_REFUSED_RE = re.compile(r"(?i)\b(incorrect|invalid|not recognized|wrong password|try again|couldn't sign you in)\b")
+
+
+def _ibmid_sign_in(paths: Paths, state: RunState, page: Any) -> Optional[bool]:
+    """IBM's Apply opens IBMid (login.ibm.com): an email box and Continue, then a password page. Vatsal's IBMid uses
+    the application email with the long password, else IBM_PASSWORD (2026-12-25: "same login as Siemens", and his
+    IBM password if that one is refused). Listed in accounts.yaml as "ibmid:login.ibm.com". Each password is tried
+    once; once both are refused no window tries again until he looks (rule 8). An identity-code page is his: None,
+    so the window waits for him. None too when this isn't IBMid or no account is listed; True when signed in."""
+    if (urlparse(page.url).hostname or "").lower() != _IBMID_HOST:
+        return None
+    accounts = _accounts_file(paths)
+    if _IBMID_KEY not in set(accounts.get("ibmid", [])):
+        return None
+    failed = set(accounts.get("ibmid_sign_in_failed", []))
+    tried = state.options.get("ibmid_sign_in_tried")
+    if _IBMID_KEY in failed or (tried and (tried == os.getpid() or not state.options.get("ibmid_signed_in"))):
+        return False
+    email = env_value(paths, "WORKDAY_EMAIL")
+    # his IBM password first: the long one was refused on 2026-12-25 before IBM_PASSWORD went through, and every
+    # refused try counts toward IBMid's lockout
+    passwords = list(dict.fromkeys(p for p in (env_value(paths, "IBM_PASSWORD"),
+                                               env_value(paths, "APPLICATION_PASSWORD_LONG")) if p))
+    if not (email and passwords):
+        return None
+    from .adapters.generic import decline_cookies
+
+    decline_cookies(page)
+    state.options["ibmid_sign_in_tried"] = os.getpid()
+    state.options.pop("ibmid_signed_in", None)
+    save_state(paths, state)
+
+    def away() -> bool:
+        return (urlparse(page.url).hostname or "").lower() != _IBMID_HOST
+
+    def code_page(text: str) -> bool:
+        # the code page's address names its one-time-password policy ("...asf:macotp"), and its box can be a
+        # password box: on 2026-12-25 it read as the password page and the run was logged as refused
+        return bool(re.search(r"(?i)otp", urlparse(page.url).query or "")) or bool(_IBMID_CODE_RE.search(text))
+
+    try:
+        page.locator("input[name=username]:visible, input[type=email]:visible").first.fill(email, timeout=10000)
+        # passed to Playwright, which runs it as JavaScript: the flag, never an inline "(?i)"
+        page.get_by_role("button", name=re.compile(r"^\s*(continue|next)\s*$", re.I)).first.click(timeout=10000)
+        page.locator("input[type=password]:visible").first.wait_for(state="visible", timeout=20000)
+    except Exception:  # no password was typed, so no sign-in was refused
+        text = _body_text(page)
+        return _ibmid_code(paths, state, page, text) if code_page(text) else None
+    for password in passwords:
+        try:
+            page.locator("input[type=password]:visible").first.fill(password, timeout=5000)
+            page.get_by_role("button", name=re.compile(r"^\s*(log ?in|sign ?in|continue)\s*$", re.I)).first.click(
+                timeout=5000)
+        except Exception:
+            return None  # the password box went away: whatever the page shows now is his
+        page.wait_for_timeout(2500)  # an earlier refusal's message stays up until the page answers this one
+        refused = False
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if away():
+                state.options["ibmid_signed_in"] = True
+                save_state(paths, state)
+                return True
+            text = _body_text(page)
+            if code_page(text):
+                return _ibmid_code(paths, state, page, text)  # the password went through: IBMid emails a code
+            if _IBMID_REFUSED_RE.search(text):
+                refused = True
+                break
+            page.wait_for_timeout(500)
+        if not refused:
+            return None  # neither through nor refused: the page is his
+    data = _accounts_file(paths)
+    data["ibmid_sign_in_failed"] = sorted(failed | {_IBMID_KEY})
+    _write_accounts_file(paths, data)
+    return False
+
+
+def _ibmid_code(paths: Paths, state: RunState, page: Any, text: str) -> Optional[bool]:
+    """IBMid's "Enter the code sent to your email": helper reads the code IBM emailed (the one whose prefix the page
+    shows) from Gmail, types it and clicks Verify, once (see "Emailed codes"). None when no code came: the page is his."""
+    from . import mailcodes
+    from .inbox import gmail_from_env
+
+    asked = time.time()
+    m = _IBMID_PREFIX_RE.search(text)
+    prefix = (m.group(1) or m.group(2)) if m else ""
+    if not prefix or not (env_value(paths, "GMAIL_ADDRESS") and env_value(paths, "GMAIL_APP_PASSWORD")):
+        return None
+    _say("IBMid emailed a sign-in code; helper is reading it from Gmail (up to 4 minutes).")
+    try:
+        gmail, _ = gmail_from_env(paths)
+    except Exception:
+        return None
+    req = mailcodes.Request(kind="ibmid", since=asked - 120, host=_IBMID_HOST, company="IBM", hint=prefix)
+    code = mailcodes.wait_for(req, mailcodes.GmailRecent(gmail), used_file=mailcodes.USED)
+    if not code or not mailcodes.enter_code(page.main_frame, code):
+        return None
+    try:
+        page.get_by_role("button", name=re.compile(r"^\s*(verify|continue|submit)\s*$", re.I)).first.click(timeout=5000)
+    except Exception:
+        return None
+    _say("helper typed in the code IBMid emailed (read from Gmail, never shown).")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if (urlparse(page.url).hostname or "").lower() != _IBMID_HOST:
+            state.options["ibmid_signed_in"] = True
+            save_state(paths, state)
+            return True
+        page.wait_for_timeout(500)
+    return None
+
+
+def _body_text(page: Any) -> str:
+    try:
+        return page.locator("body").inner_text(timeout=2000)
+    except Exception:
+        return ""
 
 
 def _open_form(page: Any, adapter: Any, url: str, wait: float, poll: float, seen: dict[str, bool]) -> Optional[Any]:
@@ -1730,7 +2112,10 @@ def _robot_check(page: Any) -> bool:
     """A CAPTCHA challenge, or an "I'm not a robot" box Vatsal ticks (rule 6). Actfore's BambooHR form had the box at
     its foot: helper clicked Submit, the form said "Almost there! Please confirm you're not a robot to continue", and
     the run was logged submitted_unverified and put in Notion though nothing was sent (2026-12-15)."""
-    return captcha_visible(page) or checkbox_captcha(page)
+    try:
+        return captcha_visible(page) or checkbox_captcha(page)
+    except Exception:  # a window closed while helper looked: no box to tick there (IBM, 2026-12-25: helper crashed)
+        return False
 
 
 # what a form says when its "I'm not a robot" box wasn't ticked at Submit (BambooHR: "Almost there! Please confirm

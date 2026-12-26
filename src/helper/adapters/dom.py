@@ -220,49 +220,121 @@ def _choose_from_whole_list(root: Any, field: Any, wanted: str, timeout_ms: int 
     return True, texts[index]
 
 
+def _suggestion_items(root: Any, field: Any) -> Any:
+    """The suggestions a search box shows: its own list first (aria-controls), as options, grid cells or rows. Oracle's
+    address search lists them in a grid on some sites (First Solar, 2026-12-25), where helper saw no "option" and
+    counted the typed street as filled."""
+    ref = field.get_attribute("aria-controls") or field.get_attribute("aria-owns")
+    own = f"[id={json.dumps(ref, ensure_ascii=False)}]" if ref else ""
+    if own and root.locator(own).count():
+        for role in ("option", "gridcell", "row"):
+            items = root.locator(f"{own} [role={role}]:visible")
+            if items.count():
+                return items
+        return root.locator(f"{own} [role=option]:visible, {own} [role=gridcell]:visible")
+    return root.locator("[role=option]:visible, [role=gridcell]:visible, .dropdown-results .dropdown-location:visible")
+
+
+def _read_suggestions(root: Any, field: Any, ready: Callable[[list[str]], bool],
+                      seconds: float = 5.0) -> tuple[Any, list[str]]:
+    """The suggestions once the list has redrawn for the whole search: it shows its first matches while the words are
+    still being typed (another state's streets before ", <city>" arrives). Read again until `ready` or settled."""
+    last: list[str] = []
+    steady, deadline = 0, time.time() + seconds
+    while True:
+        items = _suggestion_items(root, field)
+        try:
+            texts = [" ".join(t.split()) for t in items.all_inner_texts()]
+        except Exception:
+            texts = []
+        if texts and ready(texts):
+            return items, texts
+        steady = steady + 1 if texts and texts == last else 0
+        last = texts
+        if steady >= 3 or time.time() > deadline:
+            return items, texts
+        time.sleep(0.25)
+
+
+def _accepted(field: Any, seconds: float = 3.0) -> bool:
+    """Whether the page kept the pick: Oracle marks its address box aria-invalid until one of its suggestions is
+    picked."""
+    deadline = time.time() + seconds
+    while True:
+        try:
+            if field.get_attribute("aria-invalid") != "true":
+                return True
+        except Exception:
+            return False
+        if time.time() > deadline:
+            return False
+        time.sleep(0.25)
+
+
 def _choose_suggestion(root: Any, field: Any, typed: str, wanted: str, timeout_ms: int = 6000,
                        must_have: Optional[str] = None, whole_list: bool = False) -> tuple[bool, str]:
     """Type into an autocomplete box and click the suggestion that best matches `wanted`. With `must_have` (his city
     and ZIP: an address list holds the same street in every state, Vatsal, 2026-12-02), only a suggestion in his city
-    counts, the one with his ZIP first when the list shows ZIPs, and none of them means nothing is picked. With
-    `whole_list`, an Ashby search box that lists nothing for the typed words gets `wanted` picked from its whole list,
-    or counts as not filled; other boxes keep the typed words (a place search with no suggestions)."""
-    field.click()
-    field.fill("")
-    field.type(typed, delay=50)
-    options = root.locator("[role=option]:visible, .dropdown-results .dropdown-location:visible")
-    try:
-        options.first.wait_for(state="visible", timeout=timeout_ms)
-    except Exception:
+    counts, the one with his ZIP first when the list shows ZIPs, and none of them means nothing is picked. Among
+    several with his ZIP, "<CITY> METRO AREA, <STATE>, <ZIP>" comes first (Vatsal's pick, 2026-12-26), and when the
+    page doesn't keep a pick (the box stays invalid) the next one is tried. With `whole_list`, an Ashby search box that
+    lists nothing for the typed words gets `wanted` picked from its whole list, or counts as not filled; other boxes
+    keep the typed words (a place search with no suggestions)."""
+    need = _flat(must_have).split() if must_have else []
+    place = [w for w in need if not w.isdigit()]  # the city: required
+    zips = [w for w in need if w.isdigit()]  # the ZIP: preferred, as a list may show none ("Seattle, WA, USA")
+    words = _flat(typed).split()[:2]  # and this street: its house number and name
+
+    def search() -> tuple[Any, list[str]]:
+        field.click()
+        field.fill("")
+        field.type(typed, delay=50)
+        items = _suggestion_items(root, field)
+        try:
+            items.first.wait_for(state="visible", timeout=timeout_ms)
+        except Exception:
+            return items, []
+        in_place = (lambda ts: any(all(w in _flat(t).split() for w in place + words) for t in ts)) if must_have \
+            else (lambda ts: False)
+        return _read_suggestions(root, field, in_place)
+
+    items, texts = search()
+    if not texts:
         if must_have:
             return False, f"no suggestion showed for '{typed}'"
         if whole_list and field.evaluate("(e, c) => e.matches(c)", _AUTOCOMPLETE):
             return _choose_from_whole_list(root, field, wanted)
         return True, typed
-    texts = [t.strip() for t in options.all_inner_texts()]
-    pool = list(range(len(texts)))
-    if must_have:
-        need = _flat(must_have).split()
-        place = [w for w in need if not w.isdigit()]  # the city: required
-        zips = [w for w in need if w.isdigit()]  # the ZIP: preferred, as a list may show none ("Seattle, WA, USA")
-        words = _flat(typed).split()[:2]  # and this street: its house number and name
-        pool = [i for i in pool if all(w in _flat(texts[i]).split() for w in place + words)]
-        with_zip = [i for i in pool if all(w in _flat(texts[i]).split() for w in zips)]
-        pool = with_zip or pool
-        if not pool:
+    if not must_have:
+        index = _pick(wanted, texts)
+        if index is None:
+            index = next((i for i, t in enumerate(texts) if _flat(t).startswith(_flat(typed))), None)
+        if index is None:
             keyboard(root).press("Escape")
-            return False, f"no suggestion in {must_have} (saw: {', '.join(texts[:6])})"
-    shown = [texts[i] for i in pool]
-    index = _pick(wanted, shown)
-    if index is None:
-        index = next((i for i, t in enumerate(shown) if _flat(t).startswith(_flat(typed))), None)
-    if index is None and must_have:
-        index = 0  # the street, in his city and ZIP
-    if index is None:
+            return False, f"no suggestion matches '{wanted}' (saw: {', '.join(texts[:6])})"
+        items.nth(index).click()
+        return True, texts[index]
+    pool = [t for t in texts if all(w in _flat(t).split() for w in place + words)]
+    with_zip = [t for t in pool if all(w in _flat(t).split() for w in zips)]
+    if not pool:
         keyboard(root).press("Escape")
-        return False, f"no suggestion matches '{wanted}' (saw: {', '.join(texts[:6])})"
-    options.nth(pool[index]).click()
-    return True, shown[index]
+        return False, f"no suggestion in {must_have} (saw: {', '.join(texts[:6])})"
+    # his ZIP first, the metro-area entry first among those; then the closest to the street
+    ranked = sorted(with_zip, key=lambda t: "metro area" not in _flat(t)) if with_zip else []
+    rest = [t for t in pool if t not in ranked]
+    first = _pick(wanted, rest) if rest and not ranked else None
+    order = ranked or ([rest[first]] if first is not None else rest[:1])
+    tried: list[str] = []
+    for choice in order[:2]:
+        if tried:  # the list closed with the last pick: search again for the next one
+            items, texts = search()
+        if choice not in texts:
+            continue
+        items.nth(texts.index(choice)).click()
+        tried.append(choice)
+        if _accepted(field):
+            return True, choice
+    return False, f"the page didn't keep the pick ({' / '.join(tried) or 'none'})"
 
 
 def _choose_degree_suggestion(root: Any, field: Any, degree: str, timeout_ms: int = 6000) -> tuple[bool, str]:
@@ -294,6 +366,8 @@ def _choose_degree_suggestion(root: Any, field: Any, degree: str, timeout_ms: in
 
 
 _MENU_TOGGLE = "button[aria-haspopup]"
+_SELECT_LOAD_SECONDS = 6.0  # how long a <select> may take to get its choices from the server
+_PLACEHOLDER = re.compile(r"(?i)^((please )?(select|choose)\b|--)")
 
 
 def _choose_from_menu(root: Any, block: Any, wanted: str) -> tuple[bool, Optional[str], str]:
@@ -324,18 +398,26 @@ def _choose_from_menu(root: Any, block: Any, wanted: str) -> tuple[bool, Optiona
 
 _COMBOBOX = "[role=combobox]"
 # a dropdown's choices: options, or the cells of the grid Oracle's cx-select opens (Vertiv, 2026-11-19)
-_OPTIONS = "[role=option]:visible, [role=gridcell]:visible"
+# Select2 4.0.x lists its results as role=treeitem (IBM's Avature school country, 2026-12-26: nothing was found to pick)
+_OPTIONS = "[role=option]:visible, [role=gridcell]:visible, [role=treeitem]:visible"
 # a multi-select's box keeps its hidden input empty and shows the picks in its own label: PrimeVue's MultiSelect
 # (Disney's "Which of these potential reasons...", 2026-12-18 and 2026-12-22: "still shows nothing after picking")
 _SHOWN_JS = r"""e => {
   const own = (e.value !== undefined ? e.value : e.innerText || '').replace(/\s+/g, ' ').trim();
+  // Oracle's cx-multi-select shows a pick as a pill below its search box, which stays empty: MAPEI's "What year are you
+  // currently at in your studies:" read as never picked, and Oracle refused SUBMIT with "This info is required."
+  // (2026-12-25)
+  const oracle = own ? null : e.closest('.cx-multi-select, .input-row--multiselect');
+  const pills = oracle ? [...oracle.querySelectorAll('.cx-multi-select-pill__values li')]
+    .map(p => (p.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean) : [];
+  if (pills.length) return pills.join('; ');
   const multi = own ? null : e.closest('[data-pc-name=multiselect], .p-multiselect');
   const label = multi && multi.querySelector('.p-multiselect-label');
   if (label && !label.matches('.p-placeholder, .p-multiselect-label-empty'))
     return (label.innerText || '').replace(/\s+/g, ' ').trim();
   return own;
 }"""
-_MULTI_JS = ("e => !!e.closest('[data-pc-name=multiselect], .p-multiselect') || "
+_MULTI_JS = ("e => !!e.closest('[data-pc-name=multiselect], .p-multiselect, .cx-multi-select') || "
              "(document.getElementById(e.getAttribute('aria-controls') || '') || {getAttribute: () => null})"
              ".getAttribute('aria-multiselectable') === 'true'")
 _UNPICKED = re.compile(r"(?i)^(select|choose|search|pick)\b.{0,15}$|^$")
@@ -374,7 +456,8 @@ def _open_options(root: Any, combo: Any, timeout_ms: int) -> tuple[Any, list[str
         # the list this box opened, when it names it: never another one still showing. Eightfold's lists linger a
         # moment after Escape, and every dropdown after the first Yes/No question read "Yes, No" (Boston
         # Scientific, 2026-12-08)
-        own = root.locator(f"[id={json.dumps(ref, ensure_ascii=False)}] [role=option]:visible, [id={json.dumps(ref, ensure_ascii=False)}] [role=gridcell]:visible")
+        mine = f"[id={json.dumps(ref, ensure_ascii=False)}]"
+        own = root.locator(f"{mine} [role=option]:visible, {mine} [role=gridcell]:visible, {mine} [role=treeitem]:visible")
         try:
             own.first.wait_for(state="visible", timeout=timeout_ms)
             items = own
@@ -428,6 +511,29 @@ def listbox_options(root: Any, key: str, timeout_ms: int = 2500) -> list[str]:
     return [t for t in dict.fromkeys(texts) if t]
 
 
+_LOADING_RE = re.compile(r"(?i)^\s*(searching|loading|please wait|no results|type to search|please enter)")
+_DROPDOWN_PROBE_JS = r"""() => {
+  const open = [...document.querySelectorAll('.select2-container--open')];
+  return 'open dropdowns: ' + open.length + ' [' + open.map(o => {
+    const field = o.querySelector('input.select2-search__field');
+    const items = [...o.querySelectorAll('li')].slice(0, 4).map(li => (li.getAttribute('role') || '-') + ':' +
+      (li.className || '').replace(/select2-results__/g, '') + ':' + (li.innerText || '').trim().slice(0, 20));
+    return (o.className || '').replace(/select2-container--/g, '') + ' field=' + (field ? (field.offsetParent ? 'shown' : 'hidden')
+      : 'none') + ' items=' + items.join('|');
+  }).join(' ; ') + ']';
+}"""
+_SEARCH_FIELD = ".select2-container--open input.select2-search__field, .select2-dropdown input[type=search]"
+
+
+def _open_search_field(root: Any) -> Optional[Any]:
+    """The search field an opened dropdown shows (Select2's), if any."""
+    try:
+        field = root.locator(_SEARCH_FIELD).filter(visible=True)
+        return field.first if field.count() else None
+    except Exception:
+        return None
+
+
 def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Optional[str], str]:
     """An ARIA dropdown (Rippling's role=combobox, 2026-11-18): open its list and click the best option. A dropdown
     with a search box gets the answer's first words typed when the option isn't in view (long lists)."""
@@ -440,19 +546,38 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
         return index
 
     items, texts = _open_options(root, combo, 5000)
+    # a list that loads its choices once opened shows "Searching…" first: every Select2 list on IBM's Avature
+    # questions page did, and helper read it at once and gave up on all of them (2026-12-26)
+    loading_until = time.time() + 15
+    while texts and all(_LOADING_RE.match(t) for t in texts) and time.time() < loading_until:
+        time.sleep(0.3)
+        try:
+            items = root.locator(_OPTIONS)
+            ref = combo.get_attribute("aria-controls") or combo.get_attribute("aria-owns")
+            if ref and root.locator(f"[id={json.dumps(ref, ensure_ascii=False)}]").count():
+                own = f"[id={json.dumps(ref, ensure_ascii=False)}]"
+                items = root.locator(f"{own} [role=option]:visible, {own} [role=gridcell]:visible, "
+                                     f"{own} [role=treeitem]:visible")
+            texts = [" ".join(t.split()) for t in items.all_inner_texts()]
+        except Exception:
+            break
     index = best(texts)
-    if index is None and combo.evaluate("e => e.tagName === 'INPUT'"):
+    # the box to type the search into: the dropdown itself, or the search field Select2 opens below it (IBM's
+    # university list showed only "No results found" until a name was typed there, 2026-12-26)
+    typing = combo if combo.evaluate("e => e.tagName === 'INPUT'") else _open_search_field(root)
+    if index is None and typing is not None:
         before = texts
-        combo.fill("")
-        combo.type(re.split(r"[(,]", wanted)[0].strip()[:30], delay=40)
+        typing.fill("")
+        typing.type(re.split(r"[(,]", wanted)[0].strip()[:30], delay=40)
         # the list redraws a moment after typing, and until then it still shows its first options: Oracle's Postal
         # Code, City and County searches read "00501, Holtsville, Suffolk, NY..." and stayed empty (INL, Coherent,
         # 2026-12-22). Its own list is read again until the answer shows, or it has changed and settled.
         ref = combo.get_attribute("aria-controls") or combo.get_attribute("aria-owns")
         own = f"[id={json.dumps(ref, ensure_ascii=False)}]" if ref else ""
-        items = root.locator(f"{own} [role=option]:visible, {own} [role=gridcell]:visible"
+        items = root.locator(f"{own} [role=option]:visible, {own} [role=gridcell]:visible, {own} [role=treeitem]:visible"
                              if own and root.locator(own).count() else _OPTIONS)
         texts, last, steady, deadline = [], None, 0, time.time() + 5
+        hard_stop = time.time() + 15
         while True:
             try:
                 current = [" ".join(t.split()) for t in items.all_inner_texts()]
@@ -461,6 +586,10 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
             if current and best(current) is not None:
                 texts = current
                 break
+            # a search that is still loading ("Searching…", "Loading more results…") gets more time: IBM's Avature
+            # school-country list was still searching when helper gave up (2026-12-26)
+            if all(_LOADING_RE.match(t) for t in current or ["Searching"]) and time.time() < hard_stop:
+                deadline = max(deadline, time.time() + 1)
             steady = steady + 1 if current and current == last and current != before else 0
             last = current
             if steady >= 3 or time.time() > deadline:
@@ -474,10 +603,18 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
             flat = lambda t: " ".join(re.sub(r"[^a-z0-9]+", " ", t.lower()).split())  # noqa: E731
             index = next((i for i, t in enumerate(texts) if flat(t).startswith(flat(wanted))), None)
     if index is None:
+        probe = ""
+        if texts and all(_LOADING_RE.match(t) for t in texts):
+            # what the still-loading list looked like, for tuning (IBM's Avature lists never got past "Searching…",
+            # 2026-12-26)
+            try:
+                probe = "; " + root.evaluate(_DROPDOWN_PROBE_JS) + f"; typed: {'yes' if typing is not None else 'no'}"
+            except Exception:
+                probe = ""
         keyboard(root).press("Escape")
         if not texts:
             return False, wanted, "the dropdown's list didn't open"
-        return False, wanted, f"no option matches '{wanted}' (choices: {', '.join(texts[:10])})"
+        return False, wanted, f"no option matches '{wanted}' (choices: {', '.join(texts[:10])}){probe}"
     label = texts[index]
 
     def picked() -> tuple[bool, str]:
@@ -669,6 +806,46 @@ def upload_finished(root: Any, timeout_ms: int = UPLOAD_FINISH_MS) -> bool:
         return False
 
 
+def _is_search_box(field: Any) -> bool:
+    return field.get_attribute("aria-autocomplete") == "list" or field.get_attribute("role") == "combobox"
+
+
+def _oracle_address_box(field: Any) -> bool:
+    """Oracle's address search, which keeps only a picked suggestion (Vatsal, 2026-12-02 and 2026-12-26)."""
+    return "cx-select-input" in (field.get_attribute("class") or "") \
+        or "oracle-maps" in (field.get_attribute("aria-describedby") or "")
+
+
+def _fill_address_search(root: Any, field: Any, a: Any) -> tuple[bool, Optional[str], str]:
+    """An address search (Oracle's Address Line 1 on WM's form, 2026-12-01): typed text alone is dropped, and retyping
+    a box that already shows the address emptied it, so a box showing the street and kept by the page is left as is."""
+    street = a.value.split(",")[0].strip()  # the unit goes in Address Line 2, and it stops the search
+    bare = _UNIT_RE.sub("", street).strip() or street
+    shown = field.input_value()
+    # Oracle's box keeps a street typed by an earlier fill in its saved draft, and that typed street is refused at
+    # SUBMIT (MAPEI, 2026-12-26: helper left it alone three times): Oracle's box always gets a suggestion picked
+    if _flat(shown) and _flat(shown).startswith(_flat(bare)) and field.get_attribute("aria-invalid") != "true" \
+            and not _oracle_address_box(field):
+        return True, shown, ""
+    hint = getattr(a, "match_hint", None)
+    city = re.sub(r"\s*\d{5}(?:-\d{4})?\s*$", "", hint or "").strip()
+    # the street with his city after a comma, and no unit: Oracle's address search lists his city and ZIP only then
+    # (Vatsal, 2026-12-19 and 2026-12-26: "write <street>, <city> ... <his ZIP> should be in the dropdown"); then the bare
+    # street, then the street with city and ZIP
+    tries = list(dict.fromkeys(([f"{bare}, {city}"] if city else []) + [bare] + ([f"{bare} {hint}"] if hint else [])))
+    ok, picked, seen = False, "", []
+    for words in tries:
+        ok, picked = _choose_suggestion(root, field, words, bare, must_have=hint)
+        if ok:
+            return True, picked, ""
+        seen.append(picked)
+    field.fill(street)  # never leave the search words in the box
+    if all(s.startswith("no suggestion showed") for s in seen) and not _oracle_address_box(field):
+        return True, street, "typed; " + " / ".join(seen)  # a plain box: the street typed is the answer
+    # Oracle keeps only a picked suggestion: the typed street is refused at SUBMIT ("1 issue"), so it isn't filled
+    return False, a.value, " / ".join(seen)
+
+
 def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
               date_text: Callable[[str], str]) -> tuple[bool, Optional[str], str]:
     if a.type == "file":
@@ -687,6 +864,11 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
     if a.type == "textarea":
         _inside(block, "textarea").fill(a.value)
         return True, a.value, ""
+    if a.key == "address_street" and a.type == "select":
+        # Oracle's Address Line 1 read as a dropdown (its suggestion list): still an address search
+        box = _inside(block, _ANSWER_INPUTS)
+        if box.count() and _is_search_box(box):
+            return _fill_address_search(root, box, a)
     if a.type == "select":
         select = _inside(block, "select")
         if not select.count():
@@ -696,11 +878,51 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         options = [o.strip() for o in select.locator("option").all_inner_texts()]
         if not any(options) and block.locator(_MENU_TOGGLE).count():
             return _choose_from_menu(root, block, a.value)
-        index = _pick(a.value, options)
-        if index is None:
-            return False, a.value, f"no option matches '{a.value}'"
-        select.select_option(index=index)
-        return True, options[index], ""
+        combo = _inside(block, _COMBOBOX)
+        if not combo.count():  # Select2 puts its box right after the list it hides, outside the list's own block
+            combo = select.first.locator("xpath=following-sibling::*[contains(@class, 'select2')][1]"
+                                         "//*[@role='combobox']")
+        if _pick(a.value, options) is None and combo.count() and select.first.evaluate(
+                "s => s.classList.contains('select2-hidden-accessible') || s.getAttribute('aria-hidden') === 'true'"):
+            # Select2 keeps the real list hidden and fills it from a search: IBM's university list held nothing until
+            # a name was typed into the search field the visible box opens (2026-12-26)
+            return _choose_from_listbox(root, combo, a.value)
+        # Avature loads a dataset question's choices from its server, and loads them again when an earlier answer
+        # changes: IBM's "Are you a resident of China or South Korea?" held only "Select an option" when helper got
+        # to it, right after the privacy tick, and stayed empty, so the page refused Next (2026-12-25). Wait a little
+        # for the choices, and pick again if the reload dropped the pick.
+        end = time.monotonic() + _SELECT_LOAD_SECONDS
+        if not [o for o in options if o and not _PLACEHOLDER.match(o)]:
+            # a list filled from the server when it gets focus (IBM's CI/CD experience question stayed empty, 2026-12-26)
+            try:
+                select.focus(timeout=3000)
+            except Exception:
+                pass
+        for _ in range(3):
+            index = _pick(a.value, options)
+            while index is None and not [o for o in options if o and not _PLACEHOLDER.match(o)] \
+                    and time.monotonic() < end:
+                time.sleep(0.3)
+                options = [o.strip() for o in select.locator("option").all_inner_texts()]
+                index = _pick(a.value, options)
+            if index is None:
+                return False, a.value, f"no option matches '{a.value}'"
+            # focused first and left after, as a click does: a page may start listening to a box only once it has
+            # focus (IBM's Avature took no notice of the China or South Korea pick, 2026-12-25)
+            try:
+                select.focus(timeout=3000)
+            except Exception:
+                pass
+            select.select_option(index=index)
+            try:
+                select.evaluate("s => s.blur()")
+            except Exception:
+                pass
+            time.sleep(0.3)
+            if select.evaluate("s => s.selectedIndex") == index:
+                return True, options[index], ""
+            options = [o.strip() for o in select.locator("option").all_inner_texts()]
+        return False, a.value, f"the page didn't keep '{a.value}'"
     if a.type in ("radio", "multi_select", "boolean"):
         kind = "radio" if a.type == "radio" else "checkbox"
         boxes = _labels(block, kind)
@@ -745,45 +967,29 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
     if a.type == "date":
         field = _inside(block, _ANSWER_INPUTS)
         field.click()
-        field.fill(date_text(a.value))
+        typed = _date_for(field, date_text(a.value))
+        field.fill(typed)
         # Enter commits a date typed into a picker (Ashby's "Pick date...", which sits in no <form>). In a box that
         # belongs to a form, Enter sends the form: Jobvite's "Today's Date" (a type=date box on the last page) sent
         # both McKinstry applications during review-mode fills (2026-12-04). A native date box needs no key once
         # filled, and Tab commits a picker's date in a form without sending anything.
         if (field.get_attribute("type") or "").lower() not in ("date", "month", "datetime-local"):
             keyboard(root).press("Tab" if field.evaluate("e => !!e.form") else "Enter")
-        return True, date_text(a.value), ""
+        return True, typed, ""
     field = _inside(block, _ANSWER_INPUTS)
-    if a.key == "address_street" and (field.get_attribute("aria-autocomplete") == "list"
-                                      or field.get_attribute("role") == "combobox"):
-        # an address search (Oracle's Address Line 1 on WM's form, 2026-12-01): typed text alone is dropped, and
-        # retyping a box that already shows the address emptied it, so a box showing the street is left as it is
-        street = a.value.split(",")[0].strip()  # the unit goes in Address Line 2, and it stops the search
-        bare = _UNIT_RE.sub("", street).strip() or street
-        if _flat(field.input_value()) and _flat(field.input_value()).startswith(_flat(bare)):
-            return True, field.input_value(), ""
-        hint = getattr(a, "match_hint", None)
-        city = re.sub(r"\s*\d{5}(?:-\d{4})?\s*$", "", hint or "").strip()
-        # the street with his city after a comma, and no unit: Oracle's address search lists his city and ZIP only
-        # then (Vatsal, 2026-12-19: "only if u enter ',seattle' after the address ... a dropdown appears with the
-        # zipcode"); then the bare street, then the street with city and ZIP
-        tries = list(dict.fromkeys(([f"{bare}, {city}"] if city else []) + [bare] + ([f"{bare} {hint}"] if hint else [])))
-        ok, shown, seen = False, "", []
-        for words in tries:
-            ok, shown = _choose_suggestion(root, field, words, bare, must_have=hint)
-            if ok:
-                break
-            seen.append(shown)
-        if not ok:
-            field.fill(street)  # never leave the search words in the box
-            if all(s.startswith("no suggestion showed") for s in seen):  # a plain box: the street typed is the answer
-                return True, street, "typed; " + " / ".join(seen)
-        return ok, shown if ok else a.value, "" if ok else " / ".join(seen)
+    if a.key == "address_street" and _is_search_box(field):
+        return _fill_address_search(root, field, a)
     if a.key == "location_city" and (field.get_attribute("aria-autocomplete") == "list"
                                      or field.get_attribute("role") == "combobox"):
         # a place search that wants one of its suggestions picked (Rippling's Location, 2026-11-18)
         ok, shown = _choose_suggestion(root, field, city or a.value.split(",")[0], a.value)
         return ok, shown if ok else a.value, "" if ok else shown
+    if (field.get_attribute("type") or "").lower() in ("date", "month"):
+        # a date box read as text: Avature's education "Start Date" is a type=month box, and "September 2025" typed
+        # into it as text left it empty (IBM, 2026-12-25)
+        typed = _date_for(field, date_text(a.value))
+        field.fill(typed)
+        return True, typed, ""
     if (field.get_attribute("type") or "").lower() == "number":
         # a numbers-only box: "Yes" failed with "Cannot type text into input[type=number]" (Snowflake, 2026-11-19)
         number = re.search(r"\d+(?:\.\d+)?", a.value.replace(",", ""))
@@ -793,6 +999,13 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         return True, number.group(0), ""
     field.fill(a.value)
     return True, a.value, ""
+
+
+def _date_for(field: Any, iso: str) -> str:
+    """What a date box takes: a type=month box wants YYYY-MM, not the YYYY-MM-DD a type=date box takes."""
+    if (field.get_attribute("type") or "").lower() == "month" and re.match(r"^\d{4}-\d{2}-\d{2}$", iso):
+        return iso[:7]
+    return iso
 
 
 def scan_form(url: str, anchors: tuple[str, ...], hosts: tuple[str, ...], timeout_ms: int = 45000) -> tuple[list[FormQuestion], str]:

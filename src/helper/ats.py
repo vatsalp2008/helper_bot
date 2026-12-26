@@ -25,6 +25,9 @@ _HOSTS: list[tuple[str, str]] = [
     ("adp", r"(^|\.)workforcenow\.adp\.com$|^myjobs\.adp\.com$"),
     ("bamboohr", r"(^|\.)bamboohr\.com$"),
     ("jobvite", r"(^|\.)jobvite\.com$"),
+    # IBM's own careers site (an Avature form): its dropdown searches never answer helper's window, so Vatsal applies
+    # (2026-12-26: "put all IBM openings in helper assist"). Before Avature, which would claim ibmglobal.avature.net
+    ("ibm", r"^careers\.ibm\.com$|(^|\.)ibmglobal\.avature\.net$"),
     ("avature", r"(^|\.)avature\.net$"),
     ("oracle", r"(^|\.)oraclecloud\.com$"),
     ("eightfold", r"(^|\.)eightfold\.ai$"),
@@ -63,6 +66,9 @@ _JOB_ID_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # of Phoenix's 26122 came back under the second form after he'd applied through the first (2026-12-23)
     ("avature", re.compile(r"(?i)(?:/JobDetail/(?:[^/?#]+/)?|[?&](?:jobId|folderId)=)(\d+)\b")),
     ("icims", re.compile(r"/jobs/(\d+)/")),
+    # ADP names a job by jobId=<n> (Workforce Now) or reqId=<n> (MyJobs): iA's Nov 20 postings came back as new when
+    # their links gained requisitionId=<the same n> (2026-12-25)
+    ("adp", re.compile(r"(?i)[?&](?:jobId|reqId)=([\w-]+)")),
 ]
 
 
@@ -76,6 +82,22 @@ def job_id_from_url(url: Optional[str]) -> Optional[str]:
             if m:
                 return m.group(1).lower()
     return None
+
+
+# The posting's own labelled id in its text: "Req ID: 531443" on jobs.sw.siemens.com, whose links carry a GUID, and
+# "Job ID\n531443" on siemens.avature.net/.../JobDetail/531443. One Siemens job on its two sites read as two postings,
+# and three were built again five days after he'd applied (2026-12-25)
+_TEXT_JOB_ID_RE = re.compile(r"(?im)\b(?:job|req(?:uisition)?)\.?[ \t]*(?:id|#|number|no\.?)[ \t]*[:#]?[ \t]*\n?[ \t]*"
+                             r"([A-Za-z]{0,6}[-_]?\d[\w-]{3,})")
+
+
+def text_job_id(text: Optional[str], min_length: int = 5) -> Optional[str]:
+    """The first labelled job or requisition id in a posting's text, lowercased; short ones ("Requisition ID: 2082")
+    are too likely to match another company's posting to be kept as an id."""
+    m = _TEXT_JOB_ID_RE.search(text or "")
+    if not m or len(m.group(1)) < min_length:
+        return None
+    return m.group(1).lower()
 
 
 def job_id_key(job_id: Optional[str]) -> str:
@@ -104,7 +126,10 @@ def normalize_url(url: Optional[str]) -> Optional[str]:
     host = (parsed.hostname or "").lower().removeprefix("www.")
     path = re.sub(r"/(?:apply|application)(?:/(?:applyManually|autofillWithResume|useMyLastApplication))?/?$", "",
                   parsed.path.rstrip("/"), flags=re.I)
-    keep = sorted(f"{k.lower()}={v}" for k, v in parse_qsl(parsed.query) if k.lower() in _ID_QUERY_KEYS)
+    keep: list[str] = []
+    for key, value in sorted((k.lower(), v) for k, v in parse_qsl(parsed.query) if k.lower() in _ID_QUERY_KEYS):
+        if not any(k.endswith(f"={value}") for k in keep):  # ADP's jobId=<n>&requisitionId=<n> names one job twice
+            keep.append(f"{key}={value}")
     return (f"{host}{path}".lower() + (f"?{'&'.join(keep)}" if keep else "")) or None
 
 

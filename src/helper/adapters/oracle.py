@@ -382,12 +382,50 @@ def _wait_at_submit(page: Any, ctx: FlowContext) -> str:
             pass
         here = urlparse(page.url).path
         if here != path and (saving or _PROFILE_PATH_RE.search(here)):
+            # Oracle can ask for an emailed "Confirm Your Identity" code after SUBMIT, and the application stays a
+            # draft until the code is in: helper logged Oceaneering's C++ Robotics application as sent from that page,
+            # closed the window, and Oceaneering wrote that the draft was still pending (2026-12-25)
+            if not _PROFILE_PATH_RE.search(here) and _code_page_soon(page):
+                return "changed"
             _SUBMITTED.add(id(page))
             return "confirmed"
         if here != path or (not saving and _button(page, _SUBMIT_RE) is None) or ctx.go_on():
             return "changed"  # another page: an emailed code, an error page, Oracle's job search after a session end
         page.wait_for_timeout(int(ctx.poll_seconds * 1000))
     return "timeout"
+
+
+def _await_email_step(page: Any, seconds: float = 15) -> None:
+    """Oracle's email step (.../apply/email) draws its email box late, after other boxes: Oceaneering's chat
+    assistant's "Ask Me Something" box came first, helper read the step as a form page, and left the terms box to
+    Vatsal (2026-12-25). On that address, wait for the email box or the code boxes."""
+    if not urlparse(page.url).path.rstrip("/").endswith("/apply/email"):
+        return
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if _visible(page, "input[name=primary-email]") or common.asks_for_emailed_code(page) \
+                    or not urlparse(page.url).path.rstrip("/").endswith("/apply/email"):
+                return
+        except Exception:
+            return
+        page.wait_for_timeout(500)
+
+
+def _code_page_soon(page: Any, seconds: float = 6) -> bool:
+    """Whether the page after SUBMIT turns out to be Oracle's emailed-code page (it draws its code boxes late)."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            if _stage(page) == "code":
+                return True
+            if is_confirmation(page) or _PROFILE_PATH_RE.search(urlparse(page.url).path):
+                return False
+        except Exception:
+            return False
+        if time.monotonic() >= deadline:
+            return False
+        page.wait_for_timeout(500)
 
 
 def _moved(page: Any, before: str, seconds: float = 12) -> str:
@@ -408,9 +446,11 @@ _VERIFY_RE = re.compile(r"(?i)^\s*verify\s*$")
 def _emailed_code(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     """Oracle's "Confirm your identity" code, read from Gmail and typed in (Vatsal, 2026-11-27). Once per run: a second
     code page (a wrong or expired code) is his. True when Oracle took the code and moved on."""
-    if ctx.from_email is None or "emailed code" in out.done:
+    # one code to sign in and one after SUBMIT (Oceaneering asks for both, 2026-12-25)
+    slot = "emailed code after submit" if id(page) in _AT_SUBMIT else "emailed code"
+    if ctx.from_email is None or slot in out.done:
         return False
-    out.done.add("emailed code")
+    out.done.add(slot)
     ctx.say("Oracle emailed a one-time code; helper is reading it from Gmail (up to 4 minutes).")
     code = ctx.from_email("oracle", time.time() - 180, urlparse(page.url).hostname or "")
     if not code:
@@ -525,6 +565,7 @@ def _one_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str], 
     if captcha_visible(page):
         return _hand_over(page, ctx, "Oracle is showing a CAPTCHA check. Solve it in the window; helper never does "
                                      "(rule 6), and carries on when the page moves.") == "timeout"
+    _await_email_step(page)
     stage = _stage(page)
     _dump(page, n)
     if stage == "posting":
@@ -602,6 +643,68 @@ def _accept(box: Any) -> bool:
     return common.tick(box)
 
 
+_STREET_STATE_JS = r"""key => {
+  const row = document.querySelector('[data-helper-key="' + key + '"]');
+  const box = row && (row.matches('input') ? row : row.querySelector('input'));
+  return box ? {empty: !(box.value || '').trim(), invalid: box.getAttribute('aria-invalid') === 'true'} : null;
+}"""
+
+
+def _street_again(page: Any, ctx: FlowContext, out: FlowResult, answers: list[Any]) -> None:
+    """Address Line 1 checked once everything else on the page is filled: picking City, ZIP or County again (helper's
+    last pass over empty place boxes) empties it, and MAPEI's SUBMIT was refused four times with "The Address Line 1
+    field is required." though helper had picked a suggestion (2026-12-26). An empty or invalid street box gets its
+    suggestion picked once more, last."""
+    for a in answers:
+        if getattr(a, "key", None) != "address_street" or not a.value:
+            continue
+        try:
+            state = page.main_frame.evaluate(_STREET_STATE_JS, a.field)
+        except Exception:
+            state = None
+        if not state or not (state["empty"] or state["invalid"]):
+            continue
+        (result,) = generic.fill_form(page.main_frame, [a], ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
+        out.results = [r for r in out.results if r.field != a.field] + [result]
+        detail = "" if result.ok else f" ({re.sub(r'[0-9]', '#', result.detail or '')[:200]})"  # no address printed
+        ctx.say(f"Address Line 1 was {'empty' if state['empty'] else 'refused'} after the other boxes; helper picked "
+                f"its suggestion again: {'Oracle took it' if result.ok else 'not taken'}{detail}.")
+
+
+_LIMIT_JS = r"""key => {
+  const box = document.querySelector('[data-helper-key="' + key + '"]');
+  const row = box && (box.closest('.input-row') || box.parentElement);
+  const m = row && (row.innerText || '').match(/\bmaximum of (\d{1,5}) characters\b/i);
+  return m ? parseInt(m[1], 10) : null;
+}"""
+
+
+def _redraft_too_long(page: Any, ctx: FlowContext, out: FlowResult, answers: list[Any], before: str) -> None:
+    """Oracle names a written answer's limit only once the box is filled: "Enter a maximum of 200 characters." under
+    MAPEI's career question, whose 552-character draft held SUBMIT (2026-12-25). Such an answer goes back to Claude
+    with the limit, once, and is filled again."""
+    over = []
+    for a in answers:
+        if a.type not in ("textarea", "text") or not a.value or getattr(a, "max_length", None):
+            continue
+        try:
+            limit = page.main_frame.evaluate(_LIMIT_JS, a.field)
+        except Exception:
+            limit = None
+        if limit and len(a.value) > limit:
+            a.max_length, a.kind, a.value, a.status = limit, "unknown", None, "ready"
+            a.note = f"Oracle takes at most {limit} characters here"
+            over.append(a)
+    if not over:
+        return
+    ctx.say(f"Oracle limits {len(over)} written answer(s) to fewer characters; asking Claude for shorter ones.")
+    ctx.ask_claude(over, lambda: _page_moved(page, before, ctx))
+    ready = [a for a in over if a.value]
+    if ready:
+        out.results += generic.fill_form(page.main_frame, ready, ctx.resume_pdf, country=None, city=None,
+                                         pause=ctx.pause)
+
+
 def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str]) -> bool:
     before = signature(page)
     root = page.main_frame
@@ -611,13 +714,23 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
     answers = ctx.plan(questions) if questions else []
     if answers:
         ctx.ask_claude(answers, lambda: _page_moved(page, before, ctx))
-        out.results += generic.fill_form(root, _street_last(answers), ctx.resume_pdf, country=None, city=None,
-                                         pause=ctx.pause)
+        results = generic.fill_form(root, _street_last(answers), ctx.resume_pdf, country=None, city=None,
+                                    pause=ctx.pause)
+        streets = {a.field for a in answers if getattr(a, "key", None) == "address_street"}
+        if any(r.field in streets and not r.ok for r in results):
+            # the page as helper left it when Oracle took none of its address suggestions (MAPEI and First Solar
+            # refused SUBMIT with "1 issue" over Address Line 1, 2026-12-25)
+            _dump(page, "address")
+            ctx.say("Oracle didn't take an address suggestion for Address Line 1, so helper won't click SUBMIT; the "
+                    "page is saved as oracle_page_address.html.")
+        out.results += results
         out.answers += answers
     out.results += _upload_documents(page, ctx, answers)
     out.results += _fill_links(page, ctx)
     out.results += _fill_history(page, ctx)
     answers += _fill_new_fields(page, ctx, out, {q.field_name for q in found}, before)
+    _redraft_too_long(page, ctx, out, answers, before)
+    _street_again(page, ctx, out, answers)
     missing = [a for a in answers if a.required and (a.kind == "unknown" or a.value is None) and a.type != "file"]
     submit, nxt = _pagination(page)
     if submit is not None and nxt is None:
@@ -633,8 +746,9 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
         if gaps:
             note += " These required fields look empty: " + "; ".join(gaps[:8]) + "."
             _save_gaps(page, gaps, out)
+        # the website links are optional: one that didn't take never holds the submit (2026-12-25)
         failed = [r.label + (f" ({r.detail})" if r.detail else "") for r in out.results
-                  if not r.ok and r.field.startswith("oracle:")]
+                  if not r.ok and r.field.startswith("oracle:") and not r.field.startswith("oracle:link-")]
         if failed:
             note += " helper couldn't finish: " + "; ".join(dict.fromkeys(failed[:6])) + "."
         _AT_SUBMIT.add(id(page))
@@ -653,6 +767,10 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
         result = _wait_at_submit(page, ctx)
         if result == "changed":
             out.reached_review = False
+            issues = _issues(page)
+            if issues:  # what Oracle refused, by its own words, and the page as it showed them
+                _dump(page, "refused")
+                ctx.say("Oracle listed these issues: " + "; ".join(issues[:8]) + " (page saved as oracle_page_refused.html).")
         return result == "changed"
     if missing:
         return _hand_over(page, ctx, "these required questions need your answer in the window: "
@@ -850,9 +968,11 @@ def _fill_links(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
             if not box.count():
                 break
         try:
-            if (box.first.input_value() or "").strip():
+            if not box.first.is_visible():  # a link box out of sight waited 30 seconds and held the submit (Manitowoc,
+                continue                    # First Solar, 2026-12-25)
+            if (box.first.input_value(timeout=5000) or "").strip():
                 continue
-            box.first.fill(url)
+            box.first.fill(url, timeout=5000)
             box.first.dispatch_event("change")
             results.append(common.FieldResult(f"oracle:link-{n}", f"Link {n}", True, url))
         except Exception as exc:
@@ -936,6 +1056,24 @@ def _locked(root: Any, key: str) -> bool:
         return bool(root.locator(f"[data-helper-key={json.dumps(key, ensure_ascii=False)}]").first.evaluate(_LOCKED_JS))
     except Exception:
         return False
+
+
+_ISSUES_JS = r"""() => [...document.querySelectorAll('.input-row__validation')].filter(p => p.getClientRects().length)
+  .map(p => {
+    const row = p.closest('.input-row');
+    const label = row && row.querySelector('label, .input-row__label');
+    const what = ((label && label.innerText) || p.id || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const why = (p.innerText || '').replace(/\s*\(\d+ (?:out of \d+ )?issues?\)\s*$/i, '').replace(/\s+/g, ' ').trim();
+    return what + ': ' + why;
+  })"""
+
+
+def _issues(page: Any) -> list[str]:
+    """The issues Oracle shows after refusing SUBMIT ("Address Line 1: The Address Line 1 field is required.")."""
+    try:
+        return list(dict.fromkeys(page.main_frame.evaluate(_ISSUES_JS)))
+    except Exception:
+        return []
 
 
 def _required_gaps(page: Any) -> list[str]:

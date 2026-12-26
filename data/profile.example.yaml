@@ -43,6 +43,7 @@ tier1:                        # auto-filled without asking
   nuid: null
   citizenship: null
   citizenship_since: null
+  birth_date: null  # YYYY-MM-DD, forms only (IBM's pre-employment check asks day and month)
   willing_to_relocate: null
   work_location_preferences: null
   # [{language, level}] for forms' Languages sections, e.g. English, Fluent

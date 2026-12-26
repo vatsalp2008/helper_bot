@@ -183,6 +183,27 @@ def test_a_page_that_says_the_job_closed_is_a_closed_posting(browser: Any) -> No
     page.close()
 
 
+def test_a_footer_get_updates_box_is_not_the_application(browser: Any) -> None:
+    # Ventrilo on rippling-ats.com (HiringThing, 2026-12-25): the footer's one email box ("Get Updates") passed for the
+    # form, so helper never clicked "Apply for this position" and found none of the application's fields
+    page = browser.new_page()
+    page.set_content("<body><h1>Software Engineer Intern</h1><p>" + "Ship production-grade code. " * 20 + "</p>"
+                     "<button type=button aria-label='Apply for this position' onclick=\"document.getElementById('slot')"
+                     ".innerHTML = document.getElementById('tpl').innerHTML\"><span>Apply for this position</span>"
+                     "</button><div id=slot></div><template id=tpl><form id=app><label>First Name <input name=first>"
+                     "</label><label>Last Name <input name=last></label><label>Email Address <input type=email "
+                     "name=email></label><label>Resume <input type=file name=resume></label><button type=submit>"
+                     "Submit Application</button></form></template>"
+                     "<div id=careers-page-footer><h4>Get Updates</h4><div>Enter your email address to get a weekly "
+                     "email when new positions are posted.</div><form><input name='user[email]' type=email "
+                     "placeholder='Enter your email address'><span aria-hidden=true>send</span></form></div></body>")
+    assert generic._anchored_form(page, 300) is None
+    form = generic.find_form(page, timeout_ms=1000)
+    assert form is not None and page.locator("#app").is_visible()
+    assert "First Name" in [q.label.rstrip(" *") for q in generic.discover(form)]
+    page.close()
+
+
 def test_a_job_alert_sign_up_beside_the_application_is_not_its_form(browser: Any) -> None:
     # isolvedhire (Capstone Research, 2026-12-23): the application starts with "Apply now: How would you like to
     # verify your identity?", and helper filled the Refer.io "Sign Up For Job Alerts!" box beside it instead
@@ -603,6 +624,290 @@ def test_a_styled_dropdown_with_an_empty_select_is_picked_from_its_menu(browser:
     state.value = "Ontario"
     (result,) = generic.fill_form(page, [state], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
     assert not result.ok and "no option matches 'Ontario'" in result.detail
+    page.close()
+
+
+def test_a_select_whose_label_shares_its_id_is_read_and_filled(browser: Any, tmp_path: Path) -> None:
+    """Paylocity gives each EEO question's <label> the select's own id, and the select names that id in
+    aria-labelledby, so it has no labels: helper read 0 questions and the page refused Next with "This question is
+    required." (Chartway's Gender, Ethnicity and Veteran Status, 2026-12-25)."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form>
+      <div><div><span><label id="EEOQuestion-1" for="EEOQuestion-1">Gender</label></span></div>
+        <div><div><div><div class="p-dropdownlist"><div class="p-dropdown-list-wrapper">
+          <select id="EEOQuestion-1" aria-labelledby="EEOQuestion-1" required>
+            <option value="0">Please Select</option><option value="1">Female</option><option value="2">Male</option>
+            <option value="3">Decline to specify</option></select><span aria-hidden="true"></span>
+        </div></div></div></div></div></div>
+      <div><div><span><label id="EEOQuestion--2" for="EEOQuestion--2">Please select your Veteran Status
+        (VETS-4212):</label></span></div>
+        <div><div><div><div class="p-dropdownlist"><div class="p-dropdown-list-wrapper">
+          <select id="EEOQuestion--2" aria-labelledby="EEOQuestion--2" required>
+            <option value="0">Please Select</option><option value="-5">I am not a protected veteran</option>
+            <option value="-6">I choose not to self-identify</option></select>
+        </div></div></div></div></div></div>
+    </form>""")
+    got = {q.label: q for q in generic.discover(page)}
+    assert list(got) == ["Gender", "Please select your Veteran Status (VETS-4212):"]
+    gender = got["Gender"]
+    assert (gender.type, gender.required, gender.options) == ("select", True, ["Female", "Male", "Decline to specify"])
+    answer = PlannedAnswer(field=gender.field_name, label="Gender", type="select", required=True, kind="auto",
+                           value="Male", confidence=1.0, source="profile eeo")
+    (result,) = generic.fill_form(page, [answer], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert result.ok
+    assert page.evaluate("() => document.querySelector('select#EEOQuestion-1').value") == "2"
+    page.close()
+
+
+def test_a_select_whose_choices_load_late_is_picked_once_they_come(browser: Any, tmp_path: Path) -> None:
+    """Avature loads a dataset question's choices from its server, and again after the privacy tick: IBM's "Are you a
+    resident of China or South Korea?" held only "Select an option" when helper got there, and the page refused Next
+    (2026-12-25). A reload that drops the pick gets it picked again."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><div><label for="32764">Are you a resident of China or South Korea?</label>
+      <div><select name="32764" id="32764" required><option value="">Select an option</option></select></div></div>
+      </form>
+      <script>
+        const s = document.getElementById('32764');
+        const load = () => { s.innerHTML = '<option value="">Select an option</option>'
+          + '<option value="37">Yes</option><option value="38">No</option>'; };
+        setTimeout(load, 800);
+        let reloaded = false;  // the first pick sets off one more load, which empties it
+        s.addEventListener('change', () => { if (!reloaded) { reloaded = true; setTimeout(load, 50); } });
+      </script>""")
+    answer = PlannedAnswer(field="generic:32764", label="Are you a resident of China or South Korea?", type="select",
+                           required=True, kind="auto", value="No", confidence=1.0, source="rule")
+    page.evaluate("() => document.getElementById('32764').parentElement.setAttribute('data-helper-key', 'generic:32764')")
+    (result,) = generic.fill_form(page, [answer], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert (result.ok, result.value) == (True, "No")
+    assert page.evaluate("() => document.getElementById('32764').value") == "38"
+    page.close()
+
+
+def test_a_month_box_read_as_text_gets_year_and_month(browser: Any, tmp_path: Path) -> None:
+    """Avature's education "Start Date" is a type=month box that discover reads as text: "September 1, 2025" typed in
+    as text left it empty (IBM, 2026-12-25)."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><div><label for="s">Start Date</label><input type="month" id="s" name="37299-5-1"></div>
+      <div><label for="e">End date</label><input type="month" id="e" name="37299-4-1"></div></form>""")
+    start, end = generic.discover(page)
+    plan = [PlannedAnswer(field=q.field_name, label=q.label, type=q.type, required=False, kind="auto", value=v,
+                          confidence=1.0, source="the profile's schools")
+            for q, v in ((start, "October 1, 2021"), (end, "May 1, 2025"))]
+    results = generic.fill_form(page, plan, tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert all(r.ok for r in results)
+    assert page.evaluate("() => [s.value, e.value]") == ["2021-10", "2025-05"]
+    page.close()
+
+
+def test_a_numbered_box_never_takes_another_steps_answer(browser: Any, tmp_path: Path) -> None:
+    """Cornerstone numbers each step's boxes from field-0 again, and a refill's plan holds every step's answers: step
+    1's First Name, Last Name and Email got "Full Legal Name:", "Preferred Name" and "Decline to self identify" from
+    later steps (Chartway, 2026-12-25). A label that only shows the picked value after " * " is the same question."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><div><label>First Name*<input></label></div><div><label>Last Name*<input></label></div>
+      <div><label>Email*<input type="email"></label></div></form>""")
+    keys = [q.field_name for q in generic.discover(page)]
+    assert keys == ["generic:field-0", "generic:field-1", "generic:field-2"]
+
+    def a(field: str, label: str, value: str) -> Any:
+        return PlannedAnswer(field=field, label=label, type="text", required=True, kind="auto", value=value,
+                             confidence=1.0, source="profile")
+
+    plan = [a("generic:field-0", "First Name", "Alex"), a("generic:field-1", "Last Name", "Example"),
+            a("generic:field-2", "Email", "alex@mockmail.test"),
+            a("generic:field-0", "Full Legal Name:", "Alex Example"),
+            a("generic:field-1", "Preferred Name: (optional)", "Alex Example"),
+            a("generic:field-2", "Preferred Pronouns: (optional)", "Decline to self identify")]
+    results = generic.fill_form(page, plan, tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert page.evaluate("() => [...document.querySelectorAll('input')].map(i => i.value)") == [
+        "Alex", "Example", "alex@mockmail.test"]
+    assert [r.ok for r in results][:3] == [True, True, True]
+    page.close()
+
+
+def test_a_required_box_the_page_filled_is_kept_and_not_asked(browser: Any) -> None:
+    """IBM's Avature filled Country from his account and Cornerstone filled the job rows from the resume; helper asked
+    Claude about every one of them (2026-12-25). An empty required box is still asked."""
+    from helper.answers import PlannedAnswer
+    from helper.apply import _keep_shown
+
+    page = browser.new_page()
+    page.set_content("""<form><div><label for="c">Country *</label><select id="c" name="c" required>
+        <option value=""></option><option value="us" selected>United States</option></select></div>
+      <div><label for="s">Skill / Certification *</label><input id="s" name="s" required value="Python"></div>
+      <div><label for="d">Degree *</label><input id="d" name="d" required></div></form>""")
+    questions = generic.discover(page)
+    plan = [PlannedAnswer(field=q.field_name, label=q.label, type=q.type, required=True, kind="unknown", value=None)
+            for q in questions]
+    _keep_shown(generic, page.main_frame, plan)
+    assert [(a.label, a.kind) for a in plan] == [("Country", "skip"), ("Skill / Certification", "skip"),
+                                                  ("Degree", "unknown")]
+    page.close()
+
+
+def test_a_last_step_that_thanks_him_above_its_submit_button_is_not_the_confirmation(browser: Any) -> None:
+    """Cornerstone's step 8 of 8 says "Thank you for applying with Chartway!" above its Submit button; helper logged
+    the application as sent and closed the window before anything was sent (2026-12-25)."""
+    from helper.adapters import common
+
+    page = browser.new_page()
+    page.set_content("""<h1>Summer Internship - Core Developer</h1><p>Step 8 of 8</p><h3>Submit Application</h3>
+      <p>Thank you for applying with Chartway! We will be contacting those applicants who best meet our needs.</p>
+      <button>Cancel</button><button>Save</button><button>Back</button><button>Submit</button>""")
+    assert not common.is_confirmation(page)
+    page.set_content("<h1>Thank you for applying with Chartway!</h1><p>We received your application.</p>")
+    assert common.is_confirmation(page)
+    page.close()
+
+
+def test_a_dropdown_pick_the_page_drops_later_is_picked_again(browser: Any, tmp_path: Path) -> None:
+    """IBM's Avature reloaded "Are you a resident of China or South Korea?" a moment after helper picked "No", and the
+    page refused Next with "This field is required" (2026-12-25)."""
+    import time as _time
+
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><div><label for="r">Are you a resident of China or South Korea?</label><select id="r"
+        name="r" required><option value="">Select an option</option><option value="37">Yes</option>
+        <option value="38">No</option></select></div>
+      <div><label for="t">Phone</label><input id="t" name="t"></div></form>
+      <script>
+        const s = document.getElementById('r');
+        let reloaded = false;  // the first pick sets off a reload of the choices a little later, which empties it
+        s.addEventListener('change', () => {
+          if (reloaded) return;
+          reloaded = true;
+          setTimeout(() => { s.innerHTML = '<option value="">Select an option</option>'
+            + '<option value="37">Yes</option><option value="38">No</option>'; }, 450);
+        });
+      </script>""")
+    questions = generic.discover(page)
+    plan = [PlannedAnswer(field=q.field_name, label=q.label, type=q.type, required=True, kind="auto", value=v,
+                          confidence=1.0, source="rule") for q, v in zip(questions, ["No", "555-0100"])]
+    results = generic.fill_form(page, plan, tmp_path / "r.pdf", country=None, city=None,
+                                pause=lambda: _time.sleep(0.4))
+    assert all(r.ok for r in results), results
+    assert page.evaluate("() => document.getElementById('r').value") == "38"
+    page.close()
+
+
+def test_an_earlier_planned_question_that_shows_later_on_the_page_is_filled(browser: Any) -> None:
+    """Chartway's Race shows only after Ethnicity is picked; a refill's page plan didn't hold it, the old plan did, and
+    the EEO page stalled with Race empty (2026-12-25)."""
+    from helper.answers import PlannedAnswer
+    from helper.apply import _shown_again
+
+    page = browser.new_page()
+    page.set_content("""<form><div><label for="e">Ethnicity</label><select id="e"><option>Please Select</option>
+        <option>Hispanic or Latino</option><option>Other</option></select></div>
+      <div><label for="r">Race</label><select id="r"><option>Please Select</option><option>Asian</option></select></div>
+      <div><label for="field-9">City</label><input id="field-9"></div></form>""")
+
+    def a(field: str, label: str, value: str) -> Any:
+        return PlannedAnswer(field=field, label=label, type="select", required=True, kind="auto", value=value)
+
+    ethnicity, race = a("generic:e", "Ethnicity", "Other"), a("generic:r", "Race", "Asian")
+    other_step = a("generic:field-9", "Phone", "555")  # another step's box with this number
+    got = _shown_again(generic, page.main_frame, [ethnicity, race, other_step], [ethnicity])
+    assert got == [race]
+    page.close()
+
+
+def test_a_date_in_parts_takes_its_fieldsets_question(browser: Any) -> None:
+    """IBM's Avature names each box of "Please indicate your day and month of birth" only "Month" and "Day"; they
+    came to Claude as two bare boxes and held the page (2026-12-25)."""
+    page = browser.new_page()
+    page.set_content("""<form><div class="fieldSpec DateFormField isRequired"><fieldset>
+      <legend id="35979-label">Please indicate your day and month of birth. This data is collected for pre-employment
+        verification checks.<span aria-hidden="true"> *</span></legend>
+      <input type="hidden" id="35979" name="35979" required>
+      <div><div data-x="m"><label for="35979_month">Month</label><select id="35979_month" name="35979_month" required>
+        <option value="">Select</option><option value="1">January</option><option value="2">February</option></select>
+      </div><div><label for="35979_day">Day</label><select id="35979_day" name="35979_day" required>
+        <option value="">Select</option><option value="1">1</option><option value="2">2</option></select></div></div>
+      </fieldset></div>
+      <div><label for="m2">Month</label><select id="m2" name="m2"><option>January</option></select></div></form>""")
+    labels = [q.label for q in generic.discover(page)]
+    assert labels[0].startswith("Please indicate your day and month of birth") and labels[0].endswith(": Month")
+    assert labels[1].endswith("verification checks.: Day")
+    assert labels[2] == "Month"  # no fieldset around it: the label stays as it is
+    page.close()
+
+
+def test_a_question_about_this_requirement_names_it(browser: Any) -> None:
+    """IBM's "Can you meet this requirement?" follows "This job role requires the below working arrangement:" and
+    "Hybrid" in the boxes before it, and came to Claude without them (2026-12-25)."""
+    from helper.answers import plan_answers
+
+    page = browser.new_page()
+    page.set_content("""<form><fieldset>
+      <div class="fieldSpec"><div>This job role requires the below working arrangement:</div></div>
+      <div class="fieldSpec"><label for="20399"></label><div>Hybrid<input type="hidden" id="20399" value="1"></div></div>
+      <div class="fieldSpec"><label for="20400">Can you meet this requirement?<span> *</span></label>
+        <select name="20400" id="20400" required><option value="">Select an option</option><option>Yes</option>
+        <option>No</option></select></div></fieldset></form>""")
+    (question,) = generic.discover(page)
+    assert question.label == ("This job role requires the below working arrangement: Hybrid Can you meet this "
+                              "requirement?")
+    page.close()
+
+
+def test_a_select2_search_that_lists_nothing_until_typed_is_searched(browser: Any, tmp_path: Path) -> None:
+    """IBM's Avature university list (Select2) showed "No results found" until a name was typed into the search field
+    it opens, and the box stayed empty (2026-12-26)."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><div class="fieldSpec"><label for="uni" id="uni-label">University *</label>
+      <select id="uni" name="uni" class="select2-hidden-accessible" aria-hidden="true" tabindex="-1"><option></option></select>
+      <span class="select2 select2-container"><span class="selection"><span class="select2-selection" role="combobox"
+        aria-labelledby="uni-label" aria-haspopup="true" aria-expanded="false" aria-required="true" tabindex="0">
+        <span class="select2-selection__rendered">Select an option</span></span></span></span></div></form>
+    <script>
+      const schools = ['Northeastern Illinois University', 'Northeastern University', 'Northwestern University'];
+      const combo = document.querySelector('[role=combobox]');
+      combo.addEventListener('click', () => {
+        if (document.querySelector('.select2-container--open')) return;
+        document.body.insertAdjacentHTML('beforeend', `<span class="select2-container select2-container--open">
+          <span class="select2-dropdown"><span class="select2-search"><input class="select2-search__field"
+          type="search" aria-controls="uni-results"></span><ul id="uni-results" role="listbox">
+          <li role="alert" class="select2-results__message">No results found</li></ul></span></span>`);
+        combo.setAttribute('aria-expanded', 'true');
+        combo.setAttribute('aria-owns', 'uni-results');
+        const field = document.querySelector('.select2-search__field');
+        field.addEventListener('input', () => {
+          const hits = schools.filter(s => field.value.length >= 3 && s.toLowerCase().includes(field.value.toLowerCase()));
+          document.getElementById('uni-results').innerHTML = hits.length
+            ? hits.map(h => `<li role="treeitem" class="select2-results__option">${h}</li>`).join('')
+            : '<li role="alert" class="select2-results__message">No results found</li>';
+          document.querySelectorAll('#uni-results [role=treeitem]').forEach(li => li.addEventListener('mouseup', () => {
+            const sel = document.getElementById('uni');
+            sel.innerHTML = `<option selected>${li.innerText}</option>`;
+            document.querySelector('.select2-selection__rendered').innerText = li.innerText;
+            document.querySelector('.select2-container--open').remove();
+            combo.setAttribute('aria-expanded', 'false');
+          }));
+        });
+      });
+    </script>""")
+    # the hidden list and the box that searches it read as two questions, as on IBM's page; either one fills it
+    hidden, shown = generic.discover(page)
+    assert (hidden.field_name, shown.label) == ("generic:uni", "University")
+    answer = PlannedAnswer(field=hidden.field_name, label=hidden.label, type="select", required=True,
+                           kind="auto", value="Northeastern University", confidence=1.0, source="Claude (confirm)")
+    (result,) = generic.fill_form(page, [answer], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert (result.ok, result.value) == (True, "Northeastern University"), result
+    assert page.evaluate("() => document.getElementById('uni').value") == "Northeastern University"
     page.close()
 
 
@@ -2056,6 +2361,24 @@ def test_an_adp_posting_reads_its_role_from_the_job_header() -> None:  # Milwauk
     assert adp_title("Data Analyst Intern", text) == "Data Analyst Intern"
 
 
+def test_an_adp_myjobs_posting_reads_the_shown_job_not_its_hidden_privacy_statement(browser: Any) -> None:
+    # Brady (2026-12-25): a hidden #content held the privacy statement, and innerText of a hidden element is all its
+    # text, so the posting read as 15,000 characters of privacy policy and the employer as "Myjobs"
+    privacy = "<p>Brady Corporation values your trust and is committed to protecting personal information.</p>" * 80
+    html = ('<html><body><div id="content" style="display:none">' + privacy + '</div><div class="cx-page">'
+            '<h1>Software Development Intern</h1><div>#5071 Milwaukee, Wisconsin, United States</div>'
+            '<div class="job">What We Need: Brady Corp is seeking a Software Development Intern who loves technical '
+            'challenges across the software development lifecycle. You will build web applications in C# and React.'
+            '</div></div></body></html>')
+    page = browser.new_page()
+    page.route("https://myjobs.adp.com/**", lambda route: route.fulfill(status=200, content_type="text/html", body=html))
+    page.goto("https://myjobs.adp.com/bradycorp/cx/job-details?reqId=5001242071800")
+    title, company, text = generic.read_posting(page)
+    assert (title, company) == ("Software Development Intern", "")
+    assert "What We Need" in text and "privacy" not in text.lower(), text[:200]
+    page.close()
+
+
 AVATURE_LOGIN = """<html><body><h2>Login / Registration</h2>
 <form id="login" method="post" action="/login"><h3>Already registered?</h3>
   <label for="em">Email</label><input id="em" name="username" type="text">
@@ -2100,14 +2423,21 @@ def test_an_avature_site_with_his_account_is_signed_in_once_not_registered(
     assert len(posted) == 1 and "candidate%40example.com" in posted[0] and "a-long-test-password" in posted[0]
     assert state.options["avature_sign_in_tried"] and page.get_by_text("Personal information").count()
 
-    page.goto("https://jobs.mockco.test/en_US/externaljobs/Apply/1")  # never a second try in the same run (rule 8)
+    page.goto("https://jobs.mockco.test/en_US/externaljobs/Apply/1")  # never a second try in the same fill (rule 8)
     assert apply_mod._avature_sign_in(paths, state, page) is False and len(posted) == 1
+    # a refill's fresh window (another fill process) signs in again after a sign-in that went through (Siemens LCS,
+    # 2026-12-25), but not after one that never completed
+    refill = SimpleNamespace(options={"avature_sign_in_tried": -1, "avature_signed_in": True})
+    assert apply_mod._avature_sign_in(paths, refill, page) is True and len(posted) == 2
+    page.goto("https://jobs.mockco.test/en_US/externaljobs/Apply/1")
+    unsure = SimpleNamespace(options={"avature_sign_in_tried": True})
+    assert apply_mod._avature_sign_in(paths, unsure, page) is False and len(posted) == 2
 
     other = browser.new_page()  # a site with no account of his: left to the usual flow, nothing typed
     other.route("https://jobs.other.test/**", serve)
     other.goto("https://jobs.other.test/en_US/externaljobs/Apply/1")
     assert apply_mod._avature_sign_in(paths, SimpleNamespace(options={}), other) is None
-    assert other.locator("#pw").input_value() == "" and len(posted) == 1
+    assert other.locator("#pw").input_value() == "" and len(posted) == 2
 
 
 AVATURE_LATE_COOKIES = AVATURE_LOGIN.replace("</body>", """
@@ -2281,3 +2611,330 @@ def test_an_eightfold_page_hands_over_to_the_workday_posting_it_applies_through(
 
     job = fetch_job("https://jobs.mockco.com/careers/job/893399494207", session=session, scan=no_scan)
     assert handed == [workday] and (job.ats, job.job_id) == ("workday", "JR2031573")
+
+
+IBMID_PAGE = """<html><body><h1>Log in to IBM</h1>
+<div id=step1><label for=u>IBMid</label><input id=u name=username type=text>
+  <label><input type=checkbox> Remember me</label><button id=cont onclick="go()">Continue</button></div>
+<div id=step2 hidden><label for=p>Password</label><input id=p name=password type=password>
+  <button id=login onclick="login()">Log in</button><p id=err hidden>Incorrect IBMid or password. Try again.</p></div>
+<script>
+function go() { document.getElementById('step1').hidden = true; document.getElementById('step2').hidden = false; }
+function login() {
+  const v = document.getElementById('p').value;
+  window.tries = (window.tries || 0) + 1;
+  if (v === 'ibm-test-password') { location.href = 'https://careers.mockibm.test/apply'; return; }
+  document.getElementById('err').hidden = false; document.getElementById('p').value = '';
+}
+</script></body></html>"""
+
+
+def test_ibmid_signs_in_with_the_second_password_once_the_first_is_refused(
+        browser: Any, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # IBM (2026-12-25): Apply opens IBMid; Vatsal: "same login as Siemens", and his IBM password if that's refused
+    from types import SimpleNamespace
+
+    import helper.apply as apply_mod
+    from helper.config import Paths
+
+    paths = Paths(repo)
+    (repo / "data" / "accounts.yaml").write_text("ibmid:\n- ibmid:login.ibm.com\n", encoding="utf-8")
+    monkeypatch.setenv("WORKDAY_EMAIL", "candidate@example.com")
+    monkeypatch.setenv("APPLICATION_PASSWORD_LONG", "a-long-test-password")
+    monkeypatch.setenv("IBM_PASSWORD", "ibm-test-password")
+    monkeypatch.setattr(apply_mod, "save_state", lambda *a, **k: None)
+    page = browser.new_page()
+    page.route("https://login.ibm.com/**", lambda r: r.fulfill(status=200, content_type="text/html", body=IBMID_PAGE))
+    page.route("https://careers.mockibm.test/**",
+               lambda r: r.fulfill(status=200, content_type="text/html", body=AVATURE_APPLICATION))
+    page.goto("https://login.ibm.com/authsvc/mtfim/sps/authsvc?PolicyId=x")
+    state = SimpleNamespace(options={})
+    assert apply_mod._ibmid_sign_in(paths, state, page) is True
+    assert page.url.startswith("https://careers.mockibm.test/") and state.options["ibmid_signed_in"]
+    # a second try in the same fill never types again
+    page.goto("https://login.ibm.com/authsvc/mtfim/sps/authsvc?PolicyId=x")
+    assert apply_mod._ibmid_sign_in(paths, state, page) is False and page.locator("#u").input_value() == ""
+    # no listed account: nothing is typed
+    (repo / "data" / "accounts.yaml").write_text("avature:\n- avature:jobs.siemens.com\n", encoding="utf-8")
+    assert apply_mod._ibmid_sign_in(paths, SimpleNamespace(options={}), page) is None
+    assert page.locator("#u").input_value() == ""
+    page.close()
+
+
+def test_ibmid_refusing_both_passwords_stops_every_window(browser: Any, repo: Path,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    import helper.apply as apply_mod
+    from helper.config import Paths
+
+    paths = Paths(repo)
+    (repo / "data" / "accounts.yaml").write_text("ibmid:\n- ibmid:login.ibm.com\n", encoding="utf-8")
+    monkeypatch.setenv("WORKDAY_EMAIL", "candidate@example.com")
+    monkeypatch.setenv("APPLICATION_PASSWORD_LONG", "wrong-one")
+    monkeypatch.setenv("IBM_PASSWORD", "wrong-two")
+    monkeypatch.setattr(apply_mod, "save_state", lambda *a, **k: None)
+    page = browser.new_page()
+    page.route("https://login.ibm.com/**", lambda r: r.fulfill(status=200, content_type="text/html", body=IBMID_PAGE))
+    page.goto("https://login.ibm.com/authsvc/mtfim/sps/authsvc?PolicyId=x")
+    assert apply_mod._ibmid_sign_in(paths, SimpleNamespace(options={}), page) is False
+    assert page.evaluate("() => window.tries") == 2
+    page.goto("https://login.ibm.com/authsvc/mtfim/sps/authsvc?PolicyId=x")
+    assert apply_mod._ibmid_sign_in(paths, SimpleNamespace(options={}), page) is False  # another window: no try
+    assert page.locator("#u").input_value() == ""
+    page.close()
+
+
+IBMID_CODE_PAGE = """<html><head><title>One-time Password Login</title></head><body><h1>Enter the code sent to your email</h1>
+<p>For added security, we sent a 6-digit code to can********@example.com.</p>
+<label for=c>Enter email code</label><div><span>V3280-</span><input id=c name=otp type=password maxlength=6></div>
+<button onclick="if (document.getElementById('c').value === '482913') location.href='https://careers.mockibm.test/apply'">
+Verify</button></body></html>"""
+
+
+def test_ibmid_reads_its_emailed_code_after_the_password(browser: Any, repo: Path,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    # IBM (2026-12-25): the password went through and IBMid asked for "the code sent to your email" (V3280-......)
+    from types import SimpleNamespace
+
+    import helper.apply as apply_mod
+    import helper.inbox as inbox_mod
+    from helper import mailcodes
+    from helper.config import Paths
+
+    paths = Paths(repo)
+    (repo / "data" / "accounts.yaml").write_text("ibmid:\n- ibmid:login.ibm.com\n", encoding="utf-8")
+    for k, v in {"WORKDAY_EMAIL": "candidate@example.com", "APPLICATION_PASSWORD_LONG": "ibm-test-password",
+                 "GMAIL_ADDRESS": "candidate@example.com", "GMAIL_APP_PASSWORD": "x"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(apply_mod, "save_state", lambda *a, **k: None)
+    monkeypatch.setattr(apply_mod, "_say", lambda s: None)
+    monkeypatch.setattr(inbox_mod, "gmail_from_env", lambda paths: (SimpleNamespace(close=lambda: None), None))
+    asked: list[Any] = []
+    monkeypatch.setattr(mailcodes, "wait_for", lambda req, source, **k: (asked.append(req), "482913")[1])
+    page = browser.new_page()
+    code_page = IBMID_PAGE.replace("location.href = 'https://careers.mockibm.test/apply'",
+                                   "document.documentElement.innerHTML = " + json.dumps(IBMID_CODE_PAGE))
+
+    def serve(route: Any) -> None:
+        route.fulfill(status=200, content_type="text/html", body=code_page)
+
+    page.route("https://login.ibm.com/**", serve)
+    page.route("https://careers.mockibm.test/**",
+               lambda r: r.fulfill(status=200, content_type="text/html", body=AVATURE_APPLICATION))
+    page.goto("https://login.ibm.com/authsvc/mtfim/sps/authsvc?PolicyId=x")
+    state = SimpleNamespace(options={})
+    assert apply_mod._ibmid_sign_in(paths, state, page) is True
+    assert asked and asked[0].kind == "ibmid" and asked[0].hint == "V3280"
+    page.close()
+
+
+def test_ibmids_code_email_is_matched_by_the_prefix_the_page_shows() -> None:
+    import time
+    from email.message import EmailMessage
+    from email.utils import formatdate
+
+    from helper import mailcodes
+
+    def mail(sender: str, body: str) -> bytes:
+        msg = EmailMessage()
+        msg["From"], msg["Subject"], msg["Date"] = sender, "Your IBM verification code", formatdate(time.time())
+        msg.set_content(body)
+        return bytes(msg)
+
+    req = mailcodes.Request(kind="ibmid", since=time.time() - 60, host="login.ibm.com", company="IBM", hint="V3280")
+    assert mailcodes.match(mail("IBM <ibmacct@iam.ibm.com>", "Your one-time code is V3280-482913."), req) == "482913"
+    assert mailcodes.match(mail("IBM <ibmacct@iam.ibm.com>", "Your one-time code is K1111-555555."), req) is None
+    assert mailcodes.match(mail("Someone <x@example.com>", "Your code is V3280-482913."), req) is None
+
+
+_ORACLE_GRID_ADDRESS = """<div data-helper-key="generic:addressLine1"><label for="a1">Address Line 1 *</label>
+  <input id="a1" name="addressLine1" type="text" role="combobox" aria-autocomplete="list" aria-haspopup="grid"
+    aria-controls="a1-grid" aria-invalid="false" aria-describedby="oracle-maps-search-hint a1-error"
+    class="cx-select-input cx-select-input--auto-suggest"></div>
+  <div id="a1-grid" role="grid"></div>
+  <script>
+    const box = document.getElementById('a1'), grid = document.getElementById('a1-grid');
+    window.refuse = window.refuse || [];  // suggestions the page won't take (it keeps the box invalid)
+    window.listing = window.listing === undefined ? true : window.listing;
+    const draw = rows => {
+      grid.innerHTML = rows.map(t => `<div role="row"><div role="gridcell">${t}</div></div>`).join('');
+      grid.querySelectorAll('[role=gridcell]').forEach(c => c.addEventListener('click', () => {
+        box.value = c.textContent.split(',')[0];
+        grid.innerHTML = '';
+        box.setAttribute('aria-invalid', /\\b00000\\b/.test(c.textContent) && !window.refuse.includes(c.textContent)
+                                         ? 'false' : 'true');
+      }));
+    };
+    box.addEventListener('input', () => {
+      box.setAttribute('aria-invalid', 'true');
+      if (!window.listing || box.value.length < 3) { grid.innerHTML = ''; return; }
+      // the first matches come at once, from other states; his city's list a moment later, once ", springfield" is in
+      draw(['1200 EXAMPLE AVE NE, CEDAR RAPIDS, IOWA, 52402', '1200 EXAMPLE AVE NE, MINNEAPOLIS, MINNESOTA, 55418']);
+      const typed = box.value;
+      setTimeout(() => {
+        if (box.value !== typed || !/,\\s*springfield/i.test(typed)) return;
+        draw(['1200 EXAMPLE AVE NE, SPRINGFIELD, STATE', '1200 EXAMPLE AVE NE, SPRINGFIELD METRO AREA, STATE, 00000',
+              '1200 EXAMPLE AVE NE, SPRINGFIELD METRO AREA, STATE', '1200 EXAMPLE AVE NE, SPRINGFIELD, STATE, 00000']);
+      }, 600);
+    });
+  </script>"""
+
+
+def _street_answer(type_: str = "text") -> Any:
+    from helper.answers import PlannedAnswer
+
+    return PlannedAnswer(field="generic:addressLine1", label="Address Line 1", type=type_, required=True, kind="auto",
+                         key="address_street", value="1200 Example Ave NE", confidence=1.0, source="profile address",
+                         match_hint="Springfield 00000")
+
+
+def test_oracles_grid_address_search_picks_the_metro_area_zip_suggestion(browser: Any) -> None:
+    """First Solar's Oracle Address Line 1 lists its suggestions in a grid, and the right one shows only a moment after
+    ", <city>" is typed; helper saw no "option", counted the typed street as filled, and Oracle refused SUBMIT with "1
+    issue" (2026-12-25). Vatsal (2026-12-26): pick the one with his ZIP, as "<CITY> METRO AREA, <STATE>, <ZIP>"."""
+    page = browser.new_page()
+    page.set_content(_ORACLE_GRID_ADDRESS)
+    (result,) = generic.fill_form(page.main_frame, [_street_answer()], Path("r.pdf"), country=None, city=None,
+                                  pause=lambda: None)
+    assert result.ok and result.value == "1200 EXAMPLE AVE NE, SPRINGFIELD METRO AREA, STATE, 00000", result
+    assert page.get_attribute("#a1", "aria-invalid") == "false"
+    page.close()
+
+
+def test_a_zip_suggestion_the_page_refuses_gives_way_to_the_other_one(browser: Any) -> None:
+    page = browser.new_page()
+    page.add_init_script("window.refuse = ['1200 EXAMPLE AVE NE, SPRINGFIELD METRO AREA, STATE, 00000'];")
+    page.set_content(_ORACLE_GRID_ADDRESS)
+    page.evaluate("() => { window.refuse = ['1200 EXAMPLE AVE NE, SPRINGFIELD METRO AREA, STATE, 00000']; }")
+    (result,) = generic.fill_form(page.main_frame, [_street_answer()], Path("r.pdf"), country=None, city=None,
+                                  pause=lambda: None)
+    assert result.ok and result.value == "1200 EXAMPLE AVE NE, SPRINGFIELD, STATE, 00000", result
+    assert page.get_attribute("#a1", "aria-invalid") == "false"
+    page.close()
+
+
+def test_oracles_address_box_never_counts_a_typed_street_as_filled(browser: Any) -> None:
+    page = browser.new_page()
+    page.set_content(_ORACLE_GRID_ADDRESS)
+    page.evaluate("() => { window.listing = false; }")  # it lists nothing at all
+    (result,) = generic.fill_form(page.main_frame, [_street_answer()], Path("r.pdf"), country=None, city=None,
+                                  pause=lambda: None)
+    assert not result.ok and "no suggestion showed" in result.detail, result
+    assert page.input_value("#a1") == "1200 Example Ave NE"  # the street, never the search words
+    page.close()
+
+
+def test_a_street_planned_as_a_dropdown_is_still_searched(browser: Any) -> None:
+    """First Solar's refill read Address Line 1 as a dropdown (its suggestion grid) and left it to Vatsal."""
+    page = browser.new_page()
+    page.set_content(_ORACLE_GRID_ADDRESS)
+    (result,) = generic.fill_form(page.main_frame, [_street_answer("select")], Path("r.pdf"), country=None,
+                                  city=None, pause=lambda: None)
+    assert result.ok and "00000" in result.value, result
+    page.close()
+
+
+def test_an_oracle_multi_select_pick_shows_as_a_pill_and_counts(browser: Any, tmp_path: Path) -> None:
+    """MAPEI's Oracle questions ("What year are you currently at in your studies:", programs, locations) are
+    cx-multi-select boxes: a pick becomes a pill below the search box, which stays empty. helper read every pick as
+    missed, and Oracle refused SUBMIT with "This info is required." (2026-12-25)."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><div class="input-row"><label for="y">What year are you currently at in your studies:</label>
+      <div class="input-row__control-container input-row--multiselect cx-multi-select"><div class="cx-multi-select-container">
+        <input id="y" name="300000069398525" type="text" role="combobox" aria-autocomplete="list" aria-haspopup="listbox"
+          aria-controls="y-listbox" aria-expanded="false" aria-required="true" class="cx-multi-select-input">
+        <ul id="y-listbox" role="listbox" aria-multiselectable="true" hidden></ul></div>
+        <ul class="cx-multi-select-pill__values"></ul></div></div></form>
+    <script>
+      const box = document.getElementById('y'), list = document.getElementById('y-listbox');
+      const pills = document.querySelector('.cx-multi-select-pill__values');
+      const all = ['(1) Freshman', '(4) Senior', '(5) Masters Program', '(6) PhD or higher'];
+      const open = () => {
+        const shown = all.filter(o => o.toLowerCase().includes(box.value.toLowerCase()));
+        list.innerHTML = shown.map(o => `<li role="option">${o}</li>`).join('');
+        list.hidden = false; box.setAttribute('aria-expanded', 'true');
+        list.querySelectorAll('li').forEach(li => li.addEventListener('click', () => {
+          pills.insertAdjacentHTML('beforeend', `<li class="cx-multi-select-pill">${li.textContent}</li>`);
+          box.value = '';
+        }));
+      };
+      box.addEventListener('click', open);
+      box.addEventListener('input', open);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') list.hidden = true; });
+    </script>""")
+    (question,) = generic.discover(page)
+    answer = PlannedAnswer(field=question.field_name, label=question.label, type="select", required=True, kind="auto",
+                           value="(5) Masters Program", confidence=1.0, source="data/answers.yaml (remembered)")
+    (result,) = generic.fill_form(page, [answer], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert result.ok, result
+    assert page.evaluate("() => [...document.querySelectorAll('.cx-multi-select-pill')].map(p => p.textContent)") == [
+        "(5) Masters Program"]
+    page.close()
+
+
+def test_a_written_answers_limit_is_read_from_the_box_or_its_words(browser: Any) -> None:
+    page = browser.new_page()
+    page.set_content("""<form><div><label for="a">Why this role?</label><textarea id="a" maxlength="300"></textarea></div>
+      <div><label for="b">Tell us about a project (200 characters max)</label><textarea id="b"></textarea></div>
+      <div class="input-row"><label for="c">Career aspirations</label><textarea id="c"></textarea>
+        <p>Enter a maximum of 150 characters.</p></div>
+      <div><label for="d">Anything else?</label><textarea id="d"></textarea></div></form>""")
+    got = {q.label: q.max_length for q in generic.discover(page)}
+    assert got == {"Why this role?": 300, "Tell us about a project (200 characters max)": 200,
+                   "Career aspirations": 150, "Anything else?": None}
+    page.close()
+
+
+def test_oracles_address_box_showing_a_typed_street_still_gets_a_suggestion_picked(browser: Any) -> None:
+    """MAPEI's saved draft kept the street an earlier fill typed; helper left the box alone as filled, and Oracle
+    refused SUBMIT three times with "The Address Line 1 field is required." (2026-12-26)."""
+    page = browser.new_page()
+    page.set_content(_ORACLE_GRID_ADDRESS)
+    page.evaluate("() => { document.getElementById('a1').value = '1200 Example Ave NE'; }")  # typed, never picked
+    (result,) = generic.fill_form(page.main_frame, [_street_answer()], Path("r.pdf"), country=None, city=None,
+                                  pause=lambda: None)
+    assert result.ok and "00000" in result.value, result
+    assert page.get_attribute("#a1", "aria-invalid") == "false"
+    page.close()
+
+
+def test_a_dropdown_that_loads_its_choices_after_opening_is_waited_for(browser: Any, tmp_path: Path) -> None:
+    """Every Select2 list on IBM's Avature questions page showed "Searching…" for a moment after opening while it
+    loaded its choices; helper read it at once and gave up on all of them (2026-12-26)."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><div class="fieldSpec"><label id="h-label">How did you hear about this opportunity? *</label>
+      <span class="select2 select2-container"><span class="select2-selection" role="combobox" aria-labelledby="h-label"
+        aria-haspopup="true" aria-expanded="false" aria-required="true" tabindex="0">
+        <span class="select2-selection__rendered">Select an option</span></span></span></div></form>
+    <script>
+      const combo = document.querySelector('[role=combobox]');
+      combo.addEventListener('click', () => {
+        if (document.querySelector('.select2-container--open')) return;
+        document.body.insertAdjacentHTML('beforeend', `<span class="select2-container select2-container--open">
+          <span class="select2-dropdown"><ul id="h-results" role="listbox">
+          <li role="option" class="select2-results__option loading-results">Searching…</li></ul></span></span>`);
+        combo.setAttribute('aria-expanded', 'true');
+        combo.setAttribute('aria-owns', 'h-results');
+        setTimeout(() => {
+          const list = document.getElementById('h-results');
+          list.innerHTML = ['Career Fair', 'IBM Careers website', 'Social Media']
+            .map(o => `<li role="option" class="select2-results__option">${o}</li>`).join('');
+          list.querySelectorAll('li').forEach(li => li.addEventListener('mouseup', () => {
+            document.querySelector('.select2-selection__rendered').innerText = li.innerText;
+            document.querySelector('.select2-container--open').remove();
+            combo.setAttribute('aria-expanded', 'false');
+          }));
+        }, 1500);
+      });
+    </script>""")
+    (question,) = generic.discover(page)
+    answer = PlannedAnswer(field=question.field_name, label=question.label, type="select", required=True, kind="auto",
+                           value="Social Media", confidence=1.0, source="profile")
+    (result,) = generic.fill_form(page, [answer], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert (result.ok, result.value) == (True, "Social Media"), result
+    page.close()

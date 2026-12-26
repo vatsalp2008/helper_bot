@@ -96,6 +96,10 @@ def levels(e: Eligibility) -> dict[str, str]:
     "Oracle is not in a position now, nor in the future, to offer US immigration sponsorship for this role which "
     "includes, but is not limited to, support of H-1B, TN, O-1, green card or F-1 e.g. OPT, CPT, I-20, Training "
     "Plans/Evaluations",
+    # iA (Innovation Associates)'s Software Development Engineering Intern, 2026-12-25: only a warning before
+    "Qualified applicants must be authorized to work in the United States on a full-time basis. iA (Innovation "
+    "Associates, Inc.) will not provide support for or sponsor work authorization or visas for this role, including "
+    "but not limited to F-1 CPT, F-1 OPT, F-1 STEM OPT, J-1, H-1B, TN, O-1, E-3, H-1B1, or L-1.",
 ])
 def test_named_visa_exclusions_block(text: str) -> None:
     e = check(text)
@@ -529,6 +533,30 @@ def test_a_workday_id_stored_in_another_form_is_the_same_posting() -> None:  # S
     assert levels(check_url(neuro.replace("Neurocrinecareers", "en-US/neurocrinecareers"), [upper]))["duplicate"] == "blocker"
     other = dup(13, url=neuro).model_copy(update={"job_id": "R7599", "ats": "workday"})
     assert "duplicate" not in levels(check_url(neuro, [other]))
+
+
+def test_one_job_on_two_of_the_company_s_sites_is_the_same_posting() -> None:  # Siemens, 2026-12-25
+    # applied Dec 20 through jobs.sw.siemens.com (a GUID link; its page says "Req ID: 531443"), and the same job came
+    # back from siemens.avature.net/.../JobDetail/531443 five days later
+    sent = dup(21, url="https://jobs.sw.siemens.com/mason-oh/ai-software-development-intern/D872CCCFE882429EB9753BB824E57D05/job",
+               company="Siemens").model_copy(update={"job_id": "531443"})
+    again = Job(url="https://siemens.avature.net/en_US/externaljobs/JobDetail/531443", company="Siemens",
+                role_title="AI Software Development Intern", description_text="Job ID\n531443\nStudent (Not Yet Graduated)",
+                source="avature", fetched_at="2026-12-25")
+    found = check_eligibility(again, CFG, caps=CAPS, applications=[sent], profile=PROFILE, today=TODAY)
+    assert levels(found)["duplicate"] == "blocker"
+    # the posting's text names the id when its link doesn't
+    by_text = again.model_copy(update={"url": "https://jobs.sw.siemens.com/troy-mi/x/AB12/job"})
+    assert levels(check_eligibility(by_text, CFG, caps=CAPS, applications=[sent], profile=PROFILE,
+                                    today=TODAY))["duplicate"] == "blocker"
+    # another job at Siemens, or the same number at another company, is a new posting
+    other = again.model_copy(update={"url": "https://siemens.avature.net/en_US/externaljobs/JobDetail/532096",
+                                     "description_text": "Job ID\n532096"})
+    assert "duplicate" not in levels(check_eligibility(other, CFG, caps=CAPS, applications=[sent], profile=PROFILE,
+                                                       today=TODAY))
+    elsewhere = sent.model_copy(update={"company": "Acme"})
+    assert "duplicate" not in levels(check_eligibility(again, CFG, caps=CAPS, applications=[elsewhere],
+                                                       profile=PROFILE, today=TODAY))
 
 
 def test_completing_a_degree_between_two_dates_is_a_graduation_window() -> None:  # Freeman, 2026-12-23
@@ -1251,6 +1279,12 @@ def test_no_sponsorship_for_student_visas_regardless_of_cpt_or_opt_blocks() -> N
     # "regardless" about something else leaves a plain no-sponsorship warning
     other = check("We are unable to sponsor visas for this role, regardless of location. Students on OPT are welcome.")
     assert "visa_excluded" not in levels(other)
+
+
+def test_unsupported_work_visas_that_name_no_student_status_stay_a_warning() -> None:  # iA's wording, 2026-12-25
+    work = check("We will not provide support for or sponsor work authorization or visas for this role, including but "
+                 "not limited to H-1B, TN or O-1. Students on OPT are welcome.")
+    assert "visa_excluded" not in levels(work)
 
 
 def test_grad_dates_and_a_start_named_by_two_days_are_read() -> None:  # Boston Scientific, 2026-12-08

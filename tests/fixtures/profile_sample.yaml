@@ -36,6 +36,7 @@ tier1:
   nuid: null
   citizenship: null
   citizenship_since: null
+  birth_date: null
   willing_to_relocate: null
   work_location_preferences: null
   spoken_languages: []

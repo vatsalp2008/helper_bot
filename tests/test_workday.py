@@ -778,6 +778,24 @@ def test_a_sign_in_form_that_shows_late_is_still_filled(browser: Any, tmp_path: 
     page.close()
 
 
+def test_an_account_step_without_its_form_is_refreshed_once(browser: Any, tmp_path: Path,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    # Plexus (wd504, 2026-12-25): the step title showed with no sign-in form for five hours; Workday's security check
+    # held the form back and showed only after a refresh
+    monkeypatch.setattr(wd, "is_workday_host", lambda url: True)
+    monkeypatch.setattr(wd, "ACCOUNT_FORM_WAIT", 1)
+    said: list[str] = []
+    page = browser.new_page()
+    page.goto(f"file://{(FIXTURES / 'workday_mock_account.html').resolve()}#reload")
+    ctx = flow_context(tmp_path, credentials=wd.Credentials("alex@example.com", "right-pass"), has_account=False,
+                       say=said.append, wait_seconds=8)
+    out = wd.run_flow(page, ctx)
+    assert sum("refreshes it once" in s for s in said) == 1, said
+    assert page.evaluate("() => window.loads") == 2
+    assert page.evaluate("() => window.created") and out.account == "created"
+    page.close()
+
+
 def test_a_wrong_password_is_never_retried(browser: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(wd, "is_workday_host", lambda url: True)
     said: list[str] = []

@@ -22,6 +22,9 @@ CONFIRMATION_RE = re.compile(
     # Disney's Phenom page after Submit: "Thanks Vatsal! We have all of the information we need. We will be in touch
     # with you soon!" (2026-12-22: both runs were logged submitted_unverified though Vatsal's submits went through)
     r"|we have all (?:of )?the information we need"
+    # Cornerstone's "Thank You! You have successfully applied to <role>" (Linde, 2026-12-25: logged submitted_unverified
+    # though the page said it went through)
+    r"|you(?: have|'ve|’ve) successfully applied\b"
 )
 
 
@@ -180,8 +183,21 @@ def is_confirmation(page: Any, form: Optional[Any] = None, hosts: tuple[str, ...
             if re.search(r"/confirmation|/thanks\b|/thank-you\b", frame.url) or \
                     re.search(r"(?i)/(?:apply-?)?thank-?you/?$", urlparse(frame.url).path):
                 return True
-            if CONFIRMATION_RE.search(frame.locator("body").inner_text(timeout=2000)):
+            if CONFIRMATION_RE.search(frame.locator("body").inner_text(timeout=2000)) \
+                    and not frame.evaluate(_SUBMIT_SHOWN_JS):
                 return True
         except Exception:
             continue
     return False
+
+
+# A last step can thank him before anything is sent: Cornerstone's step 8 of 8 says "Thank you for applying with
+# Chartway!" above its Submit button, and helper logged the application as sent and closed the window (2026-12-25).
+# A page that still shows the form's Submit button isn't a confirmation.
+_SUBMIT_SHOWN_JS = r"""
+() => [...document.querySelectorAll('button, input[type=submit], [role=button]')].some(b => {
+  if (!b.getClientRects().length || b.disabled) return false;
+  const label = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim();
+  return /^(submit( (my |your |the )?application)?|send( (my )?application)?|complete application)$/i.test(label);
+})
+"""

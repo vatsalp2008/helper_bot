@@ -2259,3 +2259,103 @@ synonyms:
       - "already approved: Microsoft Excel, Microsoft Outlook, Spreadsheets"
     approved: true
     note: Added 2026-12-24 for Airborne Maintenance and Engineering Services' Software Engineering Intern - Airborne ILN, SOFTW005199 ("Working knowledge of Microsoft 365 applications (Excel, Word, Outlook, Teams)"). Microsoft's current name for the Office apps the master Skills section lists (Word, PowerPoint, Outlook, Excel); Microsoft Teams is not in the master list and stays a gap.
+
+  - term: Point Cloud Processing
+    evidence:
+      - "perceptnet: PointPillars LiDAR branch fused with a YOLO v8 + FPN camera branch via extrinsic calibration and an MLP fusion head for real-time 3D detection; ~77% Car mAP@0.7 on KITTI (7,481 frames), <8% mAP drop under LiDAR dropout"
+      - "perceptnet technologies: PointPillars, Open3D, KITTI, nuScenes"
+      - "already approved: Sensor Fusion, Sensor Processing"
+    approved: true
+    note: Added 2026-12-25 for Oceaneering's C++ Robotics Algorithm Developer Intern, job 11713 ("Experience with image processing, computer vision, sensor fusion, point-cloud processing, or camera/sonar data"). PerceptNet's LiDAR branch (PointPillars over LiDAR point clouds, Open3D in its technologies); no SLAM, point-cloud registration, mapping or sonar data is claimed.
+
+  - term: Bug Fixing
+    evidence:
+      - "chef: found and fixed a bug affecting every Chef resource (integer umask raising NoMethodError, plus a compounding TypeError in the ensure block), PR #16260 merged with 4 RSpec tests"
+      - "spiceai: merged correctness fixes (PRs #13507, #13508, #13510) in the Rust query engine"
+      - "pnwer: diagnosed and fixed four failed automation runs"
+      - "already approved: Debugging, Bug Triage, Root Cause Analysis"
+    approved: true
+    note: Added 2026-12-25 for Siemens' Strategic Student Program Software Development Intern (LCS), job 532096 ("Validating software quality through unit testing, writing automated tests, and bug fixing"). The posting's name for fixing defects, which the master list shows in the merged chef/chef and spiceai fixes.
+
+  - term: Network Programming
+    evidence:
+      - "streamline: real-time WebSocket communication in a Java 21 and Spring Boot messaging server, with thread-safe concurrent operations and load testing of p99 latency and throughput"
+      - "wardrobe: architected a dual networking layer over WebSockets (real-time sync) and gRPC (structured backend calls)"
+      - "seattle_transit: Flask REST API handling 1000+ queries/second with sub-second response times"
+      - "already approved: Client/Server Architecture"
+    approved: true
+    note: Added 2026-12-25 for Oceaneering's C++ Software Intern, job 11514 ("Experience with Network programming concepts"). Application-level networking over WebSockets, gRPC and REST in his own services; no raw TCP/UDP socket programming or network protocol implementation is claimed.
+
+  - term: Multi-agent Orchestration
+    evidence:
+      - "ai_agent_discovery: multi-agent workflow orchestration via n8n for automated data collection on 100+ AI agents"
+      - "swarm: LangGraph.js orchestrator coordinating specialized AI agents (Bees) working in parallel in isolated browser sandboxes behind human review gates (<$5 per 12-agent task)"
+      - "themanager: a 7-agent AI pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turning specs into executable code"
+      - "skills: Multi-agent systems, LangGraph; already approved: AI Orchestration, LLM Orchestration, Agentic Workflows"
+    approved: true
+    note: 'Added 2026-12-25 for Incepta''s AI Engineer Intern (Skills "Multi-agent Orchestration"; "Agent Frameworks: Experience with LangChain, LangGraph, LlamaIndex, or similar orchestration tools"). The posting''s name for the multi-agent orchestration in his own projects (n8n, LangGraph.js, the 7-agent pipeline); LlamaIndex and other orchestration platforms are not claimed.'
+
+  - term: MS Office
+    evidence:
+      - "skills: Microsoft Office: Word, PowerPoint, Outlook, Excel (Productivity & Office), confirmed hands-on skills (Vatsal, 2026-12-23)"
+      - "already approved: Microsoft 365, Microsoft Excel, Microsoft Outlook"
+    approved: true
+    note: Added 2026-12-25 for Lockheed Martin's AI Factory Apps team-Intern, job 996478549532 ("developing and maintaining AI Utilities and Tools, that can be integrated into MS Office Applications"). The posting's abbreviation for the Microsoft Office apps the master Skills section lists (Word, PowerPoint, Outlook, Excel); using them, not building Office add-ins, is claimed.
+
+  - term: Serverless
+    evidence:
+      - "afterglow: \"Refine with Claude\" runs through an edge API on Cloudflare Workers + Hono, a serverless function platform, between the browser and the Claude vision model"
+      - "pnwer: hosted on Vercel, then Cloudflare Pages, with automatic redeployment triggered by the daily GitHub Actions refresh"
+      - "skills: Cloud & DevOps (Vercel, Cloudflare Pages, Fly.io)"
+    approved: true
+    note: Added 2026-12-25 for Ventrilo.ai's Software Engineer Intern ("Our Stack - TypeScript/JavaScript, Python, Redis, Google Cloud, serverless architecture"). The posting's name for the edge-function and managed hosting work in his own projects; Google Cloud serverless products (Cloud Functions, Cloud Run) and AWS Lambda are not claimed.
+
+  - term: Relational Database Management
+    evidence:
+      - "experimentiq: optimized the PostgreSQL-backed assignment log query with a composite index, ~800ms to ~40ms (20x), confirmed via EXPLAIN ANALYZE (sequential scan to index scan); SQL-native analytics backbone with dbt models"
+      - "ecommerce_platform: a dedicated database per microservice (an RDS instance each, provisioned with Terraform), one migrated from PostgreSQL to Cosmos DB, comparing relational and non-relational data modeling"
+      - "seattle_transit: Flask REST API backed by PostgreSQL"
+      - "skills: Databases & Data Warehousing (PostgreSQL, MySQL, SQLite); courses: Database Systems; already approved: RDBMS, Relational Databases, Database Management"
+    approved: true
+    note: 'Added 2026-12-25 for First Solar''s Software Engineer Intern (1st Shift), Spring 2027 ("Ideal to have completed significant coursework in Object Oriented Programming and Relational Database Management"). The posting''s name for the approved RDBMS and Database Management; relational databases he designed, queried and tuned in his own projects and the Database Systems course; no database administrator role is claimed.'
+
+  - term: Unsupervised Learning
+    evidence:
+      - "forum: v0.4 electorate of 16 voter types from a latent-class model (classes chosen by BIC) fit to 36,158 CES 2024 respondents on 50 survey questions"
+      - "recommendation_engine: collaborative filtering via matrix factorization (Precision@10 0.64, Recall@10 0.76, MAP 0.59)"
+      - "forum allowed tech: Latent Class Analysis; already approved: Dimensionality Reduction, Supervised Learning"
+    approved: true
+    note: Added 2026-12-25 for PennEngineering's AI & Data Intern, job 26-402 ("Knowledge of machine learning fundamentals (supervised/unsupervised learning)"). The posting's name for the latent-class clustering of survey respondents in FORUM and the matrix factorization in the Recommendation Engine; no k-means, PCA, t-SNE or anomaly-detection model is claimed.
+
+  - term: Client-Server Architecture
+    evidence:
+      - "kalini_sde: full-stack dashboard with a React.js front end and a Flask REST API (5 production lines, sub-second latency)"
+      - "seattle_transit: Flask REST API handling 1000+ queries/second with sub-second response times"
+      - "themanager: Express backend with REST/MCP endpoints and a GraphQL API layer"
+      - "already approved: Client/Server Architecture (the same skill, spelled with a slash)"
+    approved: true
+    note: Added 2026-12-25 for IBM's Back End Developer Intern 2027, job 130876 ("Work with client-server architectures, networking protocols, application development, and databases"). The posting's hyphenated spelling of the approved Client/Server Architecture.
+
+  - term: IaaS
+    evidence:
+      - "ecommerce_platform: Terraform modules provisioning production AWS infrastructure (an RDS instance per microservice, a VPC with segmented subnets/security groups, an ECS cluster, scoped IAM roles per service)"
+      - "skills: Cloud & DevOps group (AWS, Google Cloud, Azure, Terraform); already approved: Cloud Infrastructure, Cloud Computing, Infrastructure as Code"
+    approved: true
+    note: Added 2026-12-25 for IBM's Back End Developer Intern 2027, job 130876 ("Create and configure Infrastructure as a Service (IaaS), Platform as a Service (PaaS) and Software as a Service (SaaS) applications"). The posting's name for the AWS infrastructure he provisioned and configured with Terraform; no IBM Cloud or other IaaS provider work is claimed.
+
+  - term: PaaS
+    evidence:
+      - "pnwer: hosted on Vercel, then Cloudflare Pages, with automatic redeployment triggered by the daily GitHub Actions refresh"
+      - "swarm: deployed on Vercel and Fly.io (allowed tech), with Supabase for the database and auth"
+      - "skills: Cloud & DevOps group (Vercel, Cloudflare Pages, Fly.io); already approved: Cloud Services, Serverless"
+    approved: true
+    note: Added 2026-12-25 for IBM's Back End Developer Intern 2027, job 130876 (same line as IaaS). The posting's name for the managed application platforms he deployed to; building a PaaS, and SaaS, are not claimed.
+
+  - term: Code Versioning
+    evidence:
+      - "skills: Git and GitHub (Tools & Platforms); already approved: Version Control, Source Control, Software Configuration Management"
+      - "chef: PR #16260 merged into chef/chef main as squash commit 4a6992838e, with a requested change landed as a discrete follow-up commit; shipped in Chef Infra Client v19.4.22 with an attributed CHANGELOG entry"
+      - "spiceai: PRs #13507, #13508 and #13510 merged to trunk; #13507 released in Spice v2.3.0"
+      - "pnwer: authored 21 of the repo's 22 hand-written commits; the repo was transferred to PNWER's GitHub organization at handover"
+    approved: true
+    note: Added 2026-12-25 for Chartway Credit Union's Summer Internship - Core Developer, req2372 ("hands-on experience with code control, versioning, and cataloging PowerOn programs"). Git-based versioning of his own code (commits, reviewed merges, tagged releases); no PowerOn or Symitar code-control tooling is claimed.

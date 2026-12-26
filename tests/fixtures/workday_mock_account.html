@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- A small imitation of Workday's account step for tests, with the real pages' data-automation-id markup.
      The hash picks the behavior: #new (no account yet), #exists (an account exists), #wrong (wrong password), #generic (Workday's generic sign-in error, no account yet),
-     #late (no account yet, and the form shows 2.5 seconds after the step title, like Symbotic's slow page). -->
+     #late (no account yet, and the form shows 2.5 seconds after the step title, like Symbotic's slow page),
+     #reload (no account yet, and the form shows only after the page is refreshed, like Plexus's). -->
 <html>
 <head>
 <meta charset="utf-8">
@@ -52,7 +53,7 @@
   $('createButton').onclick = () => {
     window.honeypot = document.querySelector('[data-automation-id=beecatcher]').value;
     if (!$('consent').checked) return error('You must agree to continue.');
-    if (mode === 'new' || mode === 'late' || mode === 'generic') { window.created = true; return done(); }
+    if (mode === 'new' || mode === 'late' || mode === 'reload' || mode === 'generic') { window.created = true; return done(); }
     if (mode === 'verify') {  // Workday asks to verify the new account by email first
       window.created = true;
       $('create').insertAdjacentHTML('beforebegin', '<p>Please verify your account. We sent an email to alex@example.com.</p>');
@@ -73,6 +74,11 @@
   if (mode === 'late') {
     $('create').classList.add('hidden');
     setTimeout(() => $('create').classList.remove('hidden'), 2500);
+  }
+  if (mode === 'reload') {  // window.name lasts across a refresh of the same tab
+    window.loads = Number(window.name || 0) + 1;
+    window.name = String(window.loads);
+    if (window.loads < 2) $('create').classList.add('hidden');
   }
 </script>
 </body>

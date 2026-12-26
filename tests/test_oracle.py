@@ -372,6 +372,36 @@ def test_oracle_s_profile_page_after_submit_is_the_confirmation(page: Any, tmp_p
     assert not any("Paused for you" in s for s in said), said
 
 
+def test_oracle_s_code_after_submit_is_typed_in_before_it_counts_as_sent(page: Any, tmp_path: Path) -> None:
+    # Oceaneering (2026-12-25): after SUBMIT, Oracle showed "Saving job application info" and then "Confirm Your
+    # Identity"; helper logged that page as the confirmation and closed the window, and the application stayed a draft
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    asked: list[str] = []
+    ctx = flow(said, pdf)
+    ctx.wait_seconds, ctx.submit, ctx.on_submit_click = 12, True, lambda: None
+    ctx.from_email = lambda kind, since, host: asked.append(kind) or "482913"
+    page.goto(POSTING + "/apply/email#code-after")
+    oracle.run_flow(page, ctx)
+    assert asked == ["oracle"], said  # the code after SUBMIT is read and typed in
+    assert page.evaluate("() => window.recorded.submitted") and page.url.endswith("/my-profile"), said
+    assert oracle.is_confirmation(page), said
+
+
+def test_oracle_s_code_page_after_submit_is_not_the_confirmation(page: Any, tmp_path: Path) -> None:
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    ctx = flow(said, pdf)
+    ctx.wait_seconds, ctx.submit, ctx.on_submit_click = 4, True, lambda: None  # no Gmail: the code is his
+    page.goto(POSTING + "/apply/email#code-after")
+    oracle.run_flow(page, ctx)
+    assert not page.evaluate("() => window.recorded.submitted"), said
+    assert not oracle.is_confirmation(page), said
+    assert any("Oracle emailed you a verification code" in s for s in said), said
+
+
 def test_a_run_vatsal_said_to_send_clicks_submit_once(page: Any, tmp_path: Path) -> None:
     # Vatsal, 2026-12-07: "submit these ... auto submit" (GM Financial); helper otherwise stops at Oracle's Submit
     pdf = tmp_path / "AlexExample_Resume.pdf"
@@ -509,6 +539,18 @@ def test_the_page_is_read_once_oracle_has_drawn_it(page: Any, tmp_path: Path) ->
     page.goto(POSTING + "/apply/email#slow")
     result = oracle.run_flow(page, flow(said, pdf))
     assert result.reached_review and not any("couldn't find a Next button" in s for s in said), said
+
+
+def test_the_email_step_is_waited_for_when_another_box_comes_first(page: Any, tmp_path: Path) -> None:
+    # Oceaneering (2026-12-25): its chat box came first, helper read the email step as a form page, and the terms box
+    # was left to Vatsal
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    page.goto(POSTING + "/apply/email#chat-first")
+    result = oracle.run_flow(page, flow(said, pdf))
+    assert page.evaluate("() => window.recorded.terms") and result.account == "email entered", said
+    assert result.reached_review and not any("Paused for you" in s for s in said), said
 
 
 def test_a_submit_button_oracle_draws_again_is_waited_for(page: Any, tmp_path: Path) -> None:
@@ -682,3 +724,79 @@ def test_the_street_is_filled_after_the_other_address_parts() -> None:
                                                       "years", "address_county", "address_street"]
     alone = [SimpleNamespace(key="address_street"), SimpleNamespace(key="years")]
     assert _street_last(alone) == alone
+
+
+def test_a_link_box_out_of_sight_is_skipped_quickly(page: Any, tmp_path: Path) -> None:
+    # Manitowoc and First Solar (2026-12-25): "Link 1" waited 30 seconds, failed, and held a submit Vatsal had asked for
+    import time
+
+    ctx = flow([], tmp_path / "r.pdf")
+    ctx.websites = ["https://example.com/portfolio"]
+    page.set_content("<div style='display:none'><input name='siteLink-1' type='url'></div>")
+    start = time.monotonic()
+    results = oracle._fill_links(page, ctx)
+    assert time.monotonic() - start < 5 and not [r for r in results if not r.ok], results
+
+
+def test_an_answer_over_oracles_late_character_limit_is_drafted_again(page: Any, tmp_path: Path) -> None:
+    # MAPEI (2026-12-25): "Enter a maximum of 200 characters." showed under the career question only once its
+    # 552-character draft was in, and Oracle refused SUBMIT
+    from types import SimpleNamespace
+
+    from helper.answers import PlannedAnswer
+
+    page.set_content("""<div class="input-row"><label for="t">Would you please share some details about your future
+      career aspirations?</label><textarea id="t" data-helper-key="generic:300000069398556"></textarea>
+      <p class="input-row__validation">Enter a maximum of 200 characters.<span> (1 out of 1 issues)</span></p></div>""")
+    long = PlannedAnswer(field="generic:300000069398556", label="Would you please share some details about your future "
+                         "career aspirations?", type="textarea", required=True, kind="auto", value="x" * 552,
+                         source="Claude draft")
+    page.fill("#t", long.value)
+    asked: list[Any] = []
+
+    def ask(answers: list[Any], moved: Any) -> None:
+        asked.extend((a.field, a.max_length) for a in answers)
+        for a in answers:
+            a.kind, a.value = "auto", "A shorter answer that fits."
+
+    said: list[str] = []
+    ctx = SimpleNamespace(say=said.append, ask_claude=ask, resume_pdf=tmp_path / "r.pdf", pause=lambda: None)
+    out = SimpleNamespace(results=[])
+    oracle._redraft_too_long(page, ctx, out, [long], "sig")
+    assert asked == [("generic:300000069398556", 200)], said
+    assert page.input_value("#t") == "A shorter answer that fits."
+    assert long.max_length == 200
+
+
+def test_an_address_line_emptied_by_later_boxes_is_picked_again_last(page: Any, tmp_path: Path) -> None:
+    # MAPEI (2026-12-26): Address Line 1 was empty at SUBMIT though helper had picked a suggestion: picking a place box
+    # again afterwards had emptied it
+    from types import SimpleNamespace
+
+    from helper.answers import PlannedAnswer
+
+    page.set_content("""<div class="input-row" data-helper-key="generic:addressLine1"><label for="a1">Address Line 1</label>
+      <input id="a1" name="addressLine1" role="combobox" aria-autocomplete="list" aria-controls="a1-list"
+        aria-invalid="false" class="cx-select-input cx-select-input--auto-suggest"></div><ul id="a1-list" role="listbox"></ul>
+      <script>
+        const box = document.getElementById('a1'), list = document.getElementById('a1-list');
+        box.addEventListener('input', () => {
+          box.setAttribute('aria-invalid', 'true');
+          list.innerHTML = /springfield/i.test(box.value)
+            ? '<li role="option">1200 EXAMPLE AVE NE, SPRINGFIELD, STATE, 00000</li>' : '';
+          list.querySelectorAll('li').forEach(li => li.addEventListener('click', () => {
+            box.value = '1200 EXAMPLE AVE NE'; list.innerHTML = ''; box.setAttribute('aria-invalid', 'false'); }));
+        });
+      </script>""")
+    street = PlannedAnswer(field="generic:addressLine1", label="Address Line 1", type="text", required=True,
+                           kind="auto", key="address_street", value="1200 Example Ave NE", confidence=1.0,
+                           source="profile address", match_hint="Springfield 00000")
+    said: list[str] = []
+    ctx = SimpleNamespace(say=said.append, resume_pdf=tmp_path / "r.pdf", pause=lambda: None)
+    out = SimpleNamespace(results=[])
+    oracle._street_again(page, ctx, out, [street])  # empty: picked again
+    assert page.input_value("#a1") == "1200 EXAMPLE AVE NE" and page.get_attribute("#a1", "aria-invalid") == "false"
+    assert any("Oracle took it" in s for s in said) and not any("00000" in s or "1200" in s for s in said), said
+    said.clear()
+    oracle._street_again(page, ctx, out, [street])  # filled and valid: left alone
+    assert said == []

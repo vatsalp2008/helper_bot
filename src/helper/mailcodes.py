@@ -39,7 +39,7 @@ USED = Path.home() / ".helper" / "used_code_emails.txt"  # hashes of the Message
 LOCKS = Path.home() / ".helper" / "locks"  # one file per company whose code a window is waiting for (CodeTurn)
 WAIT = 240  # seconds to wait for the email
 POLL = 6
-KINDS = ("oracle", "greenhouse", "workday", "successfactors")
+KINDS = ("oracle", "greenhouse", "workday", "successfactors", "ibmid")
 
 
 @dataclass
@@ -48,6 +48,7 @@ class Request:
     since: float  # when the page asked (epoch seconds)
     host: str  # the window's host
     company: str = ""
+    hint: str = ""  # what the page shows of the code: IBMid's "V3280-" prefix
 
 
 class Recent(Protocol):
@@ -221,6 +222,14 @@ def match(raw: bytes, req: Request) -> Optional[str]:
                                 or _sf_tenant(req.company, str(msg.get("X-SuccessFactors-Sender", "") or ""))):
             return None
         m = re.search(rf"(?:{words})[\s\S]{{0,200}}?(?<!\d)(\d{{6,8}})(?!\d)", text)
+        return m.group(1) if m else None
+    if req.kind == "ibmid":
+        # IBMid's "Enter the code sent to your email": a 6-digit code from ibmacct@iam.ibm.com, shown on the page after
+        # its prefix ("V3280-"); only the email with that prefix is this page's (IBM, 2026-12-25)
+        if not (domain == "iam.ibm.com" or domain.endswith(".iam.ibm.com")):
+            return None
+        prefix = re.escape(req.hint.strip().rstrip("-"))
+        m = re.search(rf"\b{prefix}\s*-\s*(\d{{6}})\b", text) if prefix else None
         return m.group(1) if m else None
     if req.kind == "workday":
         if not re.search(r"(?i)verify|activate|confirm", subject):

@@ -15,7 +15,7 @@ from typing import Optional
 
 from pydantic import ValidationError
 
-from .ats import detect_ats, job_id_from_url
+from .ats import detect_ats, job_id_from_url, text_job_id
 from .config import Paths, load_yaml
 from .eligibility import Eligibility, Flag, check_eligibility, format_eligibility, load_applications
 from .errors import HelperError, NeedsUser, WaitingForClaude, problems
@@ -288,7 +288,8 @@ def _record_application(paths: Paths, cfg: Config, state: RunState, job: Job, ou
     fields = {
         "company": job.company, "role_title": job.role_title, "location": job.location, "job_url": job.url,
         "ats": job.ats if job.ats not in ("jd_file", "unknown", "") else (detect_ats(job.url) if job.url else None),
-        "job_id": job.job_id or job_id_from_url(job.url),
+        # the id in the posting's text when the link has none (jobs.sw.siemens.com's GUID links, 2026-12-25)
+        "job_id": job.job_id or job_id_from_url(job.url) or text_job_id(job.description_text),
         "resume_path": rel(paths, pdf), "resume_hash": digest, "projects_used": [p.project_id for p in out.projects],
         "keyword_match_pct": report.keyword_match_pct, "flags": flags, "run_id": state.run_id,
     }

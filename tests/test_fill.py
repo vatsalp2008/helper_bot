@@ -563,3 +563,91 @@ def test_disneys_thank_you_wording_is_a_confirmation() -> None:  # Disney's Phen
     assert CONFIRMATION_RE.search("Thanks Vatsal! We have all of the information we need. We will be in touch with "
                                   "you soon!")
     assert not CONFIRMATION_RE.search("We will be in touch with you soon about upcoming events.")
+
+
+def test_cornerstones_successfully_applied_is_a_confirmation() -> None:  # Linde's Cornerstone page, 2026-12-25
+    from helper.adapters.common import CONFIRMATION_RE
+
+    assert CONFIRMATION_RE.search("Thank You! You have successfully applied to Generative Artificial Intelligence & "
+                                  "Machine Learning Intern")
+    assert not CONFIRMATION_RE.search("Once you have applied, you can track your status here.")
+
+
+def test_a_window_closed_during_the_robot_check_doesnt_crash() -> None:  # IBM, 2026-12-25
+    from helper import apply as ap
+
+    class Gone:
+        def locator(self, *_a, **_k):
+            raise RuntimeError("Target page, context or browser has been closed")
+
+        frames: list = []
+
+    assert ap._robot_check(Gone()) is False
+
+
+def test_a_company_forms_numbered_job_rows_get_the_resumes_jobs(monkeypatch: Any) -> None:  # IBM, 2026-12-25
+    from helper import apply as ap
+    from helper.answers import PlannedAnswer
+
+    jobs = [{"company": "Northeastern University", "title": "Graduate Teaching Assistant", "start": "January 1, 2026",
+             "end": "May 1, 2026", "current": False},
+            {"company": "Kalini Industries", "title": "Software Development Intern", "start": "January 1, 2024",
+             "end": "April 1, 2024", "current": False}]
+    monkeypatch.setattr(ap, "_resume_jobs", lambda *a: jobs)
+
+    def a(field: str, label: str, type_: str = "text", options: list[str] = [], value: Any = None) -> Any:
+        return PlannedAnswer(field=field, label=label, type=type_, required=True, options=options,
+                             kind="auto" if value else "unknown", value=value)
+
+    plan = [a("generic:9017-1-0", "Company"), a("generic:9017-4-0", "Start date", "date", value="January 1, 2027"),
+            a("generic:9017-5-0", "End date", "date"), a("generic:9017-2-0", "Position title"),
+            a("generic:field-37", "Is current position? * Select an option", "select", ["Yes", "No"]),
+            a("generic:9017-3-1", "Is current position? * Select an option", "select", ["Yes", "No"]),
+            a("generic:9017-4-1", "Start date", "date", value="January 1, 2027"),
+            a("generic:9040", "When can you start?", "date", value="January 1, 2027")]
+    ap._job_rows(None, None, "r1", plan)
+    got = {p.field: p.value for p in plan}
+    assert got["generic:9017-1-0"] == "Northeastern University" and got["generic:9017-2-0"] == "Graduate Teaching Assistant"
+    assert (got["generic:9017-4-0"], got["generic:9017-5-0"]) == ("January 1, 2026", "May 1, 2026")
+    assert (got["generic:9017-3-1"], got["generic:9017-4-1"]) == ("No", "January 1, 2024")
+    assert got["generic:9040"] == "January 1, 2027"  # his availability question stays his availability
+
+
+def test_a_company_forms_numbered_school_rows_get_the_profiles_schools() -> None:  # IBM, 2026-12-25
+    from types import SimpleNamespace
+
+    from helper import apply as ap
+    from helper.answers import PlannedAnswer
+
+    schools = [SimpleNamespace(school="Northeastern University", degree="Master of Science", major="Computer Science",
+                               start="September 2025", end="per_run"),
+               SimpleNamespace(school="University of Mumbai", degree="Bachelor of Engineering",
+                               major="Computer Engineering", start="October 2021", end="May 2025")]
+
+    def a(field: str, label: str, type_: str = "text", options: list[str] = [], value: Any = None,
+          source: str = "") -> Any:
+        return PlannedAnswer(field=field, label=label, type=type_, required=False, options=options,
+                             kind="auto" if value else "skip", value=value, source=source)
+
+    kinds = ["Associate's Degree", "Bachelor's Degree", "Master's Degree", "Doctorate"]
+    rows = [[(0, a("generic:37299-1-0", "Degree name", value="Master of Science")),
+             (0, a("generic:37299-2-0", "Type of Degree", "select", kinds, value="Master's Degree")),
+             (0, a("generic:37299-3-0", "University", value="Northeastern University")),
+             (0, a("generic:37299-5-0", "Start Date", value="January 1, 2027", source="profile earliest_start_date")),
+             (0, a("generic:37299-7-0", "Completed?", "select", ["Yes", "No"])),
+             (1, a("generic:37299-1-1", "Degree name", value="Master of Science")),
+             (1, a("generic:37299-2-1", "Type of Degree", "select", kinds, value="Master's Degree")),
+             (1, a("generic:37299-3-1", "University", value="Northeastern University")),
+             (1, a("generic:37299-5-1", "Start Date", value="January 1, 2027", source="profile earliest_start_date")),
+             (1, a("generic:37299-4-1", "End date")),
+             (1, a("generic:37299-7-1", "Completed?", "select", ["Yes", "No"])),
+             (2, a("generic:37299-5-2", "Start Date", value="January 1, 2027", source="profile earliest_start_date"))]]
+    ap._fill_school_rows(rows, schools, "December 2027")
+    got = {p.field: p.value for _, p in rows[0]}
+    assert (got["generic:37299-3-0"], got["generic:37299-5-0"], got["generic:37299-7-0"]) == (
+        "Northeastern University", "September 1, 2025", "No")
+    assert (got["generic:37299-1-1"], got["generic:37299-2-1"], got["generic:37299-3-1"]) == (
+        "Bachelor of Engineering", "Bachelor's Degree", "University of Mumbai")
+    assert (got["generic:37299-5-1"], got["generic:37299-4-1"], got["generic:37299-7-1"]) == (
+        "October 1, 2021", "May 1, 2025", "Yes")
+    assert got["generic:37299-5-2"] is None  # no third school: never his availability date

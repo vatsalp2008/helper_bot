@@ -369,7 +369,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                    # "Are you currently on a Student Visa?" (Blue Cross Blue Shield of Massachusetts, 2026-12-03)
                    r"|\b(on|hold|have) an? student visa\b", 0.95),
     # its follow-up, "Please specify the type of Visa.": F-1 when the profile says he's an F-1 student
-    ("visa_type", r"^\W*(please\s+)?(specify|state|list|enter|indicate|provide)\b.{0,20}\b(type of visa|visa type)\b"
+    # Siemens's "Indicate your Visa Status" lists the visa types, F-1 among them (2026-12-25)
+    ("visa_type", r"^\W*(please\s+)?(specify|state|list|enter|indicate|provide)\b.{0,20}\b(type of visa|visa type|visa status)\b"
                   r"|^\W*(type of visa|visa type)\W*$", 0.9),
     # "Are you a citizen of any of the following countries: Group D (Armenia, ...)" (Analog Devices, 2026-11-16):
     # checked against the profile's citizenship, not the U.S.-citizen answer
@@ -464,7 +465,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                             r"|\bcontinu\w*\s+(your\s+|my\s+)?(studies|education|degree)\b.{0,60}"
                             r"\b(after|at the end of|following|once)\b.{0,20}\b(internship|co-?op)\b",
      0.9),
-    ("enrolled", r"\bcurrently enrolled\b.*\?\s*$|\bare you (currently )?(a )?(student|enrolled)\b"
+    # never "What university are you currently enrolled with?", which asks for the school's name (MAPEI, 2026-12-25:
+    # it got "Yes"; the school rule below answers it)
+    ("enrolled", r"^(?!\W*(?:(?:what|which)\s+(?:university|school|college|institution)\b|where\b|"
+                 r"(?:the )?name of (?:the |your )?(?:university|school|college|institution)\b))(?:.*?)(?:"
+                 r"\bcurrently enrolled\b.*\?\s*$|\bare you (currently )?(a )?(student|enrolled)\b"
                  # "What best describes your current education status?" with Currently Enrolled / Completing Final
                  # Coursework / Completed / Not enrolled (Siemens, 2026-12-23)
                  r"|\bcurrent (education|educational|enrollment|student) status\b"
@@ -477,7 +482,7 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                  r"|(further|post-?secondary|higher|college|university) education)"
                  # "Are you studying computer science, information technology, or another related technology degree?"
                  # (Elevance, 2026-12-03): the field check below decides
-                 r"|(?:^|[.?!:]\s+)\W*are you (currently |presently |now )?studying\b.{0,100}?\b(degree|major|program)\b",
+                 r"|(?:^|[.?!:]\s+)\W*are you (currently |presently |now )?studying\b.{0,100}?\b(degree|major|program)\b)",
      0.9),
     ("school_status", r"\bbest describes your (current )?(status|situation)\b|\byear of (school|study)\b|"
                       r"\bclass standing\b|\bacademic (status|standing)\b"
@@ -551,7 +556,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # bachelor's, so yes
     ("high_school_diploma", r"^\W*(do you (have|hold|possess)|have you (earned|completed|received|obtained))\b.{0,30}"
                             r"\b(high school (diploma|degree|education)|GED)\b", 0.95),
-    ("school", r"^(?!.*\b(accomplishments?|achievements?|projects?|experiences?|coursework)\b).*?"
+    # not where a school is: "Please select the country where your University or School program is/was located" got
+    # "Northeastern University" (IBM, 2026-12-26)
+    ("school", r"^(?!.*\b(accomplishments?|achievements?|projects?|experiences?|coursework)\b)"
+               r"(?!.*\b(country|state|city|location)\b.{0,40}\b(school|university|college|institution)\b)"
+               r"(?!.*\b(school|university|college|institution)\b.{0,40}\b(located|location)\b).*?"
                r"(\bschool\b|\buniversity\b|\bcollege\b|\binstitution\b)", 0.85),
     ("relocate_from", r"\b(moving|relocat\w*|move) from\b|\bcity,? state,? (and )?zip\b", 0.9),
     ("relocate", r"\breloca", 0.9),
@@ -606,6 +615,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # (2026-12-16)
     ("how_did_you_hear", r"(?<!open )(?<!open-)(?<!data )\bsource\b(?![ -](code|control)\b)", 0.85),
     ("referral", r"\b(referred|referral)\b", 0.9),
+    # "Please indicate your day and month of birth" (IBM's pre-employment check, with Month and Day boxes; Vatsal,
+    # 2026-12-26: from the profile). Not a country or place of birth
+    ("birth_date", r"\b(date|day|month|year)s?\b[^.?]{0,25}\bof birth\b|\bbirth ?(date|day)\b|\bd\.?o\.?b\.?(?!\w)", 0.95),
     ("age_18", r"\b18\b|\beighteen\b|\blegal age\b", 0.9),
     # Vatsal, 2026-11-30 ("the answers were easy"): his record is clean, so convictions, bonding, pretrial diversion,
     # bans from financial institutions or federal health programs, terminations and other names are all No. Before the
@@ -618,6 +630,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                      r"|\bchanged your (legal )?name\b"
                      # "Are there any pending criminal charges against you...?" (TMNA, 2026-12-01)
                      r"|\b(pending )?criminal charges? (against|pending)\b"
+                     # "Are you currently on Probation?" "Do you currently have charges pending?" (Chartway, 2026-12-25)
+                     r"|\b(are you|currently) (currently )?on (probation|parole)\b|\bhave (any )?charges pending\b"
                      # "If yes, please briefly explain the type of offense, date, location of occurrence and
                      # disposition." (Medical Associates, 2026-12-18: read as his city)
                      r"|^\W*if (yes|so)\b.{0,40}\b(explain|describe|list)\b.{0,60}\b(offen[cs]es?|convictions?)\b"
@@ -772,7 +786,11 @@ def searched_place(key: Optional[str], q: FormQuestion, address: Any) -> Optiona
     if not (chain and q.searchable and q.options):
         return None
     if any(len(o.split(",")) != len(chain) for o in q.options):
-        return None
+        # MAPEI's Oracle lists leave the county out: "Aaronsburg, PA" and "00501, Holtsville, NY" (2026-12-25: both
+        # boxes went to Claude, who could only pick a listed entry)
+        chain = tuple(n for n in chain if n != "county")
+        if not chain or any(len(o.split(",")) != len(chain) for o in q.options):
+            return None
     lasts = [o.split(",")[-1].strip() for o in q.options]
     codes = all(re.fullmatch(r"[A-Z]{2}", s) for s in lasts)
     # EXL's Oracle list writes the state out: "00501, Holtsville, Suffolk, New York" (2026-12-17); its first 500
@@ -800,7 +818,7 @@ _OTHER_DOCUMENT_RE = re.compile(r"(?i)\b(writing|work|code|design) samples?\b|\b
                                 r"\breferences?\b|\bcertificat(e|ion)s?\b|\bdriver'?s licen[cs]e\b|\bphoto\b")
 _PLUS_PHONE_SITES = ("greenhouse", "lever", "ashby", "workday", "icims",  # take "+1..." as typed
                      "successfactors")  # Hyundai's Primary Phone took it (2026-12-03)
-_DATE_KEYS = ("graduation_date", "start_date", "signature_date", "full_time_start")
+_DATE_KEYS = ("graduation_date", "start_date", "signature_date", "full_time_start", "birth_date")
 # a degree choice still under way: "No - Graduate in progress" (Marmon), "MS currently pursuing" (Samsung)
 _IN_PROGRESS_OPTION = r"(?i)\bin progress\b|\b(currently )?pursuing\b"
 
@@ -2033,6 +2051,8 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                                  note="no honest source among the choices")
                 return Value(pick, "rule: any source when the usual one isn't listed (Vatsal, 2026-11-16)")
         return Value(t1.how_did_you_hear, "profile how_did_you_hear", fallback_other=True, aliases=aliases)
+    if key == "birth_date":
+        return _birth_date(q, t1.birth_date)
     if key == "age_18":
         # "If hired and under 18, can you furnish a work permit?" with N/A its only choice (Northwell, 2026-12-22):
         # he's over 18, so it doesn't apply
@@ -2108,7 +2128,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value(", ".join(parts) or None, "profile address")
     if key == "address_street":
         street = ", ".join(p for p in (t1.address.street, t1.address.unit) if p)
-        return Value(street or None, "profile address")
+        # an address search read as a dropdown lists only suggestions: the street is searched at fill time (First
+        # Solar's Oracle Address Line 1 on a refill, 2026-12-25)
+        return Value(street or None, "profile address", searched=street if q.type == "select" and street else None)
     if key == "address_line2":
         return Value(t1.address.unit, "profile address")
     if key == "address_full":  # one box for the whole address
@@ -2430,6 +2452,35 @@ def _split_street(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
         for a in answers:
             if a.key == "address_street" and a.value and street:
                 a.value = street
+
+
+_MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+                "November", "December")
+
+
+def _birth_date(q: FormQuestion, iso: Optional[str]) -> Value:
+    """His birth date, whole or the part a box asks for ("...of birth: Month" gets "August")."""
+    m = re.match(r"^\s*(\d{4})-(\d{2})-(\d{2})\s*$", iso or "")
+    if not m:
+        return Value(None, "profile birth_date", note="your birth date isn't in the profile")
+    year, month, day = m.group(1), int(m.group(2)), int(m.group(3))
+    part = re.search(r"(?i)(?:^|:\s*)(month|day|year|mm|dd|yyyy)\s*$", q.label)
+    kind = (part.group(1).lower() if part else "")
+    names = {o.strip().lower() for o in q.options}
+    if not kind and q.options and {"january", "february"} <= names:
+        kind = "month"
+    if not kind and not re.search(r"(?i)\b(date|day)\b", q.label):  # "Year of birth", "Birth month"
+        alone = re.search(r"(?i)\b(year|month) of birth\b|\bbirth (year|month)\b", q.label)
+        kind = (alone.group(1) or alone.group(2)).lower() if alone else ""
+    kind = {"mm": "month", "dd": "day", "yyyy": "year"}.get(kind, kind)
+    if kind == "month":
+        name = _MONTH_NAMES[month - 1]
+        return Value(name, "profile birth_date", candidates=(name, name[:3], f"{month:02d}", str(month)))
+    if kind == "day":
+        return Value(str(day), "profile birth_date", candidates=(str(day), f"{day:02d}"))
+    if kind == "year":
+        return Value(year, "profile birth_date")
+    return Value(f"{month:02d}/{day:02d}/{year}", "profile birth_date")
 
 
 # profile values that stay out of helper's messages and notes (Disney's refill printed his phone number, 2026-12-02)

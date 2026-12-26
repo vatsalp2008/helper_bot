@@ -67,6 +67,10 @@ _ALERT_WIDGET_JS = r"""
   const ALERT_BUTTON = /^(send me jobs|subscribe( now)?|sign up for (job )?alerts|get job alerts|create (a )?(job )?alert|set up (a )?job alerts?)$/i;
   const alertWidget = c => {
     if (c.closest('.refer-widget, #refer-widget, #job_piper_alerts_widget')) return true;
+    // HiringThing's footer "Get Updates" box: one email box and a send icon, no button (Ventrilo on rippling-ats.com,
+    // 2026-12-25: it passed for the application, so Apply for this position was never clicked)
+    const foot = c.closest('#careers-page-footer, footer');
+    if (foot && foot.querySelectorAll('input:not([type=hidden]), textarea, select').length <= 2) return true;
     const f = c.closest('form');
     return !!f && [...f.querySelectorAll('button, input[type=submit]')]
       .some(b => ALERT_BUTTON.test((b.innerText || b.value || '').replace(/\s+/g, ' ').trim()));
@@ -158,8 +162,12 @@ DISCOVER_JS = r"""
     }
     return '';
   };
+  // Paylocity gives each question's <label> the same id as its <select>, which names that id in aria-labelledby, so
+  // the select has no labels and "itself" is the label (Chartway's Gender, Ethnicity and Veteran Status, 2026-12-25):
+  // an id is the box's own only when it finds the box
+  const notSelf = c => id => id && (id !== c.id || document.getElementById(id) !== c);
   const labelledBy = c => {
-    const ids = (c.getAttribute('aria-labelledby') || '').split(/\s+/).filter(id => id && id !== c.id);
+    const ids = (c.getAttribute('aria-labelledby') || '').split(/\s+/).filter(notSelf(c));
     const named = ids.map(id => text(document.getElementById(id))).join(' ').trim();
     return named ? [named, document.getElementById(ids[ids.length - 1])] : null;
   };
@@ -179,7 +187,7 @@ DISCOVER_JS = r"""
     if (pre) return pre;
     const by = c.getAttribute('aria-labelledby');
     if (by) {
-      const ids = by.split(/\s+/).filter(id => id !== c.id);
+      const ids = by.split(/\s+/).filter(notSelf(c));
       const named = ids.map(id => text(document.getElementById(id))).join(' ').trim();
       if (named) { labelEl = document.getElementById(ids[ids.length - 1]); return named; }
     }
@@ -274,9 +282,31 @@ DISCOVER_JS = r"""
     let label = named || c.placeholder || c.name || '';
     label = label.replace(/\s+/g, ' ').trim();
     if (!label) return;
+    // a question about "this requirement" names it in the text just before its box: IBM's "Can you meet this
+    // requirement?" follows "This job role requires the below working arrangement:" and "Hybrid" (2026-12-25)
+    if (label.length < 80 && /\b(this|that|these|the above|above) (requirement|condition|arrangement|schedule|expectation)s?\b/i.test(label)) {
+      const before = [];
+      let at = c;  // the smallest block holding the question's label and its box
+      while (at.parentElement && at.parentElement !== document.body && labelEl && !at.contains(labelEl)) at = at.parentElement;
+      for (let up = 0; up < 4 && !at.previousElementSibling && at.parentElement; up++) at = at.parentElement;
+      for (let el = at.previousElementSibling, i = 0; el && i < 3; el = el.previousElementSibling, i++) {
+        if (el.querySelector('input:not([type=hidden]), select, textarea')) break;
+        const t = text(el);
+        if (t) before.unshift(t);
+      }
+      if (before.length) label = (before.join(' ') + ' ' + label).replace(/\s+/g, ' ').trim();
+    }
+    // a date in parts names each box only "Month" or "Day"; the question is the fieldset's legend: IBM's "Please
+    // indicate your day and month of birth" came to Claude as two bare "Month" and "Day" boxes (2026-12-25)
+    if (/^(month|day|year|mm|dd|yyyy)$/i.test(label)) {
+      const fs = c.closest('fieldset');
+      const legend = fs && fs.querySelector('legend');
+      const q = legend ? text(legend).replace(/\s*\*\s*$/, '').trim() : '';
+      if (q && q.toLowerCase() !== label.toLowerCase()) label = q + ': ' + label;
+    }
     let type = 'text', options = [], listbox = false;
     if (t === 'file') type = 'file';
-    else if (c.tagName === 'SELECT') { type = 'select'; options = [...c.options].map(o => text(o)).filter(o => o && !/^(select|choose|--)/i.test(o)); }
+    else if (c.tagName === 'SELECT') { type = 'select'; options = [...c.options].map(o => text(o)).filter(o => o && !/^((please )?(select|choose)|--)/i.test(o)); }
     else if (c.tagName === 'TEXTAREA') type = 'textarea';
     else if (role === 'radiogroup') {
       type = 'radio';
@@ -304,11 +334,21 @@ DISCOVER_JS = r"""
       || (box !== c && [...box.querySelectorAll('input[required]')].some(twin));  // the twin carries the mark
     const key = 'generic:' + (c.name || c.id || 'field-' + n);
     if (out.some(o => o.key === key)) return;
+    // a written answer's limit: the box's maxlength, or a limit its words or its error give ("Enter a maximum of 200
+    // characters." under MAPEI's Oracle career question, 2026-12-25: a 552-character draft was refused at SUBMIT)
+    let max = null;
+    if (['INPUT', 'TEXTAREA'].includes(c.tagName) && c.maxLength > 0 && c.maxLength < 100000) max = c.maxLength;
+    if (!max && ['text', 'textarea'].includes(type)) {
+      const around = label + ' ' + ((c.closest('.input-row') || box).innerText || '');
+      const m = around.match(/\b(?:max(?:imum)?(?: of)?|up to|no more than|limit(?:ed)? (?:of|to)|at most)\s+(\d{2,5})\s*(?:characters|chars)\b/i)
+        || around.match(/\b(\d{2,5})\s*(?:characters|chars)\s*(?:max(?:imum)?|limit|or (?:less|fewer))\b/i);
+      if (m) max = parseInt(m[1], 10);
+    }
     box.setAttribute('data-helper-key', key);
     // a box that filters its list as one types: what it shows first may be only the start of the list
     const search = c.tagName === 'INPUT' && role === 'combobox' && /^(list|both)$/.test(c.getAttribute('aria-autocomplete') || '');
     out.push({key, label: label.replace(/^\s*\*+\s*/, '').replace(/\s*\*+\s*$/, '').replace(/\s*\(required\)\s*$/i, '').trim(),
-              type, required, options, listbox, search});
+              type, required, options, listbox, search, max});
   });
   return out;
 }
@@ -462,7 +502,7 @@ def discover(root: Any) -> list[FormQuestion]:
                 f["type"], f["options"] = "select", choices
         section = "eeoc" if re.search(r"(?i)^(gender|race|ethnicity|veteran|disabilit|hispanic|sex)\b", f["label"]) else "questions"
         questions.append(FormQuestion(label=f["label"], field_name=f["key"], type=f["type"], required=f["required"],
-                                      options=f["options"], section=section,
+                                      options=f["options"], section=section, max_length=f.get("max"),
                                       searchable=bool(f.get("search")) and f["type"] == "select"))
     return questions
 
@@ -645,15 +685,21 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
     data = page.evaluate(r"""() => {
       const t = el => el ? (el.innerText || '').trim() : '';
       const meta = n => (document.querySelector(`meta[property="${n}"], meta[name="${n}"]`) || {}).content || '';
-      const main = document.querySelector('main, article, [role=main], #content, .job-description, [class*=description]');
+      // what's on the screen first: ADP MyJobs keeps its privacy statement in a hidden #content, and innerText of a
+      // hidden element is all its text, so Brady's posting read as the privacy statement (2026-12-25)
+      const shown = e => e.getClientRects().length > 0;
+      const mains = [...document.querySelectorAll('main, article, [role=main], #content, .job-description, [class*=description]')];
       const blocks = [...document.querySelectorAll('div, section')].map(d => [t(d).length, d]).sort((a, b) => b[0] - a[0]);
+      const shownBlock = blocks.find(b => shown(b[1]));
+      const main = mains.find(shown) || (shownBlock ? null : mains[0]);
       const foot = t(document.querySelector('footer')) || (t(document.body) || '').slice(-3000);
       // the first heading on the screen: Breezy's form page starts with its hidden "Application Submitted" heading
       // (NationsBenefits, 2026-12-17)
       const h1 = [...document.querySelectorAll('h1')].find(e => e.getClientRects().length && t(e))
         || document.querySelector('h1');
       return {h1: t(h1), title: document.title, site: meta('og:site_name'),
-              ogtitle: meta('og:title'), text: t(main) || (blocks[0] ? t(blocks[0][1]) : t(document.body)),
+              ogtitle: meta('og:title'),
+              text: t(main) || (shownBlock ? t(shownBlock[1]) : blocks[0] ? t(blocks[0][1]) : t(document.body)),
               footer: foot, homepage: (document.querySelector('.copyright a[href]') || {}).href || '',
               jv: t(document.querySelector('.jv-header'))};
     }""")
@@ -678,8 +724,9 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
         company = paycor_employer(data["title"]) or company
     if re.match(r"career\d*\.successfactors\.|career\d*\.sapsf\.", host):
         title, company = sf_classic_title(page.url, title, company, data["text"])
-    if host.endswith("workforcenow.adp.com"):  # ADP is the hiring site: its host and title name no employer or role
-        title, company = adp_title(title, data["text"]), ""  # the list's (or --company's) employer stands
+    if host.endswith(("workforcenow.adp.com", "myjobs.adp.com")):  # ADP is the hiring site: its host and title name
+        title, company = adp_title(title, data["text"]), ""  # no employer or role: the list's (or --company's) stands
+        # (MyJobs read as the employer "Myjobs" for Brady, Shape and Hendrickson, 2026-12-25)
     if host.endswith("talentlink.com"):  # Lumesse/Saba TalentLink's host ("emea5-foc") and title ("Jobs") name no
         company = ""  # employer or role: the list's (or --company's) stand (Spectrum Brands, 2026-12-20)
     if PLACEHOLDER_TITLE.match(title):
@@ -1424,7 +1471,13 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
         # so that one got both answers and the first stayed empty (apexanalytix, 2026-12-11)
         # only a name numbered by position: elsewhere a planned label can differ from the page's for the same box
         positional = bool(re.match(r"generic:(?:input|field)-\d+$", a.field))
-        stale = positional and bool(wanted) and label_of.get(a.field, wanted) != wanted and bool(by_label.get(wanted))
+        shown = label_of.get(a.field, wanted)
+        # a numbered key on another step of the form: Cornerstone numbers each step's boxes from field-0 again, so a
+        # refill typed the later steps' "Full Legal Name:" and "Decline to self identify" into step 1's First Name,
+        # Last Name and Email (Chartway, 2026-12-25). A label that only shows the picked value after " * " ("Country *
+        # United States") is still the same question.
+        stale = positional and bool(wanted) and shown != wanted \
+            and (bool(by_label.get(wanted)) or _question_part(shown) != _question_part(wanted))
         if stale or not block.count():
             # a site that names its boxes anew on every load (Rippling, 2026-11-18: name, email and phone were "not
             # found"): the same question is the one with the same label and type, when exactly one has it
@@ -1471,6 +1524,24 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
             ok, shown, detail = False, a.value, error_text(exc)
         results.append(FieldResult(a.field, a.label, ok, shown, detail))
         pause()
+    # a native dropdown whose pick the page dropped later: Avature reloads a dataset question's choices after the
+    # pick, and IBM's "Are you a resident of China or South Korea?" read empty when helper clicked Next, though its
+    # "No" had been picked (2026-12-25). Pick it once more now that the page has settled.
+    for a in answers:
+        result = next((r for r in results if r.field == a.field and r.label == a.label), None)
+        if a.type != "select" or result is None or not result.ok or not result.value:
+            continue
+        block = find(a)
+        select = block.locator("select")
+        try:
+            if block.count() != 1 or select.count() != 1 or select.first.evaluate(
+                    "(s, want) => s.selectedIndex >= 0 && (s.options[s.selectedIndex].text || '').trim() === want",
+                    str(result.value).strip()):
+                continue
+            ok, shown, detail = dom._fill_one(root, block, a, resume_pdf, city, _iso_date)
+        except Exception as exc:
+            ok, shown, detail = False, a.value, error_text(exc)
+        results = [r for r in results if r is not result] + [FieldResult(a.field, a.label, ok, shown, detail)]
     # a place that ended up empty after the others were picked is picked once more, narrowest last
     for a in answers:
         if getattr(a, "key", None) not in ("address_zip", "address_city", "address_county") or not a.value \
@@ -1489,6 +1560,11 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
     except Exception:
         pass
     return results
+
+
+def _question_part(label: str) -> str:
+    """A label without the value some widgets show after it ("country * united states" -> "country")."""
+    return label.split(" * ")[0].strip(" *")
 
 
 _GEO_ORDER = {"address_country": 0, "address_state": 1, "address_zip": 2, "address_city": 3, "address_county": 4}
@@ -1535,6 +1611,15 @@ def empty_required(root: Any) -> list[str]:
         except Exception:
             continue
     return list(dict.fromkeys(empty))
+
+
+def shows_answer(root: Any, key: str) -> bool:
+    """Whether the box a question was read from is on the page and already shows an answer."""
+    block = root.locator(f"[data-helper-key={json.dumps(key, ensure_ascii=False)}]")
+    try:
+        return block.count() == 1 and block.first.is_visible() and bool(block.first.evaluate(_FILLED_JS))
+    except Exception:
+        return False
 
 
 def _shown_value(block: Any) -> str:

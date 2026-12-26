@@ -1023,6 +1023,11 @@ def test_the_f1_student_question_follows_the_profile() -> None:  # Boston Scient
     kind = one(q("Please specify the type of Visa.", "textarea"), profile=profile)
     assert (kind.key, kind.value) == ("visa_type", "F-1")
     assert one(q("Please specify the type of Visa.", "textarea")).value is None  # the sample profile doesn't say
+    visas = ["Not Applicable", "E-3", "F-1", "H-1B", "J-1", "L-1", "O-1", "TN"]  # Siemens, 2026-12-25
+    status = one(q("Indicate your Visa Status", "select", visas), profile=profile)
+    assert (status.key, status.value) == ("visa_type", "F-1")
+    assert one(q("Please indicate whether you will need a change of visa status", "select", ["Yes", "No"]),
+               profile=profile).key != "visa_type"
 
 
 def test_unrestricted_unlimited_authorization_is_permanent_work() -> None:  # Motorola Solutions, 2026-12-03
@@ -1153,8 +1158,12 @@ def test_a_place_past_a_search_box_s_first_entries_is_searched_for() -> None:
     assert one(box("ZIP Code", shown), profile=profile).value == "55555, Springfield, Example, WA"
     # a plain dropdown's list is whole: no option, no answer
     assert one(box("ZIP Code", zips, searchable=False), profile=profile).kind == "unknown"
-    # a list in another shape ("Boston, MA" for cities) isn't guessed at
-    assert one(box("City", ["Aberdeen, WA", "Abilene, TX"]), profile=profile).kind == "unknown"
+    # MAPEI's Oracle lists leave the county out (2026-12-25): "City, ST" and "ZIP, City, ST"
+    assert one(box("City", ["Aberdeen, WA", "Abilene, TX"]), profile=profile).value == "Springfield, WA"
+    assert one(box("Postal Code", ["00501, Holtsville, NY", "00544, Holtsville, NY"]),
+               profile=profile).value == "55555, Springfield, WA"
+    # a list in another shape (bare town names) isn't guessed at
+    assert one(box("City", ["Aberdeen", "Abilene"]), profile=profile).kind == "unknown"
     # EXL's Oracle list writes the state out (2026-12-17): the place goes in that shape
     spelled = ["00501, Holtsville, Suffolk, New York", "00601, Adjuntas, Adjuntas, Puerto Rico",
                "01001, Agawam, Hampden, Massachusetts"]
@@ -1529,7 +1538,9 @@ def test_a_clean_record_is_no(  # Vatsal, 2026-11-30: "the answers were easy" (F
                   "Are you now, or have you ever been known by any other name, or have you changed your name (first or "
                   "last)?",
                   # TMNA (2026-12-01)
-                  "2. Are there any pending criminal charges against you involving dishonesty or breach of trust?"]:
+                  "2. Are there any pending criminal charges against you involving dishonesty or breach of trust?",
+                  # Chartway (2026-12-25)
+                  "Are you currently on Probation?", "Do you currently have charges pending?"]:
         a = one(q(label, "select", ["Yes", "No"]))
         assert (a.key, a.value) == ("clean_record", "No"), label
     explain = one(q("If you have been convicted of a crime, please explain.", "textarea"))
@@ -2448,3 +2459,68 @@ def test_a_required_upload_for_another_document_never_gets_the_resume() -> None:
     sample = one(q("Writing Sample", "file", name="writing_sample"))
     assert sample.kind == "unknown" and "only Vatsal" in (sample.note or "")
     assert one(q("Attachment", "file", name="attachment")).kind == "file"
+
+
+def test_a_list_that_loads_more_as_it_scrolls_takes_an_answer_past_its_first_page() -> None:
+    # IBM (2026-12-25): Select2's Country list showed ten countries and "Loading more results…", and "United States"
+    # was refused as not one of the options
+    from helper.apply import _merge
+
+    shown = ["Afghanistan", "Åland Islands", "Albania", "Loading more results…"]
+    question = q("Country", "select", shown, name="field-11")
+    plan = AnswerPlan(answers=[one(question).model_copy(update={"kind": "unknown", "value": None})])
+    assert _merge(plan, {"answers": [{"field": "field-11", "answer": "United States"}]}) == []
+    assert plan.get("field-11").value == "United States"
+    question = q("Country", "select", ["Afghanistan", "Albania"], name="c2")
+    plan = AnswerPlan(answers=[one(question).model_copy(update={"kind": "unknown", "value": None})])
+    assert "is not one of the options" in _merge(plan, {"answers": [{"field": "c2", "answer": "United States"}]})[0]
+
+
+def test_a_birth_date_question_gets_the_profiles_birth_date_or_its_part() -> None:
+    # IBM (2026-12-25): "Please indicate your day and month of birth." with Month and Day boxes; Vatsal gave his birth
+    # date for the profile on 2026-12-26 (the fictional sample's is used here)
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier1.birth_date = "1999-03-07"
+    legend = "Please indicate your day and month of birth. This data is collected for pre-employment verification"
+    months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+              "November", "December"]
+    month = one(q(legend + ": Month", "select", months), profile=profile)
+    day = one(q(legend + ": Day", "select", [str(d) for d in range(1, 32)]), profile=profile)
+    assert (month.key, month.value, month.kind) == ("birth_date", "March", "auto")
+    assert (day.key, day.value) == ("birth_date", "7")
+    assert one(q("Date of Birth", "date"), profile=profile).value == "03/07/1999"
+    assert one(q("Year of birth", "text"), profile=profile).value == "1999"
+    # a country or place of birth isn't the date
+    assert one(q("Country of birth", "text"), profile=profile).key != "birth_date"
+    # no birth date in the profile: his to answer
+    blank = one(q("Date of Birth", "date"))
+    assert blank.key == "birth_date" and blank.kind == "unknown"
+
+
+def test_a_search_list_that_shows_no_results_until_typed_takes_an_answer() -> None:
+    # IBM (2026-12-26): "Please select the university ... where you completed your highest or latest degree" listed
+    # only "No results found" before anything was typed, and "Northeastern University" was refused
+    from helper.apply import _merge
+
+    question = q("Please select the university or higher-education institution", "select", ["No results found"],
+                 name="field-12")
+    plan = AnswerPlan(answers=[one(question).model_copy(update={"kind": "unknown", "value": None})])
+    assert _merge(plan, {"answers": [{"field": "field-12", "answer": "Northeastern University"}]}) == []
+    assert plan.get("field-12").value == "Northeastern University"
+
+
+def test_a_street_box_read_as_a_dropdown_keeps_the_street_to_search() -> None:
+    # First Solar (2026-12-25): Oracle's Address Line 1 read as a dropdown of its suggestions was left unknown
+    a = one(q("Address Line 1", "select", ["1 Other St, Elsewhere, ST"], name="addressLine1"))
+    assert a.key == "address_street" and a.kind == "auto" and a.value == PROFILE.tier1.address.street
+
+
+def test_what_university_are_you_enrolled_with_gets_the_school() -> None:
+    # MAPEI (2026-12-25): "What university are you currently enrolled with?" got "Yes" from the enrolled rule
+    for label in ["What university are you currently enrolled with?", "Which school are you currently enrolled at?"]:
+        a = one(q(label, "text"))
+        assert (a.key, a.value) == ("school", PROFILE.tier1.current_school), label
+    assert one(q("Are you currently enrolled in a degree program?", "select", ["Yes", "No"])).value == "Yes"
+    status = one(q("What best describes your current education status?", "select",
+                   ["Currently Enrolled", "Completed", "Not enrolled"]))
+    assert (status.key, status.value) == ("enrolled", "Currently Enrolled")

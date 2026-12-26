@@ -323,6 +323,27 @@
       return;
     }
     if (name === 'review') Object.assign(window.recorded, {signature: value('sig'), submitted: true});
+    if (name === 'review' && location.hash === '#code-after') {
+      // Oceaneering after SUBMIT (2026-12-25): a saving message, then "Confirm Your Identity"; the application stays
+      // a draft until the emailed code is in, and then Oracle shows the candidate's profile
+      window.recorded.submitted = false;
+      app.innerHTML = `<h2>You're all set, Alex!</h2><p>Saving job application info</p>`;
+      setTimeout(() => {
+        history.replaceState(null, '', location.pathname.replace(/\/apply\/.*$/, '/apply/email-verification')
+                             + location.hash);
+        app.innerHTML = `<h1>Confirm Your Identity</h1><p>The verification code was sent to this email address. When
+          you get the code, type the code into the field to confirm your identity and complete your job
+          application.</p><label for="pin">Code</label><input id="pin">`;
+        const pin = document.getElementById('pin');
+        pin.addEventListener('input', () => {
+          if (pin.value.length < 6) return;
+          window.recorded.submitted = true;
+          history.replaceState(null, '', location.pathname.replace(/\/job\/.*$/, '/my-profile'));
+          app.innerHTML = '<h1>My Profile</h1><h2>My Applications</h2><p>Data Intern</p><p>Under Consideration</p>';
+        });
+      }, 1500);
+      return;
+    }
     if (name === 'review' && location.hash === '#profile') {
       // Oracle after SUBMIT (Ralliant, 2026-11-20): a saving message, then the candidate's profile page
       app.innerHTML = `<h2>You're all set, Alex!</h2><p>Creating candidate info</p><p>Saving job application info</p>`;
@@ -336,6 +357,11 @@
     show(order[at]);
   }
   if (location.hash === '#slow') setTimeout(() => show('email'), 2500);  // the shell comes first
+  else if (location.hash === '#chat-first') {
+    // Oceaneering (2026-12-25): the chat assistant's "Ask Me Something" box is drawn before Oracle's email step
+    document.body.insertAdjacentHTML('beforeend', '<aside><input placeholder="Ask Me Something"></aside>');
+    setTimeout(() => show('email'), 3000);
+  }
   else if (location.hash === '#questions') { at = order.indexOf('questions'); show('questions'); }
   else if (location.hash === '#documents') { at = order.indexOf('documents'); show('documents'); }
   else show('email');

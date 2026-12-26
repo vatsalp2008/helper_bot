@@ -353,6 +353,7 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
     starts = 0  # Apply clicks that didn't open the application yet
     reloads = 0  # refreshes after Workday's "Something went wrong"
     blank_reloaded = False  # one refresh of a page that showed no application step
+    account_reloaded = False  # one refresh of an account step that showed no sign-in form
     trace: list[Any] = [None]
     while time.monotonic() < deadline:
         _settle(page)
@@ -382,7 +383,17 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
             def form_or_moved_on() -> bool:
                 return bool(account_screen(page)) or wp.step_kind(wp.current_step(page)) != "account"
 
-            if not _wait_until(page, ctx, form_or_moved_on, seconds=ACCOUNT_FORM_WAIT):
+            shown = _wait_until(page, ctx, form_or_moved_on, seconds=ACCOUNT_FORM_WAIT)
+            if not shown and not account_reloaded:
+                # Plexus (wd504, 2026-12-25): the step title stayed alone for five hours; the form was held back by
+                # Workday's Cloudflare security check, which shows only after a refresh (then the CAPTCHA wait above
+                # hands it to Vatsal, rule 6)
+                account_reloaded = True
+                ctx.say(f"Workday's account page hasn't shown its sign-in form after {ACCOUNT_FORM_WAIT} seconds; "
+                        "helper refreshes it once.")
+                page.reload(wait_until="domcontentloaded")
+                continue
+            if not shown:
                 ctx.say(f"Workday's account page hasn't shown its sign-in form after {ACCOUNT_FORM_WAIT} seconds. "
                         "helper keeps watching and signs in once it shows; you can also sign in or create the "
                         "account in the window yourself.")

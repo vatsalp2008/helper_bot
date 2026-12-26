@@ -160,6 +160,9 @@ class Tier1(StrictModel):
     nuid: Optional[str] = None  # Northeastern ID: only on Northeastern campus job letters
     citizenship: Optional[str] = None  # country of citizenship
     citizenship_since: Optional[str] = None  # the year it was granted (by birth: the birth year)
+    # YYYY-MM-DD, for forms that ask it (IBM's pre-employment check asks day and month; Vatsal, 2026-12-26). Never on
+    # a resume or cover letter, never printed (answers.PRIVATE_KEYS)
+    birth_date: Optional[str] = None
     willing_to_relocate: Optional[str] = None
     work_location_preferences: Optional[str] = None
     # spoken languages and his level in each, for forms' Languages sections (Vatsal, 2026-11-21: English, Fluent)
