@@ -30,6 +30,10 @@ if (!/successfactors/.test(location.hostname)) {           // the company's care
   app.append(el('a', {href: 'https://career8.successfactors.com/career?company=mockco&career_job_req_id=123', text: 'Apply now »'}));
 } else if (/applied=1/.test(query)) {
   app.append(el('h1', {text: 'Thank you for applying!'}));
+} else if (/navBarLevel=MY_PROFILE/.test(query)) {       // Teradyne (2026-12-26): a sign-in that lands on the profile
+  app.append(el('h2', {text: 'Career Opportunities: My Profile'}));
+  app.append(el('h3', {text: 'Candidate Profile'}));
+  app.append(el('p', {text: 'Thank you for expressing interest in a career with us.'}));
 } else if (path.startsWith('/portalcareer')) {
   renderForm();
 } else if (/passcode=1/.test(query)) {
@@ -85,6 +89,8 @@ if (!/successfactors/.test(location.hostname)) {           // the company's care
     if (!localStorage.getItem('privacy')) { app.append(el('p', {class: 'err', text: 'Terms of Use (required)'})); openDlg(); return; }
     if (localStorage.getItem('existsPage')) { location.href = '/career?company=mockco&existsPage=1'; return; }
     location.href = '/career?company=mockco&passcode=1'; }}));
+} else if (localStorage.getItem('signedIn') && /career_job_req_id/.test(query)) {
+  location.href = '/portalcareer?_s.crb=xyz';                // signed in already: the posting's Apply opens the application
 } else {                                                       // sign in
   app.append(el('h2', {text: 'Career Opportunities: Sign In'}));
   app.append(el('label', {for: 'username', text: 'Email Address:*'}), el('input', {id: 'username', name: 'username', type: 'text'}));
@@ -96,7 +102,8 @@ if (!/successfactors/.test(location.hostname)) {           // the company's care
   }
   app.append(el('button', {text: 'Sign In', onclick: () => {
     rec('signin', {email: document.getElementById('username').value, pwd: !!document.getElementById('password').value});
-    if (localStorage.getItem('account') || localStorage.getItem('exists') || localStorage.getItem('existsPage')) location.href = '/portalcareer?_s.crb=xyz';
+    if (localStorage.getItem('profileAfter')) { localStorage.setItem('signedIn', '1'); location.href = '/portalcareer?navBarLevel=MY_PROFILE&_s.crb=p'; }
+    else if (localStorage.getItem('account') || localStorage.getItem('exists') || localStorage.getItem('existsPage')) location.href = '/portalcareer?_s.crb=xyz';
     else app.append(el('p', {class: 'err', text: 'Invalid username or password.'})); }}));
   app.append(el('p', {}, 'Not a registered user yet? ', el('a', {href: '/career?company=mockco&create=1', text: 'Create an account'})));
 }
@@ -111,6 +118,7 @@ function renderForm() {
   const A = !!localStorage.getItem('armstrong');  // Armstrong's section names, and a resume that adds no rows (2026-12-09)
   const O = !!localStorage.getItem('singularOther');  // Seagate's (2026-12-21): "Other" and "If you selected Other, ..."
   const SG = !!localStorage.getItem('seagate');  // Seagate's school rows (2026-12-21): Degree, Country, School State...
+  const T = !!localStorage.getItem('teradyne');  // Teradyne's job rows (2026-12-26): Present Employer and Country
   const W = !!localStorage.getItem('westinghouse');  // Westinghouse's (2026-12-09): empty rows, City and Start Date in a job
   const EN = !!localStorage.getItem('entergy');  // Entergy's school rows (2026-12-22): Country, State, City, School
   app.innerHTML = '';
@@ -195,6 +203,13 @@ function renderForm() {
       text(w, 'job' + i + 'co', 'Company Name', true, 'VFLD1'); text(w, 'job' + i + 'title', 'Title', true, 'VFLD3');
       text(w, 'job' + i + 'resp', 'Key Responsibilities', false, 'VFLD5'); text(w, 'job' + i + 'city', 'City', false, 'VFLD4');
       dates(i, ['Start Date']); text(w, 'job' + i + 'why', 'Reason for Leaving?', false, 'VFLD9');
+      return;
+    }
+    if (T) {
+      text(w, 'job' + i + 'co', 'Company Name', true, 'VFLD1'); text(w, 'job' + i + 'title', 'Title', true, 'VFLD3');
+      combo(w, 'job' + i + 'cur', 'Present Employer', true, ['Current', 'Prior']);
+      dates(i); combo(w, 'job' + i + 'biz', 'Type of Business', false, ['Retail', 'Technology']);
+      combo(w, 'job' + i + 'loc', 'Country', true, Array.from({length: 120}, (_, k) => 'AAA LAND ' + k).concat(['India', 'United States']));
       return;
     }
     combo(w, 'job' + i + 'cur', 'Is this current position?', false, ['No', 'Yes']);

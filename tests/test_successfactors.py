@@ -424,6 +424,21 @@ def test_armstrong_s_sections_get_their_rows_added(page: Any, tmp_path: Path) ->
                                                 "Please provide your geographic mobility", "Job-Specific Information"))
 
 
+def test_teradyne_s_present_employer_and_country_in_job_rows(page: Any, tmp_path: Path) -> None:
+    # Teradyne (2026-12-26): its rows say "Present Employer" (Current or Prior) and "Country"; helper left both empty
+    # in the row it added, and SuccessFactors refused Apply
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); "
+                  "localStorage.setItem('teradyne', '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    sf.run_flow(page, flow(said, pdf, has_account=True))
+    f = _recorded(page)["form"]
+    assert (f["job0co"], f["job0cur"], f["job0loc"]) == ("Example Corp", "Prior", "United States")
+    assert (f["job1co"], f["job1cur"], f["job1loc"]) == ("Mock Labs", "Prior", "India")
+
+
 def test_westinghouse_s_previous_employment_and_education_rows(page: Any, tmp_path: Path) -> None:
     """Westinghouse (2026-12-09): "Previous Employment - List a minimum of 5 years beginning with the most recent." and
     "Education" weren't known as row sections, so the job rows' Start Date got his start date (May 2027), both school
@@ -502,6 +517,23 @@ def test_an_already_exists_page_after_create_account_is_signed_in_to(page: Any, 
     assert "reset" not in rec
     assert result.account == "signed in" and "created" not in noted
     assert not any("doesn't recognise" in s for s in said), said
+
+
+def test_a_sign_in_that_lands_on_the_profile_goes_back_to_the_posting(page: Any, tmp_path: Path) -> None:
+    # Teradyne (2026-12-26): after Vatsal signed in, SuccessFactors showed "Career Opportunities: My Profile" and helper
+    # waited there ("doesn't recognise this SuccessFactors page") instead of opening the posting's Apply again
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); "
+                  "localStorage.setItem('profileAfter', '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    sf.run_flow(page, flow(said, pdf, has_account=True))
+    rec = _recorded(page)
+    assert rec["signin"]["email"] == "alex@mockmail.test"
+    assert any("candidate profile" in s for s in said), said
+    assert not any("doesn't recognise" in s for s in said), said
+    assert rec["resume"] == "AlexExample_Resume.pdf" and rec["saved"] is True
 
 
 def test_a_wrong_passcode_is_left_to_vatsal(page: Any, tmp_path: Path) -> None:

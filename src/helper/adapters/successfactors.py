@@ -262,7 +262,7 @@ def _apply_link(page: Any) -> Optional[Any]:
 
 
 def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
-    out = FlowResult()
+    out = FlowResult(start_url=page.url)
     for n in range(1, MAX_PAGES + 1):
         if _one_page(page, ctx, out, n):
             return out
@@ -296,6 +296,8 @@ def _one_page(page: Any, ctx: FlowContext, out: FlowResult, n: int) -> bool:
         return _form(page, ctx, out)
     if _EXISTS_PAGE_RE.search(_text(page, 3000)) and _exists_sign_in(page, ctx, out):
         return False  # "Account Already Exists": its Sign In led on (Teradyne, 2026-12-26)
+    if _profile_page(page) and _back_to_posting(page, ctx, out):
+        return False
     gone = _CLOSED_RE.search(_text(page))
     if gone:  # Churchill Downs (2026-12-22): a refill found "Sorry, this position has been filled." and waited a day
         out.closed = " ".join(gone.group(0).split())
@@ -303,6 +305,29 @@ def _one_page(page: Any, ctx: FlowContext, out: FlowResult, n: int) -> bool:
         return True
     return _hand_over(page, ctx, "helper doesn't recognise this SuccessFactors page. Go on to the application in the "
                                  "window; helper carries on when the page moves.") == "timeout"
+
+
+# the candidate profile a sign-in can land on instead of the application: "Career Opportunities: My Profile", at
+# portalcareer?...navBarLevel=MY_PROFILE (Teradyne, 2026-12-26: helper waited there for him)
+_PROFILE_HEAD_RE = re.compile(r"(?i)\bcareer opportunities\s*:\s*my profile\b")
+
+
+def _profile_page(page: Any) -> bool:
+    return "navBarLevel=MY_PROFILE" in page.url or bool(_PROFILE_HEAD_RE.search(_text(page, 3000)))
+
+
+def _back_to_posting(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
+    """Signed in, on the profile: open the posting again (once), whose Apply now leads to the application."""
+    if "back_to_posting" in out.done or not out.start_url or out.start_url == page.url:
+        return False
+    out.done.add("back_to_posting")
+    ctx.say("SuccessFactors opened your candidate profile after signing in; helper opens the posting again and clicks "
+            "its Apply.")
+    try:
+        page.goto(out.start_url, wait_until="domcontentloaded")
+    except Exception:
+        return False
+    return True
 
 
 # the career site's cookie banner, and a site survey's "No" (Skyworks' Bowen Craggs survey, 2026-12-17: it pops up at
@@ -1341,6 +1366,15 @@ def _city(location: Optional[str]) -> Optional[str]:
     return first or None
 
 
+def _current_choice(page: Any, field: Optional[dict[str, Any]], current: bool) -> Optional[str]:
+    """The option that says whether a job is his current one: "Yes"/"No", or "Current"/"Prior" (Teradyne)."""
+    if field is None:
+        return None
+    options = list(field.get("options") or []) or _list_options(page, _current_fields(page).get(field["key"], field))
+    want = r"^(yes|current|present)\b" if current else r"^(no|prior|previous|past|former)\b"
+    return next((o for o in options if re.search(want, o.strip(), re.IGNORECASE)), "Yes" if current else "No")
+
+
 def _fill_work(page: Any, ctx: FlowContext) -> list[Any]:
     results: list[Any] = []
     heads = _sections(page)
@@ -1362,9 +1396,14 @@ def _fill_work(page: Any, ctx: FlowContext) -> list[Any]:
             continue
         _set_text(page, _field(row, r"company"), entry.company, results, "Company Name")
         _set_text(page, _field(row, r"title"), entry.title, results, "Job Title")
-        _set_pick(page, _field(row, r"location"), _country(entry.location), results, "Job Location")
+        # Teradyne's row says "Country" and "Present Employer" (Current or Prior) where Hyundai's says "Job Location"
+        # and "Is this current position?" (2026-12-26: both left empty, and SuccessFactors refused Apply)
+        country = _country(entry.location)  # Teradyne's Country is the long list: searched, as in school rows
+        _set_pick(page, _field(row, r"location|^country\b"), country, results, "Job Location",
+                  search=country[:24] if country else None)
         _set_text(page, _field(row, r"^city\b"), _city(entry.location), results, "City")  # Westinghouse
-        _set_pick(page, _field(row, r"current"), "Yes" if entry.current else "No", results, "Is this current position?")
+        current = _field(row, r"current|present employer")
+        _set_pick(page, current, _current_choice(page, current, entry.current), results, "Is this current position?")
         for f in row:  # dates, when the company asks for them
             when = None
             if f["kind"] == "date" and re.search(r"(?i)\b(start|from|begin)", f["label"]):
