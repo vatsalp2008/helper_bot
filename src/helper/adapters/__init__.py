@@ -14,7 +14,10 @@ MANUAL = {"smartrecruiters": "SmartRecruiters", "taleo": "Taleo",
           # doesn't know its Apply steps yet (Milwaukee Bucks, Maya Hotels, 2026-12-20)
           "adp": "ADP Workforce Now",
           # its school, university and how-did-you-hear lists stay on "Searching…" in helper's window (2026-12-26)
-          "ibm": "IBM"}
+          "ibm": "IBM",
+          # a three-page wizard whose radio questions helper's form reader doesn't see (ETC, Americo, TetraMem,
+          # Identity Digital, 2026-12-26)
+          "clearcompany": "ClearCompany"}
 
 
 def adapter_for(url: str, purpose: str = "apply") -> ModuleType:
@@ -62,6 +65,8 @@ def manual_stop(site: str, url: str) -> NeedsUser:
            "IBM's site doesn't answer its dropdown searches (school, university, how you heard) in helper's window, so "
            "the form can't be finished there (Vatsal, 2026-12-26: IBM openings go to `helper assist`)" if site == "IBM"
            else
+           "its application is a three-page wizard whose questions helper's form reader doesn't read yet"
+           if site == "ClearCompany" else
            "they need an account at each company, and helper never creates one there (rule 8; the account exceptions "
            "cover Workday, iCIMS and SuccessFactors only)")
     return NeedsUser(f"helper doesn't fill {site} applications: {why}. Apply in your own browser. "

@@ -619,7 +619,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("referral", r"\b(referred|referral)\b", 0.9),
     # "Please indicate your day and month of birth" (IBM's pre-employment check, with Month and Day boxes; Vatsal,
     # 2026-12-26: from the profile). Not a country or place of birth
-    ("birth_date", r"\b(date|day|month|year)s?\b[^.?]{0,25}\bof birth\b|\bbirth ?(date|day)\b|\bd\.?o\.?b\.?(?!\w)", 0.95),
+    # never an "18th birthday" ("Have you since your 18th birthday ever been convicted...", Chartway, 2026-12-26)
+    ("birth_date", r"\b(date|day|month|year)s?\b[^.?]{0,25}\bof birth\b|(?<!th )(?<!st )(?<!nd )(?<!rd )\bbirth ?(date|day)\b"
+                   r"|\bd\.?o\.?b\.?(?!\w)", 0.95),
     ("age_18", r"\b18\b|\beighteen\b|\blegal age\b", 0.9),
     # Vatsal, 2026-11-30 ("the answers were easy"): his record is clean, so convictions, bonding, pretrial diversion,
     # bans from financial institutions or federal health programs, terminations and other names are all No. Before the

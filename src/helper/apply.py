@@ -622,6 +622,10 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
                 _say("The IBMid sign-in didn't go through with either password, and helper never tries it again "
                      "(rule 8). Sign in in the window yourself; helper fills the form once it shows.")
                 signed = None  # the window still waits for him below
+        if form is None and signed is None and site_kind(job.ats) == "generic":
+            screened = _paycor_prescreen(paths, cfg, state, job, page, adapter, wait, poll_seconds)
+            if screened is not None:  # its Yes/No step answered (or left to him): the form comes after it
+                page, form = _await_form(page, adapter, 60 if screened else wait * 60, poll_seconds)
         wall = getattr(adapter, "login_wall", None)
         if form is None and signed is None and wall is not None and wall(page):
             # Vatsal signs in himself (rule 8: helper never creates the account), then helper reads the form from the
@@ -936,6 +940,35 @@ def _plan_live(paths: Paths, cfg: Config, state: Any, job: Job, page: Any, form:
             if a.status == "needs_review" and a.source.startswith("Claude"):
                 a.status = "approved"
     return current
+
+
+def _paycor_prescreen(paths: Paths, cfg: Config, state: Any, job: Job, page: Any, adapter: Any, wait: float,
+                      poll_seconds: float) -> Optional[bool]:
+    """Paycor's Yes/No questions before its form (DRC, Covation Global, 2026-12-26), answered by the rules and Claude,
+    then Continue. None: no such step. False: left to Vatsal in the window (an answer missing, or the page refused)."""
+    find = getattr(adapter, "paycor_prescreen", None)
+    questions = find(page) if find else []
+    if not questions:
+        return None
+    found = [FormQuestion(label=q["text"], field_name=f"paycor:{q['yes'].removeprefix('y_')}", type="radio",
+                          options=["Yes", "No"], required=True) for q in questions]
+    actx = _context(paths, cfg, state.run_id, job)
+    actx.approved = _approved(paths)
+    current = plan_answers(found, actx).answers
+    _ask_claude_midfill(paths, state, job, current, lambda: not find(page), wait * 60, poll_seconds)
+    answers = [a.value for a in current]
+    missing = [q["text"] for q, v in zip(questions, answers) if v not in ("Yes", "No")]
+    if missing:
+        _say("Paycor asks these before its form, and helper has no answer for them: " + "; ".join(missing[:4])
+             + ". Answer them in the window and click Continue; helper fills the form after.")
+        return False
+    _say(f"Paycor's {len(questions)} question(s) before its form: "
+         + "; ".join(f"{_clip(q['text'])} -> {v}" for q, v in zip(questions, answers)) + ". Continuing.")
+    if not adapter.answer_paycor_prescreen(page, questions, answers):
+        _say("Paycor didn't take those answers or its Continue. Finish that step in the window; helper fills the form "
+             "after.")
+        return False
+    return True
 
 
 def _keep_shown(adapter: Any, form: Any, answers: list[PlannedAnswer]) -> None:

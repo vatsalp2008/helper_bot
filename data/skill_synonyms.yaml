@@ -2375,3 +2375,35 @@ synonyms:
       - "already approved: Model Serving"
     approved: true
     note: Added 2026-12-26 for Mativ's Data Science and Business Analytics Intern ("Experience with software and model engineering concepts such as versioning, model deployment and model retraining"). The posting's name for deploying his trained models behind Flask APIs and web interfaces, including Kalini's production deployment; no model retraining pipelines or MLOps platform work is claimed.
+
+  - term: Synthetic Data Generation
+    evidence:
+      - "forum: synthetic agents built from ACS PUMS census data (k-anonymity ≥5), seeded with ANES 2020 priors; thin cells merged statewide, raising Washington coverage from 77.9% to 99.9% of population weight; 16 voter types from a latent-class model fit to 36,158 CES 2024 respondents"
+      - "scenarioforge: adversarial scenario generation (a 50+ scenario library across 8 categories in CARLA with OpenSCENARIO 2.0) with physics-grounded sensor noise models calibrated to real hardware specs"
+      - "already approved: Agent-Based Simulation, Data Preparation"
+    approved: true
+    note: Added 2026-12-26 for Teradyne's AI Engineering Intern, Spring 2027 ("Support synthetic data generation, data preparation, and model evaluation pipelines"). Synthetic voter populations drawn from census microdata and generated simulation scenarios with modeled sensor noise in his own projects; no synthetic training-data generation for model training (GANs, diffusion, LLM-generated datasets) is claimed.
+
+  - term: Service-Oriented Architecture
+    evidence:
+      - "ecommerce_platform: 9 independent microservices (API Gateway, Product, Inventory, User, Cart, Order, Payment, Notification, plus a Go-based service), each with its own dedicated database, communicating through a Kafka transactional outbox"
+      - "ecommerce_platform: Terraform-provisioned AWS infrastructure with an RDS instance per microservice, an ECS cluster and scoped IAM roles per service"
+      - "skills: Microservices, Event-Driven Architecture, Saga Pattern (Distributed Systems)"
+    approved: true
+    note: Added 2026-12-26 for Identity Digital's Software Engineer I (entry level) ("Experience working with cloud technologies, service-oriented architecture (SOA), service bus, and queuing technologies are strong assets"). The posting's name for the microservices architecture he built; no SOAP, WSDL or enterprise service bus work is claimed.
+
+  - term: Message Queuing
+    evidence:
+      - "pulsetrader: 10,000 trade events/sec across 8 symbols via Kafka, with dead letter queues and exactly-once semantics in 3 Flink jobs"
+      - "ecommerce_platform: transactional outbox pattern with Kafka event streaming for reliable inter-service communication"
+      - "experimentiq: event simulator publishing to Kafka"
+      - "skills: Kafka (Distributed Systems)"
+    approved: true
+    note: Added 2026-12-26 for Identity Digital's Software Engineer I (entry level) ("service bus, and queuing technologies"). Kafka topics and dead letter queues in his own pipelines; no RabbitMQ, Amazon SQS or Azure Service Bus work is claimed.
+
+  - term: MS-SQL
+    evidence:
+      - "skills: SQL Server (Databases & Data Warehousing), confirmed as a genuine hands-on skill (Vatsal, 2026-12-23)"
+      - "already approved: Microsoft SQL Server"
+    approved: true
+    note: Added 2026-12-26 for Identity Digital's Software Engineer I (entry level) ("Experience with SQL (MS-SQL / MySQL / PostgreSQL), SQL query language, NoSQL"). The posting's short name for SQL Server, which the master Skills section lists without a project tie; no T-SQL, stored procedures or SQL Server DBA work is claimed.

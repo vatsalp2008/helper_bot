@@ -124,6 +124,7 @@ WORKDAY_TERMS = ("intern", "new grad", "early career", "entry level", "universit
 SMARTRECRUITERS_TERMS = ("intern", "graduate", "entry", "associate")
 YOU_APPLY = {"smartrecruiters", "taleo", "ukg", "ibm",  # helper never fills these (rule 8): `helper assist`
              "adp",  # ADP's page form is its talent community sign-up, not the application (2026-12-20)
+             "clearcompany",  # its three-page wizard's questions aren't read yet (2026-12-26)
              "lever"}  # Lever's bot check rejects submits from helper's window (TRI, Quest; Vatsal, 2026-11-17)
 
 

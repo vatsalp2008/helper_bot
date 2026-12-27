@@ -664,6 +664,17 @@ def test_one_job_on_successfactors_and_on_the_company_career_site_is_caught() ->
     assert "possible_duplicate" not in levels(plain)
 
 
+def test_a_cornerstone_form_link_is_the_posting_he_applied_to() -> None:  # Chartway, 2026-12-26
+    applied = "https://acme.csod.com/ux/ats/careersite/8/home/requisition/2372?c=acme"
+    form = "https://acme.csod.com/ux/ats/careersite/8/requisition/2372/application?c=acme"
+    assert levels(check_url(form, [dup(1, url=applied)]))["duplicate"] == "blocker"
+    other = "https://acme.csod.com/ux/ats/careersite/8/requisition/2368/application?c=acme"
+    assert "duplicate" not in levels(check_url(other, [dup(2, url=applied)]))
+    # another company's site may use the same number
+    elsewhere = "https://mockco.csod.com/ux/ats/careersite/8/requisition/2372/application?c=mockco"
+    assert "duplicate" not in levels(check_url(elsewhere, [dup(3, url=applied, company="Mockco")]))
+
+
 def test_greenhouse_embed_links_compare_by_token() -> None:
     a = "https://boards.greenhouse.io/embed/job_app?for=acme&token=7654321"
     b = "https://boards.greenhouse.io/embed/job_app?for=acme&token=1234567"
@@ -869,6 +880,17 @@ def test_graduates_ruled_out_before_a_date_set_a_lower_bound() -> None:  # Keysi
         == "May 2027"
 
 
+def test_graduates_ruled_out_in_a_month_leave_the_window_alone() -> None:  # PSEG, 2026-12-26: blocked Dec 2027
+    pseg = ("The successful candidate(s) must be actively pursuing a bachelor's or master's degree from an accredited "
+            "institution in Information Technology / Computer Science or a related field and graduating between "
+            "December 2027 and May 2030. Students graduating in May/June 2027 are not eligible unless they are "
+            "enrolling in a post-graduate degree program in the fall term of 2027.\n"
+            "Compliance with the Department of Energy's regulation 10 CFR 810 is required.")
+    got = check(pseg, title="Summer 2027 IT Intern - EAPS Integration")
+    assert got.grad_date == "December 2027" and not got.blocked
+    assert any(f.id == "export_control" for f in got.flags)
+
+
 def test_slash_joined_seasons_make_one_window() -> None:  # Atoms, 2026-11-18
     atoms = check("Graduating in Summer/Fall/Winter 2027 or Spring/Summer 2028.",
                   title="Software Engineering Intern - 2027 Winter Term")
@@ -944,6 +966,15 @@ def test_a_security_clearance_header_asking_ability_to_obtain_blocks() -> None: 
                 "Obtain    Level of Experience: Intern", title="Software Engineer Intern")
     assert hii.blocked and levels(hii)["clearance_required"] == "blocker"
     assert "clearance_required" not in levels(check("Security Clearance: None   Level of Experience: Intern"))
+
+
+def test_a_program_that_excludes_an_advanced_degree_blocks() -> None:  # Allen Institute's ASPIRE year, 2026-12-26
+    aspire = check("Must have completed a Bachelor's degree prior to the start of the program, and no earlier than "
+                   "December 1, 2024, and must not have an advanced degree in field relevant to the role/project.",
+                   title="ASPIRE Data Intern")
+    assert aspire.blocked and levels(aspire)["no_advanced_degree"] == "blocker"
+    plus = check("Pursuing an advanced degree is a plus. Master's students are welcome.", title="Data Intern")
+    assert "no_advanced_degree" not in levels(plus)
 
 
 def test_a_posting_in_another_country_is_blocked() -> None:  # GE Aerospace, 2026-11-17: "Remote, Germany"

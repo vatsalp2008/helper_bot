@@ -46,6 +46,12 @@ def test_which_adapter_takes_a_link() -> None:
         adapter_for(adp)
     assert "helper doesn't fill ADP Workforce Now" in str(stop.value) and "rule 8" not in str(stop.value)
     assert adapter_for(adp, purpose="resume") is generic
+    # ClearCompany's three-page wizard isn't read yet: resume-only, he applies (2026-12-26)
+    clear = "https://mockco.clearcompany.com/careers/jobs/536234b0-0ab5-1521-21b7-1836e5ae3bd0/apply"
+    with pytest.raises(NeedsUser, match="helper doesn't fill ClearCompany") as stop:
+        adapter_for(clear)
+    assert "rule 8" not in str(stop.value)
+    assert adapter_for(clear, purpose="resume") is generic
 
 
 def test_known_systems_behind_a_company_page_are_found() -> None:
@@ -2147,6 +2153,38 @@ def test_a_hidden_resume_box_is_filled_through_its_from_device_button(browser: A
     page.close()
 
 
+# Eightfold's apply page as STMicroelectronics draws it (2026-12-26): each file box is hidden in its dropzone behind a
+# "Select file" button; its own chooser takes the file, a "Data Privacy Agreement" asks for "I Agree", and only then does
+# the page show the file's name. Setting the box did nothing
+_EIGHTFOLD_UPLOADS = """<body><h3>Resume</h3><label for='res'>Upload your resume for an easier application *</label>
+<div class='upload-resume-dropzone'><span class='upload-resume-dropzone'><input id='res' type='file' accept='.pdf'
+ aria-required='true' style='display: none;'><button type='button' aria-label='Select file - Upload resume'
+ onclick="document.getElementById('res').click()">Select file</button></span><p id='resname'></p></div>
+<h3>Additional attachments</h3><div class='upload-attachments'><input id='att' type='file' style='display: none;'>
+<button type='button' aria-label='Select file - Additional attachments' onclick="document.getElementById('att').click()">
+Select file</button><p id='attname'></p></div>
+<div id='consent' role='dialog' hidden><p>As you have already agreed to our Privacy Policy, please click "I Agree" to
+continue.</p><button type='button' id='agree'>I Agree</button></div>
+<script>for (const [box, out] of [['res', 'resname'], ['att', 'attname']]) document.getElementById(box).onchange = e => {
+  const n = e.target.files[0].name; const d = document.getElementById('consent'); d.hidden = false;
+  document.getElementById('agree').onclick = () => { d.hidden = true;
+    setTimeout(() => { document.getElementById(out).textContent = n; }, 300); }; };</script>
+</body>"""
+
+
+def test_an_eightfold_resume_goes_through_its_own_select_file_button(browser: Any, tmp_path: Path) -> None:
+    from helper.adapters import dom
+
+    page = browser.new_page()
+    page.set_content(_EIGHTFOLD_UPLOADS)
+    pdf = tmp_path / "AlexExample_Resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    assert dom._choose_through_trigger(page.main_frame, page.locator("#res"), pdf)
+    assert page.locator("#resname").inner_text() == "AlexExample_Resume.pdf"
+    assert page.locator("#attname").inner_text() == ""  # the button beside the resume box, not the attachments one
+    page.close()
+
+
 _BREEZY_POSTING = """<html><head><title>Data Engineer I at Mockbenefits, LLC</title></head><body>
   <h1>Data Engineer I</h1><ul><li>Plantation, FL</li><li>Full-Time</li></ul>
   <a class="button apply" href="/p/abc123def456-data-engineer-i/apply"><span>Apply To Position</span></a>
@@ -2184,6 +2222,13 @@ def test_a_breezy_link_to_its_form_reads_the_posting_and_skips_the_honeypot(brow
         "https://mockco.avature.net/careers/JobDetail/26122"  # University of Phoenix, 2026-12-23
     assert generic.posting_page("https://jobs.jobvite.com/mockco/job/o5gdBfwT/apply") == \
         "https://jobs.jobvite.com/mockco/job/o5gdBfwT"  # Jobvite's form alone (Port Authority, 2026-12-23)
+    # Cornerstone's /application is its form, and the posting is under /home/ (Farm Bureau, 2026-12-26)
+    assert generic.posting_page("https://mockco.csod.com/ux/ats/careersite/1/requisition/6816/application?c=mockco") == \
+        "https://mockco.csod.com/ux/ats/careersite/1/home/requisition/6816?c=mockco"
+    # ClearCompany's /apply is its wizard's first page; the posting is the link without it (ETC, 2026-12-26)
+    assert generic.posting_page("https://mockco.clearcompany.com/careers/jobs/536234b0-0ab5-1521-21b7-1836e5ae3bd0/apply"
+                                "?source=CJB-0") == \
+        "https://mockco.clearcompany.com/careers/jobs/536234b0-0ab5-1521-21b7-1836e5ae3bd0"
 
     def serve(route: Any) -> None:
         body = _BREEZY_FORM if route.request.url.split("?")[0].endswith("/apply") else _BREEZY_POSTING
@@ -2278,6 +2323,22 @@ def test_fetching_a_breezy_form_link_reads_its_posting_page() -> None:
     assert job.url == link and job.role_title == "Data Engineer I" and job.apply_url.endswith("-data-engineer-i/apply")
 
 
+def test_a_clearcompany_posting_is_read_without_apply_and_its_button_is_no_company() -> None:
+    # ETC (2026-12-26): /apply showed only the wizard ("couldn't read a job description"), and the posting page's
+    # APPLY button was read as the company
+    asked: list[str] = []
+
+    def scan(url: str) -> generic.Scan:
+        asked.append(url)
+        return generic.Scan(title="Software Engineer Intern", company="APPLY",
+                            description="Designs and develops software as directed, in C++ and Python. " * 10)
+
+    link = "https://mockco.clearcompany.com/careers/jobs/536234b0-0ab5-1521-21b7-1836e5ae3bd0/apply"
+    job = generic.fetch_job(link, scan=scan)
+    assert asked == [link.removesuffix("/apply")]
+    assert job.company == "Unknown" and job.role_title == "Software Engineer Intern" and job.apply_url == link
+
+
 def test_an_address_search_gets_the_street_then_his_city_without_the_unit(browser: Any) -> None:
     # Vatsal (2026-12-19): some Oracle boards list nothing for "<street> Apt B406", and list his city and ZIP only once
     # ", <city>" follows the street: "<street>, Seattle" shows "<street>, Seattle, Washington, 98105"
@@ -2324,11 +2385,18 @@ def test_a_classic_successfactors_posting_names_its_company_and_role() -> None: 
     # a production site's "P1" after the name (Freeman, 2026-12-23: read as "Career8")
     url = "https://career8.successfactors.com/career?career_ns=job_listing&company=freemanP1&career_job_req_id=94685"
     assert sf_classic_title(url, "Strategic Analytics", "Career8", "The Freeman Company is a global leader")[1] == "Freeman"
+    pseg = "https://career-hcm20.ns2cloud.com/career?career_ns=job_listing&company=PSEGHCM20&career_job_req_id=84718"
+    assert sf_classic_title(pseg, "Career Opportunities: Summer 2027 IT Intern - EAPS Integration (84718)", "Hcm20",
+                            "PSEG is looking for a Summer 2027 IT Intern") == ("Summer 2027 IT Intern - EAPS Integration",
+                                                                             "PSEG")
     assert paycor_employer("Careers | Atlas Oil") == "Atlas Oil"
     assert paycor_employer("AI Projects Intern") == ""
     auria = "Remote Status: Hybrid\n\n\nAuria\xa0is looking to hire a Junior Software Developer to join the team!"
     assert paycor_employer("", auria) == "Auria"  # no page title (2026-12-26)
     assert paycor_employer("", "We are looking to hire an intern.") == ""
+    assert paycor_employer("Elmington") == "Elmington"  # a bare page title (2026-12-26)
+    assert paycor_employer("", "Position summary:\nDRC is looking for a candidate that is excited about software.") == "DRC"
+    assert paycor_employer("", "We are looking for a detail oriented Data Analytics Intern.") == ""
 
 
 def test_a_talentlink_page_names_no_employer_or_role(browser: Any) -> None:  # Spectrum Brands, 2026-12-20
@@ -2940,4 +3008,38 @@ def test_a_dropdown_that_loads_its_choices_after_opening_is_waited_for(browser: 
                            value="Social Media", confidence=1.0, source="profile")
     (result,) = generic.fill_form(page, [answer], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
     assert (result.ok, result.value) == (True, "Social Media"), result
+    page.close()
+
+
+# Paycor's minimum-qualification step as DRC draws it (2026-12-26): Yes and No are divs, and Continue stays disabled until
+# every question has an answer
+_PAYCOR_PRESCREEN = """<body><table><tr><td class='gnewtonQuestions'>
+<div class='gnewtonQuestionWrapper'><div class='gnewtonQuestion'>Are you 18 years of age or older?</div>
+ <div class='gnewtonQuestionYes'><div id='y_q1' class='gnewtonYes' onclick='choose(this)'>Yes</div></div>
+ <div class='gnewtonQuestionNo'><div id='n_q1' class='gnewtonNo' onclick='choose(this)'>No</div></div></div>
+<div class='gnewtonQuestionWrapper'><div class='gnewtonQuestion'>Do you have at least 3 years of experience?</div>
+ <div class='gnewtonQuestionYes'><div id='y_q2' class='gnewtonYes' onclick='choose(this)'>Yes</div></div>
+ <div class='gnewtonQuestionNo'><div id='n_q2' class='gnewtonNo' onclick='choose(this)'>No</div></div></div>
+</td></tr></table><div id='saveBtn' class='gnewtonContinueBtn disabled' onclick='go()'>Continue</div>
+<script>const picked = {};
+function choose(e) { picked[e.id.slice(2)] = e.id[0]; e.classList.add('chosen');
+  if (Object.keys(picked).length === 2) document.getElementById('saveBtn').classList.remove('disabled'); }
+function go() { if (document.getElementById('saveBtn').classList.contains('disabled')) return;
+  location.href = 'https://recruitingbypaycor.com/career/form?a=' + picked.q1 + picked.q2; }</script></body>"""
+
+
+def test_a_paycor_prescreen_is_read_answered_and_continued(browser: Any) -> None:
+    page = browser.new_page()
+    page.route("https://recruitingbypaycor.com/**", lambda route: route.fulfill(
+        status=200, content_type="text/html",
+        body=_PAYCOR_PRESCREEN if "SubmitResume" in route.request.url else "<body><form><input name='x'></form></body>"))
+    page.goto("https://recruitingbypaycor.com/career/SubmitResume.action?clientId=c&id=j")
+    questions = generic.paycor_prescreen(page)
+    assert [q["text"] for q in questions] == ["Are you 18 years of age or older?",
+                                              "Do you have at least 3 years of experience?"]
+    assert generic.answer_paycor_prescreen(page, questions, ["Yes", "No"])
+    assert page.url.endswith("form?a=yn")  # Yes, then No, then Continue
+    page.goto("about:blank")  # not Paycor: no such step
+    page.set_content(_PAYCOR_PRESCREEN)
+    assert generic.paycor_prescreen(page) == []
     page.close()

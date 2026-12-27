@@ -555,13 +555,66 @@ def as_spelled(name: str, text: str) -> str:
 
 
 def paycor_employer(page_title: str, text: str = "") -> str:
-    """Paycor Recruiting's page title names the employer: "Careers | Atlas Oil" (recruitingbypaycor.com, 2026-12-19).
-    A page with no title (Auria, 2026-12-26) still opens its description with Paycor's "<Employer> is looking to hire"."""
+    """Paycor Recruiting's page title names the employer: "Careers | Atlas Oil" (recruitingbypaycor.com, 2026-12-19),
+    or just "Elmington" (2026-12-26). A page with no title (Auria, DRC, 2026-12-26) still opens its description with
+    "<Employer> is looking to hire" or "<Employer> is looking for"."""
     m = re.match(r"(?i)\s*careers?\s*[|:-]\s*(\S.*?)\s*$", page_title or "")
     if m:
         return m.group(1)
-    m = re.search(r"(?m)^\s*([A-Z][\w&.,'-]*(?: [A-Z&][\w&.,'-]*){0,4})[\s\xa0]+is looking to hire\b", text or "")
+    bare = " ".join((page_title or "").split())
+    if bare and len(bare) <= 60 and not _GENERIC_SITE_NAME.match(bare) and not _ROLE_WORD_RE.search(bare):
+        return bare
+    m = re.search(r"(?m)^\s*(?!(?:We|Our|The|This|You)\b)([A-Z][\w&.,'-]*(?: [A-Z&][\w&.,'-]*){0,4})[\s\xa0]+is "
+                  r"looking (?:to hire|for)\b", text or "")
     return m.group(1).strip() if m else ""
+
+
+# a page title that is a role, not an employer ("AI Projects Intern" on Paycor, 2026-12-19)
+_ROLE_WORD_RE = re.compile(r"(?i)\b(intern(ship)?|engineer(ing)?|analyst|developer|scientist|manager|associate|"
+                           r"specialist|coordinator|assistant|technician|director|designer|consultant|co-?op|"
+                           r"position|opening|jobs?|careers?)\b")
+
+
+# Paycor's minimum-qualification step before its form (DRC's "Are you 18 years of age or older?", Covation Global's six
+# questions, 2026-12-26): each question is a .gnewtonQuestionWrapper with Yes and No as clickable divs, and Continue
+# (#saveBtn) stays disabled until every one is answered. helper's form reader saw nothing there and filled nothing.
+_PAYCOR_PRESCREEN_JS = r"""() => [...document.querySelectorAll('.gnewtonQuestionWrapper')].map(w => {
+  const q = w.querySelector('.gnewtonQuestion'), y = w.querySelector('.gnewtonYes'), n = w.querySelector('.gnewtonNo');
+  return {text: ((q && q.innerText) || '').replace(/\s+/g, ' ').trim(), yes: y ? y.id : '', no: n ? n.id : ''};
+}).filter(q => q.text && q.yes && q.no)"""
+
+
+def paycor_prescreen(page: Any) -> list[dict[str, str]]:
+    """Paycor's Yes/No questions before its form, as {text, yes, no} (the ids of the two choices); none elsewhere."""
+    if "recruitingbypaycor.com" not in (getattr(page, "url", "") or ""):
+        return []
+    try:
+        return list(page.evaluate(_PAYCOR_PRESCREEN_JS) or [])
+    except Exception:
+        return []
+
+
+def answer_paycor_prescreen(page: Any, questions: list[dict[str, str]], answers: list[str]) -> bool:
+    """Click each question's Yes or No, then Continue. False when a choice or Continue didn't take (left to Vatsal)."""
+    try:
+        for q, answer in zip(questions, answers):
+            page.locator(f'[id="{q["yes"] if answer == "Yes" else q["no"]}"]').click(timeout=5000)
+        go = page.locator("#saveBtn, .gnewtonContinueBtn").first
+        deadline = time.monotonic() + 5
+        while "disabled" in (go.get_attribute("class") or "") and time.monotonic() < deadline:
+            page.wait_for_timeout(200)
+        if "disabled" in (go.get_attribute("class") or ""):
+            return False
+        before = page.url
+        go.click(timeout=10000)
+        try:
+            page.wait_for_url(lambda u: u != before, timeout=15000)
+        except Exception:
+            pass
+        page.wait_for_load_state("domcontentloaded", timeout=15000)
+        return True
+    except Exception:
+        return False
 
 
 _ADP_HEADER_SKIP = re.compile(r"(?i)^(join our talent community|if you are unable to complete this application\b)")
@@ -594,7 +647,11 @@ def sf_classic_title(url: str, title: str, company: str, text: str) -> tuple[str
     (Teleflex and Corbion, 2026-12-19)."""
     param = (parse_qs(urlparse(url).query).get("company") or [""])[0]
     param = re.sub(r"(?<=[a-z]{3})P\d*$", "", param)  # "freemanP1" is Freeman's production site (2026-12-23)
-    if re.fullmatch(r"[A-Za-z]{3,24}", param) and (not company or re.fullmatch(r"(?i)career\d*", company.strip())):
+    # SAP NS2's tenants end in their data center: career-hcm20.ns2cloud.com/career?company=PSEGHCM20 is PSEG, not
+    # the host's "Hcm20" (2026-12-26)
+    param = re.sub(r"(?i)(?<=[a-z]{3})HCM\d*$", "", param)
+    if re.fullmatch(r"[A-Za-z]{3,24}", param) and (not company or re.fullmatch(r"(?i)career\d*|hcm\d*",
+                                                                               company.strip())):
         company = as_spelled(param, text)
     title = re.sub(r"(?i)^\s*career opportunities\s*:\s*", "", title)
     title = re.sub(r"\s*\(\d{3,}\)\s*$", "", title)
@@ -725,8 +782,11 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
     if host.endswith("jobvite.com"):  # Jobvite is the hiring site: its h1 is "McKinstry Careers" (2026-12-04)
         title, company = jobvite_title(data, title, company)
     if host.endswith("recruitingbypaycor.com"):  # Paycor is the hiring site: "Careers | Atlas Oil" (2026-12-19)
-        company = paycor_employer(data["title"], data["text"]) or company
-    if re.match(r"career\d*\.successfactors\.|career\d*\.sapsf\.", host):
+        company = paycor_employer(data["title"], data["text"])  # none found: the list's company stands, never
+        # "Recruitingbypaycor" (Elmington, Covation Global, DRC, 2026-12-26)
+        if title and not _ROLE_WORD_RE.search(title):
+            title = ""  # its page title is the employer ("Elmington"), never the role: the list's title stands
+    if re.match(r"career\d*\.successfactors\.|career\d*\.sapsf\.|career[\w-]*\.ns2cloud\.com$", host):
         title, company = sf_classic_title(page.url, title, company, data["text"])
     if host.endswith(("workforcenow.adp.com", "myjobs.adp.com")):  # ADP is the hiring site: its host and title name
         title, company = adp_title(title, data["text"]), ""  # no employer or role: the list's (or --company's) stands
@@ -1140,11 +1200,26 @@ _AVATURE_APPLY_RE = re.compile(r"(?i)^(https?://[^/?#]+/(?:[\w-]+/)*?)Applicatio
 # Jobvite's .../job/<id>/apply is the form alone: the Port Authority's Strategic Analysis run had no description
 # (2026-12-23)
 _JOBVITE_APPLY_RE = re.compile(r"(?i)^(https?://jobs\.jobvite\.com/[\w-]+/job/\w+)/apply/?(?:[?#].*)?$")
+# ClearCompany's /apply is the wizard's first page; the posting is the same link without it (ETC, 2026-12-26: "couldn't
+# read a job description")
+_CLEARCOMPANY_APPLY_RE = re.compile(
+    r"(?i)^(https?://[\w-]+\.clearcompany\.com/careers/jobs/[\w-]+)/apply/?(?:[?#].*)?$")
+
+
+# Cornerstone's .../requisition/<id>/application?c=<site> is its form, and .../requisition/<id> without it is the
+# employee sign-in; the public posting is .../home/requisition/<id> (Farm Bureau, Henkel, MedPro, 2026-12-26: the form's
+# text was read as the description)
+_CSOD_APPLY_RE = re.compile(r"(?i)^(https?://[\w-]+\.csod\.com/ux/ats/careersite/\d+)/requisition/(\d+)/application/?"
+                            r"(\?[^#]*)?")
 
 
 def posting_page(url: str) -> str:
     """The page that holds the posting's description, for a link that goes straight to its form."""
-    m = _BREEZY_APPLY_RE.match(url or "") or _JOBVITE_APPLY_RE.match(url or "")
+    m = _CSOD_APPLY_RE.match(url or "")
+    if m:
+        return f"{m.group(1)}/home/requisition/{m.group(2)}{m.group(3) or ''}"
+    m = (_BREEZY_APPLY_RE.match(url or "") or _JOBVITE_APPLY_RE.match(url or "")
+         or _CLEARCOMPANY_APPLY_RE.match(url or ""))
     if m:
         return m.group(1)
     m = _AVATURE_APPLY_RE.match(url or "")
@@ -1187,6 +1262,8 @@ def fetch_job(url: str, session: Optional[Any] = None, scan: Callable[[str], Sca
                           "is closed, or the page was empty). Save the description to a file and use `--jd-file`.")
     ats = detect_ats(url)
     company = employer_brand(result.company or "", url, result.description)
+    if re.fullmatch(r"(?i)\W*apply(?: now)?\W*", company or ""):  # ClearCompany's APPLY button (2026-12-26): no name,
+        company = ""  # so the list's company is used
     text = html_to_text(result.description) if "<" in result.description else result.description
     return Job(url=url, ats=ats if ats != "unknown" else "generic", company=company or "Unknown",
                role_title=result.title or "Unknown role", location=result.location,

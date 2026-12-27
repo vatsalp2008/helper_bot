@@ -294,6 +294,8 @@ def _one_page(page: Any, ctx: FlowContext, out: FlowResult, n: int) -> bool:
         return not _passcode(page, ctx, out)
     if stage == "form":
         return _form(page, ctx, out)
+    if _EXISTS_PAGE_RE.search(_text(page, 3000)) and _exists_sign_in(page, ctx, out):
+        return False  # "Account Already Exists": its Sign In led on (Teradyne, 2026-12-26)
     gone = _CLOSED_RE.search(_text(page))
     if gone:  # Churchill Downs (2026-12-22): a refill found "Sorry, this position has been filled." and waited a day
         out.closed = " ".join(gone.group(0).split())
@@ -424,6 +426,28 @@ def _sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
 _ALREADY_RE = re.compile(r"(?i)\balready (exists|registered|in use)\b|\balready have an account\b|\bis already\b")
 # on a page Create Account led to, only words that say the account exists (not any "is already")
 _EXISTS_PAGE_RE = re.compile(r"(?i)\baccount already exists\b|\balready an account\b|\balready registered\b")
+
+
+def _exists_sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
+    """"Account Already Exists ... Click Sign In": the page's own Sign In is pressed, once (Seagate, 2026-12-21; Teradyne, 2026-12-26: its button sits in styled
+    <span class="aquabtn"> wrappers, and the page came back as one helper didn't recognise)."""
+    out.done.add("exists")  # the sign-in that follows notes the account
+    if "exists sign in" in out.done:
+        return False
+    buttons = _visible(page, "button:has-text('Sign In'), input[type=submit][value*='Sign'], a:has-text('Sign In'), "
+                             "a:has-text('Sign in'), a:has-text('sign in')")
+    if not buttons:
+        return False
+    out.done.add("exists sign in")
+    before = signature(page)
+    try:
+        buttons[0].click(timeout=5000)
+    except Exception:
+        try:
+            buttons[0].dispatch_event("click")
+        except Exception:
+            return False
+    return _moved(page, before) != "same"
 
 
 def _his_create(page: Any, ctx: FlowContext, out: FlowResult, message: str) -> bool:
@@ -557,12 +581,7 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     # Seagate (2026-12-21) answers Create Account with a page of its own, "Account Already Exists ... Click Sign In",
     # whose Sign In is a button: helper took the new page for an account it had made and stopped on it
     if (moved == "same" and _ALREADY_RE.search(text)) or (moved == "changed" and _EXISTS_PAGE_RE.search(text)):
-        out.done.add("exists")
-        link = _visible(page, "a:has-text('sign in'), a:has-text('Sign in'), a:has-text('Sign In'), "
-                              "button:has-text('Sign In')")
-        if link:
-            link[0].click(timeout=10000)
-            page.wait_for_timeout(1500)
+        if _exists_sign_in(page, ctx, out):
             return True
     if moved == "same" or _stage(page) == "create":
         # still the Create an Account page, so no account was made: Churchill Downs (2026-12-21) opened its data

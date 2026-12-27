@@ -327,6 +327,9 @@ _NO_SPONSOR_RE = re.compile(
 _EXPORT_RE = re.compile(
     r"(?i)\bexport[- ]control|\bITAR\b|\bexport administration regulations|\bU\.?S\.? persons?\b|\bdeemed export"
     r"|\bgovernment authori[sz]ation|\bexport licen[cs]e"
+    # "Compliance with the Department of Energy's regulation 10 CFR 810 is required." (PSEG, 2026-12-26): nuclear
+    # technology rules that only a U.S. person or a "Generally Authorized" country's national meets without a license
+    r"|\b10\s*C\.?F\.?R\.?\s*(?:Part\s*)?810\b|\bPart\s+810\b"
 )
 # "Indefinite U.S. work authorized individuals only" (Bosch, 2026-11-17): CPT/OPT is time-limited, so only a citizen
 # or permanent resident meets it (his rule answers "No" to permanent work authorization questions)
@@ -425,6 +428,13 @@ _PHD_ONLY_RE = re.compile(
     r"|\b(?:years?|semesters?)\s+of\s+(?:your|a|their)\s+(?:Ph\.?D|doctoral)\.?\s+(?:program|studies)\b"
     # "We are looking for PhD level students majoring Computer Science, Data Science..." (AstraZeneca, 2026-12-10)
 )
+# "must not have an advanced degree in field relevant to the role/project" (Allen Institute's ASPIRE year, 2026-12-26):
+# his MS in Computer Science, finished before such a program starts, rules him out
+_NO_ADVANCED_DEGREE_RE = re.compile(
+    r"(?i)\b(?:must|should|can|may)\s*(?:not|n['’]t)\s+(?:already\s+)?(?:have|hold|possess)\s+(?:earned\s+|completed\s+)?"
+    r"(?:an?\s+|any\s+)?(?:advanced|graduate|master['’]?s|post-?graduate)\s+degrees?\b"
+    r"|\bno\s+(?:advanced|graduate|master['’]?s)\s+degrees?\b[^.\n]{0,40}\b(?:allowed|permitted|eligible|accepted)\b"
+    r"|\bcandidates?\s+(?:with|holding)\s+(?:an?\s+)?(?:advanced|graduate|master['’]?s)\s+degrees?\s+(?:are|is|will)\s+not\b")
 # Research positions: Vatsal doesn't apply to them (2026-11-17; helper find reads titles). A posting whose own words call
 # the role research is one too, whatever its title (Vatsal, 2026-12-02: Genentech's "2027 Summer Intern - AI for Drug
 # Discovery" is "a 6-month research internship"). "Our research scientists" or "the research team" around an
@@ -719,7 +729,10 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
                 lower = max(lower, lo) if lower else lo
                 upper = min(upper, hi) if upper else hi
                 found = True
-        if not found:
+        # a sentence that rules dates out names no window: "Students graduating in May/June 2027 are not eligible
+        # unless they are enrolling in a post-graduate degree program" (PSEG, 2026-12-26) beside "graduating between
+        # December 2027 and May 2030" was read as Dec 2027 to Jun 2027 and blocked a December 2027 graduate
+        if not found and not _GRAD_EXCLUDED_RE.search(s):
             # months joined by a slash share the year after them: "an anticipated graduation date of May/ June 2028"
             # (Santander, 2026-12-21) named no date the patterns below could read, so it was built for December 2027
             m = re.search(rf"(?i)\bgraduat\w*\s+(?:(?:date|year|term)\s*)?(?:of|is|in|:|=)?\s*"
@@ -731,7 +744,7 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
                 lower = max(lower, lo) if lower else lo
                 upper = min(upper, hi) if upper else hi
                 found = True
-        if not found:
+        if not found and not _GRAD_EXCLUDED_RE.search(s):
             # one date the graduation must be: "an expected graduation date of May 2028" (LexisNexis, 2026-11-30)
             m = re.search(rf"(?i)\bgraduat\w*\s+(?:date|year|term)\s*(?:of|is|:|=)\s*({_WHEN})"
                           rf"(?!\s*(?:or|and|to|through|-|–|/|,)\s*(?:{_WHEN}|later|after|beyond|earlier|before|sooner))", s)
@@ -1197,6 +1210,10 @@ def check_eligibility(
     phd_only = _matching_unless([job.role_title, *sentences], _PHD_ONLY_RE, _PHD_UNLESS_RE)
     if phd_only and not any(_MASTERS_RE.search(s) for s in sentences if _DEGREE_ASK_RE.search(s) and not _PAY_RE.search(s)):
         flag("phd_only", "blocker", "It's for PhD students; you're in a master's program.", phd_only[:2])
+    no_advanced = _matching(sentences, _NO_ADVANCED_DEGREE_RE)
+    if no_advanced:
+        flag("no_advanced_degree", "blocker", "It excludes candidates with an advanced degree; you'll hold an MS in "
+             "Computer Science.", no_advanced[:2])
     research = _matching(sentences, _RESEARCH_ROLE_RE)
     if research:
         flag("research_role", "blocker", "It's a research position by its own description; you don't apply to research "

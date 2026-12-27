@@ -724,7 +724,11 @@ def fill_dom_form(root: Any, answers: list[Any], resume_pdf: Path, *, city: Opti
 
 # Avature's "From Device" (University of Phoenix, 2026-12-17): the file box is hidden, and the file chosen through the
 # button's own file chooser is what uploads the resume and sends the step; setting the hidden box alone did nothing
-_CHOOSER_TRIGGERS = "[data-registermethod=file], .uploadResumeTriggerFile"
+# Eightfold's resume box (STMicroelectronics, 2026-12-26) is the same: a hidden box behind its "Select file - Upload
+# resume" button, and setting the box alone left it empty on four windows
+_CHOOSER_TRIGGERS = ("[data-registermethod=file], .uploadResumeTriggerFile, button[aria-label^='Select file'], "
+                     ".upload-resume-dropzone button")
+_STAYING_TRIGGERS = "button[aria-label^='Select file'], .upload-resume-dropzone button"
 
 
 def _choose_through_trigger(root: Any, box: Any, upload: Path) -> bool:
@@ -733,16 +737,32 @@ def _choose_through_trigger(root: Any, box: Any, upload: Path) -> bool:
     try:
         if not box.count() or box.is_visible():
             return False
-        trigger = root.locator(_CHOOSER_TRIGGERS).locator("visible=true").first
+        # the button beside this box first: Eightfold has a second file box (Additional attachments) further down
+        near = box.locator("xpath=ancestor::*[.//button or .//*[@data-registermethod]][1]")
+        trigger = near.locator(_CHOOSER_TRIGGERS).locator("visible=true").first if near.count() else None
+        if trigger is None or not trigger.count():
+            trigger = root.locator(_CHOOSER_TRIGGERS).locator("visible=true").first
         if not trigger.count():
             return False
         page = box.page
         before = page.url
+        stays = trigger.evaluate(f"e => e.matches({_STAYING_TRIGGERS!r})")
         with page.expect_file_chooser(timeout=10000) as chooser:
             trigger.click(timeout=5000)
         chooser.value.set_files(str(upload))
     except Exception:
         return False
+    if stays:  # Eightfold's page stays put and shows the file's name once it has it
+        # it first asks "Data Privacy Agreement ... please click 'I Agree' to continue" (STMicroelectronics, 2026-12-26);
+        # privacy acknowledgments are helper's (Vatsal, 2026-11-28)
+        agree = root.locator("[role=dialog] button:has-text('I Agree'), .modal button:has-text('I Agree')")
+        try:
+            agree.first.wait_for(state="visible", timeout=5000)
+            agree.first.click(timeout=5000)
+        except Exception:
+            pass
+        wait_for_upload(root, upload.name)
+        return True
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:  # the step goes on by itself: a new page, or the box gone from this one
         try:

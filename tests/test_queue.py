@@ -376,6 +376,7 @@ def test_a_built_lever_run_goes_to_apply_manually(repo: Path) -> None:  # Vatsal
 
     assert "lever" in YOU_APPLY and "ukg" in YOU_APPLY  # UKG: Apply needs an account (rule 8)
     assert "adp" in YOU_APPLY  # ADP: its page form is the talent community sign-up (2026-12-20)
+    assert "clearcompany" in YOU_APPLY  # its three-page wizard isn't read yet (2026-12-26)
 
 
 def test_a_window_closed_while_a_flow_waits_shows_on_the_list(repo: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

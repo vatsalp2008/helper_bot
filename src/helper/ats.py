@@ -24,6 +24,8 @@ _HOSTS: list[tuple[str, str]] = [
     ("ukg", r"(^|\.)ultipro\.com$|(^|\.)ukg\.net$"),
     ("adp", r"(^|\.)workforcenow\.adp\.com$|^myjobs\.adp\.com$"),
     ("bamboohr", r"(^|\.)bamboohr\.com$"),
+    ("clearcompany", r"(^|\.)clearcompany\.com$"),
+    ("cornerstone", r"(^|\.)csod\.com$"),
     ("jobvite", r"(^|\.)jobvite\.com$"),
     # IBM's own careers site (an Avature form): its dropdown searches never answer helper's window, so Vatsal applies
     # (2026-12-26: "put all IBM openings in helper assist"). Before Avature, which would claim ibmglobal.avature.net
@@ -69,6 +71,9 @@ _JOB_ID_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # ADP names a job by jobId=<n> (Workforce Now) or reqId=<n> (MyJobs): iA's Nov 20 postings came back as new when
     # their links gained requisitionId=<the same n> (2026-12-25)
     ("adp", re.compile(r"(?i)[?&](?:jobId|reqId)=([\w-]+)")),
+    # Cornerstone numbers requisitions per company site, so the id keeps the site: Chartway's 2372 came back as
+    # .../requisition/2372/application after he'd applied at .../home/requisition/2372 (2026-12-26)
+    ("cornerstone", re.compile(r"(?i)//([\w-]+)\.csod\.com/ux/ats/careersite/\d+/(?:home/)?requisition/(\d+)")),
 ]
 
 
@@ -80,7 +85,7 @@ def job_id_from_url(url: Optional[str]) -> Optional[str]:
         if name == ats or (name == "greenhouse" and "gh_jid=" in url):
             m = pattern.search(url)
             if m:
-                return m.group(1).lower()
+                return "-".join(g for g in m.groups() if g).lower()
     return None
 
 
