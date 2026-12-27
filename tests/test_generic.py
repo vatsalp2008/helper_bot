@@ -2371,7 +2371,7 @@ def test_an_address_search_gets_the_street_then_his_city_without_the_unit(browse
 
 
 def test_a_classic_successfactors_posting_names_its_company_and_role() -> None:  # Teleflex and Corbion, 2026-12-19
-    from helper.adapters.generic import paycor_employer, sf_classic_title
+    from helper.adapters.generic import paycor_employer, paycor_frame, paycor_role_line, sf_classic_title
 
     url = "https://career8.successfactors.com/career?career_ns=job_listing&company=teleflex&career_job_req_id=14912"
     title, company = sf_classic_title(url, "Career Opportunities: Software Engineering Intern (Summer 2027) (14912)",
@@ -2385,6 +2385,17 @@ def test_a_classic_successfactors_posting_names_its_company_and_role() -> None: 
     # a production site's "P1" after the name (Freeman, 2026-12-23: read as "Career8")
     url = "https://career8.successfactors.com/career?career_ns=job_listing&company=freemanP1&career_job_req_id=94685"
     assert sf_classic_title(url, "Strategic Analytics", "Career8", "The Freeman Company is a global leader")[1] == "Freeman"
+    # OpenBots (2026-12-26): the page title and the list say "Careers | OpenBots Inc."; the role is the posting's line
+    assert paycor_role_line("Home\nJob Description: Junior AI Engineer – Voice AI & Generative AI\nJob Location: "
+                            "Sunrise, FL") == "Junior AI Engineer – Voice AI & Generative AI"
+    assert paycor_role_line("Job Description: Careers | OpenBots Inc.") == ""
+    # Fishbeck (2026-12-26): the application is Paycor's frame on the company page, never the page's contact form
+    frame = ("https://recruitingbypaycor.com/career/SubmitResume.action?clientId=8a78826758&parentUrl=https%3A%2F%2F"
+             "fishbeck.example%2Fcareers%2F%3Fgnk%3Dapply%26gni%3D8a7887a8&id=8a7887a8&source=")
+    assert paycor_frame(["https://fishbeck.example/careers/?gnk=apply&gni=8a7887a8", "about:blank", frame]) == (
+        "https://recruitingbypaycor.com/career/SubmitResume.action?clientId=8a78826758&id=8a7887a8&source=")
+    assert paycor_frame(["https://www.google.com/recaptcha/api2/anchor?ar=1"]) == ""
+    assert paycor_role_line("Data Science and AI/Machine Learning Intern\nLocation: Grand Rapids, MI") == ""
     pseg = "https://career-hcm20.ns2cloud.com/career?career_ns=job_listing&company=PSEGHCM20&career_job_req_id=84718"
     assert sf_classic_title(pseg, "Career Opportunities: Summer 2027 IT Intern - EAPS Integration (84718)", "Hcm20",
                             "PSEG is looking for a Summer 2027 IT Intern") == ("Summer 2027 IT Intern - EAPS Integration",

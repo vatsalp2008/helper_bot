@@ -2407,3 +2407,11 @@ synonyms:
       - "already approved: Microsoft SQL Server"
     approved: true
     note: Added 2026-12-26 for Identity Digital's Software Engineer I (entry level) ("Experience with SQL (MS-SQL / MySQL / PostgreSQL), SQL query language, NoSQL"). The posting's short name for SQL Server, which the master Skills section lists without a project tie; no T-SQL, stored procedures or SQL Server DBA work is claimed.
+
+  - term: Speech Recognition
+    evidence:
+      - "echocoach: built and shipped a full-stack voice-driven AI interview coach solo in a 6-day hackathon, integrating OpenAI Whisper (speech-to-text), ElevenLabs (text-to-speech) and an LLM into a real-time coaching conversation loop"
+      - "echocoach: fallback-first logic and retry handling around every external LLM and voice API call, so a single failed transcription degraded gracefully instead of breaking the conversation mid-sentence"
+      - "skills: Voice AI: OpenAI Whisper (speech-to-text); already approved: Conversational AI"
+    approved: true
+    note: Added 2026-12-26 for OpenBots' Junior AI Engineer - Voice AI & Generative AI ("Experience with Voice AI, conversational AI, speech recognition, or voice synthesis"). The posting's name for the speech-to-text step (OpenAI Whisper) in his own voice AI coach; no speech recognition model was trained or fine-tuned, and acoustic modeling stays a gap.

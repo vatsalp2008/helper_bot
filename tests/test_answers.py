@@ -1363,6 +1363,8 @@ def test_heartflow_smartsheet_ally_and_northmarq_questions() -> None:  # 2026-12
     assert key_for(q("Will you now or in the future require sponsorship, employment, immigration support or otherwise "
                      "to work legally in the U.S.?", "select", yes_no))[0] == "sponsorship"
     assert key_for(q("Electronic Signature (type your name):"))[0] == "full_name"  # Armstrong
+    assert key_for(q("Signature"))[0] == "full_name"  # OpenBots on Paycor, 2026-12-26
+    assert key_for(q("Signature and Date"))[0] != "full_name"
     # Westinghouse (2026-12-09): planned as the first name alone
     assert key_for(q("Electronic Signature : Please sign with your full name (first name and last name or surname)"))[0] \
         == "full_name"

@@ -16,7 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse
 
 from ..htmltext import html_to_text
 from ..models import FormQuestion, Job
@@ -622,6 +622,18 @@ _ADP_HEADER_SKIP = re.compile(r"(?i)^(join our talent community|if you are unabl
 
 # A page title that names no role: a hiring site's "Jobs" (TalentLink, 2026-12-20). find.real_title and
 # hunt.named_job keep the list's title instead.
+# a career site's own name, not a role: "Careers | OpenBots Inc.", "Jobs at Acme"
+_SITE_TITLE_RE = re.compile(r"(?i)^\s*(?:careers?|jobs?|job openings?)\s*(?:\||:|-|–|\bat\b)")
+_ROLE_LINE_RE = re.compile(r"(?im)^\s*(?:job description|job title|position(?: title)?)\s*:\s*(.{4,100}?)\s*$")
+
+
+def paycor_role_line(text: str) -> str:
+    """The role a Paycor posting names in its own text ("Job Description: Junior AI Engineer", "Job Title: ...")."""
+    m = _ROLE_LINE_RE.search(text or "")
+    role = m.group(1).strip() if m else ""
+    return role if role and _ROLE_WORD_RE.search(role) and not _SITE_TITLE_RE.match(role) else ""
+
+
 PLACEHOLDER_TITLE = re.compile(r"(?i)^\s*(?:jobs?|careers?|job search|search jobs|vacancies|openings|unknown role)\s*$")
 
 
@@ -784,8 +796,10 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
     if host.endswith("recruitingbypaycor.com"):  # Paycor is the hiring site: "Careers | Atlas Oil" (2026-12-19)
         company = paycor_employer(data["title"], data["text"])  # none found: the list's company stands, never
         # "Recruitingbypaycor" (Elmington, Covation Global, DRC, 2026-12-26)
-        if title and not _ROLE_WORD_RE.search(title):
+        if title and (not _ROLE_WORD_RE.search(title) or _SITE_TITLE_RE.match(title)):
             title = ""  # its page title is the employer ("Elmington"), never the role: the list's title stands
+        if not title:  # the posting's own line: "Job Description: Junior AI Engineer – Voice AI & Generative AI"
+            title = paycor_role_line(data["text"])  # (OpenBots, 2026-12-26: listed as "Careers | OpenBots Inc.")
     if re.match(r"career\d*\.successfactors\.|career\d*\.sapsf\.|career[\w-]*\.ns2cloud\.com$", host):
         title, company = sf_classic_title(page.url, title, company, data["text"])
     if host.endswith(("workforcenow.adp.com", "myjobs.adp.com")):  # ADP is the hiring site: its host and title name
@@ -932,6 +946,36 @@ def scan_posting(url: str, timeout_ms: int = 45000) -> Scan:
             browser.close()
 
 
+def paycor_frame(urls: list[str]) -> str:
+    """The Paycor application a company page embeds, as a page of its own: fishbeck.com's ?gnk=apply page holds
+    recruitingbypaycor.com/career/SubmitResume.action?clientId=...&id=...&parentUrl=... in a frame, beside the site's
+    own contact form (Fishbeck, 2026-12-26: the contact form was planned as the application)."""
+    for u in urls:
+        p = urlparse(u or "")
+        if (p.hostname or "").endswith("recruitingbypaycor.com") and p.path.endswith("/career/SubmitResume.action"):
+            query = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k != "parentUrl"]
+            return p._replace(query=urlencode(query)).geturl()
+    return ""
+
+
+def _embedded_paycor(page: Any, scan: Scan) -> bool:
+    """A company page that embeds its Paycor application: the application is the frame, never the page's own form."""
+    if not re.search(r"[?&]gnk=apply\b", page.url or ""):
+        return False
+    deadline = time.monotonic() + 10
+    while True:
+        link = paycor_frame([f.url for f in page.frames])
+        if link or time.monotonic() > deadline:
+            break
+        page.wait_for_timeout(500)
+    if not link:
+        return False
+    scan.apply_url = link
+    frame = next((f for f in page.frames if paycor_frame([f.url]) == link), None)
+    scan.questions = discover(frame) if frame is not None and _has_form(frame) else []
+    return True
+
+
 def scan_page(page: Any) -> Scan:
     delegate = known_link(_sources(page))
     if delegate:
@@ -949,6 +993,8 @@ def scan_page(page: Any) -> Scan:
     if rmk:
         scan.apply_url = rmk
         return scan
+    if _embedded_paycor(page, scan):
+        return scan
     form = _form_frame(page)
     if form is None and jobvite_consent(page):  # Jobvite's data consent before the form (BioMarin, 2026-12-10)
         form = _form_frame(page)
@@ -964,6 +1010,8 @@ def scan_page(page: Any) -> Scan:
                 return scan
             if _applies_elsewhere(page.url):
                 scan.apply_url = page.url
+                return scan
+            if _embedded_paycor(page, scan):
                 return scan
             jobvite_consent(page)
             form = _form_frame(page)

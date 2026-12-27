@@ -302,7 +302,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # a box for the signature itself: "Typed Signature" under "By typing my name below, I declare..." (Hyundai on
     # SuccessFactors, 2026-12-03)
     # "Electronic Signature (type your name):" (Armstrong on SuccessFactors, 2026-12-07)
-    ("full_name", r"^\W*(typed|electronic|digital|e-?)\s*signature\W*(\((please )?(type|enter) your (full |legal )?name\)\W*)?$",
+    # a bare "Signature" box (OpenBots on Paycor, 2026-12-26: went to Claude)
+    ("full_name", r"^\W*((typed|electronic|digital|e-?)\s*)?signature\W*(\((please )?(type|enter) your (full |legal )?name\)\W*)?$",
      0.9),
     ("first_name", r"\bfirst name\b|\bgiven name\b", 0.95),
     ("last_name", r"\blast name\b|\bsurname\b|\bfamily name\b", 0.95),
