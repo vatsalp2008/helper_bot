@@ -633,6 +633,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                      r"|\bdisqualified from (working|volunteering|participat)|\bexcluded from\b.{0,40}\b(federal|medicare|medicaid)\b"
                      r"|\bresign\w* in lieu of termination\b|\b(known by|used|worked under) (any |an )?other names?\b"
                      r"|\bchanged your (legal )?name\b"
+                     # "Have you ever used any prior names other than your current legal name?" (MiTek, 2026-12-27)
+                     r"|\b(used|had|gone by|go by) (any )?(prior|previous|former|maiden) names?\b"
                      # "Are there any pending criminal charges against you...?" (TMNA, 2026-12-01)
                      r"|\b(pending )?criminal charges? (against|pending)\b"
                      # "Are you currently on Probation?" "Do you currently have charges pending?" (Chartway, 2026-12-25)

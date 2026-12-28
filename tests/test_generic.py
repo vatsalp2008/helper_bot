@@ -337,6 +337,27 @@ def test_filling_an_unfamiliar_form_never_submits_it(browser: Any, tmp_path: Pat
     page.close()
 
 
+def test_a_numbers_only_salary_box_is_read_as_a_number_and_gets_his_number(browser: Any) -> None:
+    """Tyler Technologies' Jobvite page (2026-12-27): "Desired Annual Base Salary" is an input type=number. Read as
+    text, it got the profile's "Negotiable", which a number box can't take, and the page stopped."""
+    page = browser.new_page()
+    page.set_content('<form><label for="sal">Desired Annual Base Salary<span>*</span></label>'
+                     '<input id="sal" name="input-sal" type="number" required></form>')
+    [q] = generic.discover(page.main_frame)
+    assert (q.label, q.type, q.required) == ("Desired Annual Base Salary", "number", True)
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.salary_number.value, profile.tier2.salary_number.auto_answer = "80000", True
+    profile.tier2.salary_expectation.value = "Negotiable"
+    job = Job(company="Mockco", role_title="Software Intern", description_text="Build tools.", source="page",
+              fetched_at="now", questions=[q])
+    [a] = plan_answers([q], AnswerContext(profile=profile, cfg=Config(), job=job, grad_date="May 2027",
+                                          employment="internship", season="summer", season_year=2027)).answers
+    assert (a.key, a.value) == ("salary", "80000")
+    result = generic.fill_form(page.main_frame, [a], None, country=None, city=None, pause=lambda: None)
+    assert [r.ok for r in result] == [True] and page.input_value("#sal") == "80000"
+    page.close()
+
+
 def start(repo: Path, apply_url: str, mode: str = "review") -> tuple[Any, str]:
     from helper.config import Paths, load_config
     from helper.models import RunState

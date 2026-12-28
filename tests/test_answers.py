@@ -1557,7 +1557,9 @@ def test_a_clean_record_is_no(  # Vatsal, 2026-11-30: "the answers were easy" (F
                   # "18th birthday" isn't a birth date question (Chartway, 2026-12-26)
                   "Have you since your 18th birthday ever been convicted or plead guilty to any felony?",
                   "Have you since your 18th birthday ever been convicted or plead guilty to any misdemeanor other than "
-                  "for a minor traffic violation, underage drinking/drinking in public, or marijuana related conviction?"]:
+                  "for a minor traffic violation, underage drinking/drinking in public, or marijuana related conviction?",
+                  # MiTek's Workday (2026-12-27)
+                  "Have you ever used any prior names other than your current legal name?"]:
         a = one(q(label, "select", ["Yes", "No"]))
         assert (a.key, a.value) == ("clean_record", "No"), label
     explain = one(q("If you have been convicted of a crime, please explain.", "textarea"))

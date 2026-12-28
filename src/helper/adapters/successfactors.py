@@ -336,6 +336,9 @@ _POSTING_POPUPS = ("#cookie-accept", "button#onetrust-accept-btn-handler", "#JSQ
 
 
 def _close_popups(page: Any) -> None:
+    # a consent box helper declines first: ENGIE's Cookiebot dialog ("Necessary only") lay over the posting's Apply
+    # (2026-12-27); the selectors below are the older banners that only offer Accept
+    generic.decline_cookies(page)
     for sel in _POSTING_POPUPS:
         for b in _visible(page, sel):
             try:
@@ -792,6 +795,7 @@ _FIELDS_JS = r"""() => {
     if (!t && e.id) { const l = document.querySelector(`label[for="${CSS.escape(e.id)}"]`); if (l) t = txt(l.innerText); }
     if (!t) { const b = fieldBox(e); const l = b && b.querySelector('label'); if (l) t = txt(l.innerText); }
     if (!t) t = txt(e.getAttribute('aria-label') || e.title || '');
+    if (!t && e.tagName === 'FIELDSET') { const lg = e.querySelector('legend'); if (lg) t = txt(lg.textContent); }  // ENGIE's sr-only legend
     // "Please select one of the options" under a heading row that holds the question (Hubbell, 2026-12-26)
     if (GENERIC.test(t)) { const q = askedAbove(e); if (q) t = q + (/\*$/.test(t) ? ' *' : ''); }
     return t;
@@ -817,10 +821,14 @@ _FIELDS_JS = r"""() => {
     if (seen[key] > 1) key += '#' + seen[key];
     el.setAttribute('data-sf-key', key);
     // a box's own limit (Churchill Downs' "Why do you think you will be successful...?" takes 200 characters,
-    // 2026-12-21: a 634-character draft didn't fit)
+    // 2026-12-21: a 634-character draft didn't fit), else the one written beside the question with no maxlength
+    // behind it, "Answer size should be 1 characters or less." (ENGIE's sponsorship box, 2026-12-27: "No" was refused)
+    const sizeBox = el.closest('.checkbox_column_wrapper') || el.closest('li');
+    const sizeSaid = sizeBox ? [...sizeBox.querySelectorAll('.questionAnswerMsg')].map(s => s.textContent).join(' ') : '';
+    const stated = /\b(\d{1,5})\s*characters? or less\b/i.exec(sizeSaid);
     out.push(Object.assign({key, kind, label, required, section, name, id: el.id || '',
       value: kind === 'radio' ? '' : (el.value || ''), disabled: !!el.disabled,
-      max: el.maxLength > 0 ? el.maxLength : null}, extra || {}));
+      max: el.maxLength > 0 ? el.maxLength : (stated ? +stated[1] : null)}, extra || {}));
   };
   // one query, so the fields come in page order: a job's or a school's fields are read as one entry
   // SuccessFactors' dates are UI5 web components (<ui5-date-picker-...>, the box inside their shadow DOM; Hyundai,
@@ -832,7 +840,11 @@ _FIELDS_JS = r"""() => {
   const ticks = 'input[type=checkbox][name^="tor__f"]';
   document.querySelectorAll(`[ui5-date-picker], input[placeholder="MM/DD/YYYY"], input[id$="_txtFld"], input[name^="VFLD"], ${plain}, ${ticks}, textarea, input[id$="_input"], [role=radiogroup]`).forEach(e => {
     if (e.getAttribute('role') === 'radiogroup') {
-      const radios = [...e.querySelectorAll('[role=radio]')];
+      // plain radio inputs in a <fieldset role=radiogroup> too (ENGIE's Quick Apply questions, 2026-12-27: "Are you
+      // willing to work at the required location?" was never read, and Apply was refused as unanswered)
+      // (only when the group has no role=radio: SAP's own groups keep a hidden input behind each role=radio)
+      const aria = [...e.querySelectorAll('[role=radio]')];
+      const radios = aria.length ? aria : [...e.querySelectorAll('input[type=radio]')];
       if (radios.some(r => /^fbclc_/.test(r.getAttribute('name') || ''))) return;  // the account's own (Make My Profile Visible to)
       const options = radios.map(radioText);
       const checked = radios.find(r => r.getAttribute('aria-checked') === 'true' || r.checked === true);
@@ -983,7 +995,8 @@ def _pick(page: Any, field: dict[str, Any], option: str, search: Optional[str] =
 def _choose_radio(page: Any, key: str, option: str) -> bool:
     js = r"""([key, want]) => { const g = document.querySelector(`[data-sf-key="${CSS.escape(key)}"]`); if (!g) return null;
       const txt = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-      for (const r of g.querySelectorAll('[role=radio]')) {
+      const aria = g.querySelectorAll('[role=radio]');  // plain inputs only in a group with no role=radio (ENGIE)
+      for (const r of (aria.length ? aria : g.querySelectorAll('input[type=radio]'))) {
         const by = (r.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => (document.getElementById(i) || {}).innerText || '').join(' ');
         const own = r.id && document.querySelector(`label[for="${CSS.escape(r.id)}"]`);  // Quick Apply's plain radios
         if (txt(by || (own ? own.innerText : '') || r.innerText) === want) {
@@ -1622,6 +1635,10 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
             ctx.say("SuccessFactors refused Quick Apply's Apply: 'Account Already Exists', so nothing was sent. helper "
                     "signs in and fills the application again; Apply is yours this time (helper clicked it once).")
             return False
+        refused = _refusal(page) if clicked else []
+        if refused:
+            ctx.say("SuccessFactors refused Apply, so nothing was sent. The page shows: " + "; ".join(refused[:3]) + "."
+                    " Apply is yours now (helper clicked it once).")
     else:
         held = ""
         if ctx.submit:
@@ -1635,6 +1652,23 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         # company's next window signs in (2026-12-26)
         _note_created(out, ctx)
     return result != "changed"
+
+
+def _refusal(page: Any, seconds: float = 12) -> list[str]:
+    """After helper's Apply click: the errors the page came back with over its Apply button (nothing sent), or []."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if is_confirmation(page) or _stage(page) == "passcode":
+            return []
+        try:
+            errors = common.visible_errors(page.main_frame)
+        except Exception:
+            errors = []
+        errors = [e for e in errors if not e.startswith("helper couldn't read")]  # mid-reload
+        if errors and (_visible(page, "#fbqa_apply") or _visible(page, '[id$="_submitBtn"]')):
+            return errors
+        page.wait_for_timeout(1000)
+    return []
 
 
 def _refused_as_existing(page: Any, seconds: float = 12) -> bool:

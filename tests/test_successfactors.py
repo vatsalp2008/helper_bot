@@ -607,6 +607,71 @@ def test_the_postings_own_apply_button_beats_a_menu_link_to_the_job_search(page:
     assert sf._apply_link(page).inner_text() == "Apply"  # a menu link to the search is never the Apply button
 
 
+def test_a_cookiebot_dialog_over_the_posting_s_apply_is_declined(page: Any) -> None:  # ENGIE, 2026-12-27
+    """Cookiebot's consent dialog lay over the posting's Apply with "Necessary only", "Allow selection" and "Allow all
+    cookies"; helper knew none of them and handed the window over ("something on the page covers its Apply")."""
+    page.set_content("""<h1>Data Intern</h1><a class='btn apply dialogApplyBtn' href='#applied'
+      onclick="window.applied = true; return false">Apply now</a>
+      <div id="CybotCookiebotDialog" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff;z-index:9">
+        <h2>This website uses cookies</h2><p>We use cookies to personalise content and ads.</p>
+        <button id="CybotCookiebotDialogBodyButtonDecline" onclick="window.cookies='necessary'; this.parentNode.remove()">Necessary only</button>
+        <button onclick="window.cookies='selection'; this.parentNode.remove()">Allow selection</button>
+        <button onclick="window.cookies='all'; this.parentNode.remove()">Allow all cookies</button></div>""")
+    sf._close_popups(page)
+    assert page.evaluate("() => window.cookies") == "necessary"
+    sf._apply_link(page).click(timeout=3000)
+    assert page.evaluate("() => window.applied") is True
+
+
+def test_the_answer_size_written_beside_a_question_is_its_limit(page: Any) -> None:  # ENGIE, 2026-12-27
+    """SuccessFactors writes a written answer's size beside the question, with no maxlength on the box, and refuses
+    Apply over it: "No" in a box that takes 1 character came back as 'Please enter an answer that is "1" characters or
+    less', the uploads cleared and nothing sent."""
+    def question(n: int, label: str, size: int) -> str:
+        return (f"<li class='clear_all' id='li_{n}'><div style='width:95%'><span id='fieldLabel_{n}' "
+                f"class='questionFieldLabel'><span class='required'>*</span>{label}</span>"
+                f"<div class='checkbox_column_wrapper'><span id='questionAnswerSize' class='questionAnswerMsg'>"
+                f"Answer size should be {size} characters or less.</span>"
+                f"<span role='alert' class='questionAnswerNoneErrMsg' style='display:none'>You have exceeded the "
+                f"maximum characters allowed for this answer text.</span>"
+                f"<textarea name='fbjq_question_{n}' aria-labelledby='fieldLabel_{n}'></textarea></div></div></li>")
+    page.set_content("<ol>" + question(0, "Will you now or in the future require employer sponsorship?", 1)
+                     + question(1, "What are your compensation expectations for this opportunity?", 200) + "</ol>")
+    questions, _, _ = sf._questions(page)
+    assert [(q.type, q.max_length) for q in questions] == [("textarea", 1), ("textarea", 200)]
+
+
+def test_plain_radio_inputs_in_a_radiogroup_are_read_and_chosen(page: Any) -> None:  # ENGIE, 2026-12-27
+    """ENGIE's Quick Apply draws its Yes/No questions as plain radio inputs in a <fieldset role=radiogroup> with an
+    sr-only legend; helper looked only for role=radio, so both stayed empty and Apply was refused."""
+    def question(n: int, label: str) -> str:
+        radios = "".join(f"<div class='checkbox_column'><input type='radio' data-sf-fd-name='radio' "
+                         f"id='fbjq_question_{n}_{o}' name='fbjq_question_{n}' value='{i}'><label "
+                         f"id='fbjq_question_{n}_{i}_label' for='fbjq_question_{n}_{o}'> {o} </label></div>"
+                         for i, o in enumerate(("Yes", "No")))
+        return (f"<li class='clear_all' id='li_{n}'><div><span id='fieldLabel_{n}' class='questionFieldLabel'>"
+                f"<span class='required'>*</span>{label}</span><div class='checkbox_column_wrapper'>"
+                f"<fieldset role='radiogroup' aria-required='true'><legend class='sr-only' style='position:absolute;"
+                f"width:1px;height:1px;overflow:hidden'>{label}</legend>{radios}</fieldset></div></div></li>")
+    page.set_content("<ol>" + question(0, "Are you willing to work at the required location?")
+                     + question(1, "Will you now or in the future require sponsorship for employment visa status?")
+                     + "</ol>")
+    questions, fields, _ = sf._questions(page)
+    assert [(q.label, q.type, q.options, q.required) for q in questions] == [
+        ("Are you willing to work at the required location?", "radio", ["Yes", "No"], True),
+        ("Will you now or in the future require sponsorship for employment visa status?", "radio", ["Yes", "No"], True)]
+    assert sf._choose_radio(page, questions[1].field_name[3:], "No")
+    assert page.evaluate("() => document.getElementById('fbjq_question_1_No').checked") is True
+
+
+def test_a_refused_apply_is_reported_with_the_page_s_words(page: Any) -> None:  # ENGIE, 2026-12-27
+    page.set_content("<div class='globalMessage error' role='alert'>Please enter an answer that is 1 characters or "
+                     "less.</div><button id='fbqa_apply'>Apply</button>")
+    assert sf._refusal(page, seconds=2) == ["Please enter an answer that is 1 characters or less."]
+    page.set_content("<h1>Thank you for applying!</h1>")
+    assert sf._refusal(page, seconds=2) == []
+
+
 def test_a_generic_label_takes_the_question_in_the_heading_row_above(page: Any) -> None:  # Hubbell, 2026-12-26
     def row(qid: str, question: str) -> str:
         return (f"<tr><th>&nbsp;</th><td><div role='heading' aria-level='2'>{question}</div></td></tr>"

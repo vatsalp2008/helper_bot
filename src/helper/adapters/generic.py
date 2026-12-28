@@ -322,6 +322,9 @@ DISCOVER_JS = r"""
       if (members.length > 1) { type = 'multi_select'; options = members.map(optionLabel); }
       else { type = 'boolean'; options = [optionLabel(c) || label]; }
     } else if (t === 'date') type = 'date';
+    // a numbers-only box: Jobvite's "Desired Annual Base Salary" (type=number) was read as text, got "Negotiable" and
+    // stopped the page (Tyler Technologies, 2026-12-27); the rules give a number box his salary number
+    else if (t === 'number') type = 'number';
     // a search box that opens a list: a dropdown when its choices show without typing (discover() opens it to see),
     // a place search otherwise
     // Oracle's cx-select opens a grid (aria-haspopup="grid"; Nationality on Vertiv's form, 2026-11-19)
@@ -1359,12 +1362,13 @@ _COOKIE_DECLINE_JS = r"""
     const prefs = banner.querySelector('#onetrust-pc-btn-handler');
     if (shown(prefs)) { prefs.click(); return 'opened'; }
   }
+  // Cookiebot's "Necessary only" beside "Allow selection" and "Allow all cookies" (ENGIE, 2026-12-27)
   const boxes = [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal=true], [id*=cookie i], ' +
                  '[class*=cookie i], [data-ui*=cookie i], [id*=consent i], [class*=consent i]')]
     .filter(b => /cookie/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '').slice(0, 600)));
   for (const b of boxes) {
     const btn = [...b.querySelectorAll('button, [role=button], a')].find(x =>
-      /^(decline|reject|refuse)( all)?( optional)?( cookies)?$|^(only )?(necessary|essential|required) cookies only$|^use necessary cookies only$/i
+      /^(decline|reject|refuse)( all)?( optional)?( cookies)?$|^(only )?(necessary|essential|required)( cookies)? only$|^use necessary cookies only$/i
         .test((x.innerText || x.getAttribute('aria-label') || '').trim()));
     if (btn && btn.offsetParent !== null) { btn.click(); return true; }
   }
