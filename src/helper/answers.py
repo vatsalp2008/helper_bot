@@ -2145,10 +2145,7 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
     if key == "address_line2":
         return Value(t1.address.unit, "profile address")
     if key == "address_full":  # one box for the whole address
-        a = t1.address
-        place = " ".join(p for p in (a.state, a.postal_code) if p)
-        parts = [p for p in (a.street, a.unit, a.city, place, a.country) if p]
-        return Value(", ".join(parts) or None, "profile address")
+        return Value(_full_address(t1.address), "profile address")
     if key == "terms_consent":  # privacy notices and terms: accepted (Vatsal, 2026-11-14 and 2026-11-15)
         if q.options and q.type not in ("boolean", "multi_select"):
             agree = affirmative_option(q.options)
@@ -2262,6 +2259,7 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
         answers.append(PlannedAnswer(**base, **planned))
     _generic_uploads(answers, questions, ctx)
     _split_street(answers, ctx)
+    _lone_address(answers, ctx)
     _address_hint(answers, ctx)
     _apply_remembered(answers, ctx)
     return AnswerPlan(answers=answers)
@@ -2463,6 +2461,33 @@ def _split_street(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
         for a in answers:
             if a.key == "address_street" and a.value and street:
                 a.value = street
+
+
+def _full_address(a: Any) -> Optional[str]:
+    """Street, unit, city, "<state> <ZIP>" and country on one line."""
+    place = " ".join(p for p in (a.state, a.postal_code) if p)
+    return ", ".join(p for p in (a.street, a.unit, a.city, place, a.country) if p) or None
+
+
+_ADDRESS_PARTS = frozenset({"address_line2", "address_city", "address_state", "address_zip", "address_country"})
+# sites that plan one page, or one late-appearing block, at a time: a lone address box there is only part of the form
+_PAGE_BY_PAGE_SITES = frozenset({"workday", "icims", "oracle", "successfactors"})
+
+
+def _lone_address(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
+    """A company form's only address box, with no City, State or ZIP box beside it, takes the whole address:
+    Workable's required "Address" was about to get the street alone (Altren AI, 2026-12-28). Not on the page-by-page
+    sites: Oracle's Address Line 1 can show up on its own after the page is filled (TI), and it's a search box."""
+    if ctx.job is not None and ctx.job.ats in _PAGE_BY_PAGE_SITES:
+        return
+    if any(a.key in _ADDRESS_PARTS for a in answers):
+        return
+    for a in answers:
+        if (a.key == "address_street" and a.value and a.field.startswith("generic:")
+                and a.type in ("text", "textarea")):
+            full = _full_address(ctx.profile.tier1.address)
+            if full:
+                a.key, a.value = "address_full", full
 
 
 _MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",

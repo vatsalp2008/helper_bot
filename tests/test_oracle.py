@@ -99,7 +99,8 @@ def page() -> Iterator[Any]:
 
 
 def flow(said: list[str], pdf: Path, email: str = "alex@mockmail.test") -> Any:
-    job = Job(company="Mockco", role_title="Data Intern", description_text="x", source="page", fetched_at="now")
+    job = Job(company="Mockco", role_title="Data Intern", description_text="x", source="page", fetched_at="now",
+              ats="oracle")  # as fetch_job sets it
     profile = PROFILE.model_copy(deep=True)
     profile.tier1.citizenship = "Canada"  # the fictional sample profile has none
     profile.tier1.address.postal_code, profile.tier1.address.state = "55555", "WA"  # a ZIP past the list's first places

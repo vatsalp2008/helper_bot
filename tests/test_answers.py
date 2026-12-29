@@ -398,6 +398,22 @@ def test_a_mailing_address_box_gets_the_whole_address() -> None:
     assert one(q("Address Line 1"), profile=profile).key == "address_street"
 
 
+def test_a_company_form_s_only_address_box_gets_the_whole_address() -> None:  # Altren AI's Workable, 2026-12-28
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier1.address.unit = "Apt 1"
+    lone = one(q("Address", name="generic:address"), profile=profile)
+    assert (lone.key, lone.value) == ("address_full", "1 Example Way, Apt 1, Springfield, ST 00000, United States")
+    with_city = plan_answers([q("Address", name="generic:address"), q("City", name="generic:city")],
+                             ctx(profile=profile)).answers
+    assert (with_city[0].key, with_city[0].value) == ("address_street", "1 Example Way, Apt 1")
+    # another site's own address box keeps its street (Oracle's Address Line 1 is a search box)
+    assert one(q("Address", name="oracle:addressLine1"), profile=profile).key == "address_street"
+    # and so does a page-by-page site's lone box read by its labels: Oracle's address block can appear on its own (TI)
+    oracle_job = FIGMA.model_copy(update={"ats": "oracle"})
+    late = one(q("Address Line 1", name="generic:street"), profile=profile, job=oracle_job)
+    assert late.key == "address_street"
+
+
 def test_school_questions_follow_the_profile_and_the_graduation_date() -> None:
     from helper.answers import _school_status
 
