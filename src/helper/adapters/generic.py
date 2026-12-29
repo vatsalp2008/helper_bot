@@ -24,7 +24,10 @@ from ..tracker.db import now_iso
 from . import common, dom
 from .common import FieldResult, error_text
 
-ANCHORS = ("form input[type=email]", "input[type=email]", "form input[type=file]", "form textarea", "input[type=tel]")
+# Paylocity's apply page (Midland Scientific, 2026-12-28) has no <form>, and its email and phone boxes are plain text
+# boxes (#info.email, #info.cellPhone): helper found no form twice and filled nothing
+ANCHORS = ("form input[type=email]", "input[type=email]", "form input[type=file]", "form textarea", "input[type=tel]",
+           "input[id='info.email']")
 _KNOWN = re.compile(
     r"https?://(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io/[^\s\"'<>]+"
     r"|https?://jobs(?:\.eu)?\.lever\.co/[\w.-]+/[0-9a-f-]{36}[^\s\"'<>]*"
@@ -894,7 +897,16 @@ def _sources(page: Any) -> list[str]:
                               ".map(e => e.href || e.src || e.action)")
     except Exception:
         links = []
-    return frames + links + [page.url]
+    # Phenom's posting pages name the application only in their page data ("applyUrl": United's Workday form, 2026-12-28:
+    # the page's one form was its job-alert sign-up, and helper planned his email into it); a Workday link there ends
+    # in /apply, and the posting is the part before it
+    try:
+        embedded = [u.replace("\\/", "/") for u in _APPLY_URL_RE.findall(page.content())]
+    except Exception:
+        embedded = []
+    embedded = [re.sub(r"/apply(?:/[^?#]*)?$", "", u.split("?")[0].split("#")[0]) if "myworkday" in u else u
+                for u in embedded]
+    return frames + links + embedded + [page.url]
 
 
 def _form_frame(page: Any) -> Optional[Any]:

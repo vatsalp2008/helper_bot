@@ -110,6 +110,32 @@ def test_reading_a_company_page_with_its_own_form(browser: Any) -> None:
     page.close()
 
 
+def test_a_phenom_page_names_its_workday_form_only_in_its_data(browser: Any) -> None:  # United, 2026-12-28
+    """careers.united.com's posting has a job-alert sign-up form and names the Workday application only as "applyUrl" in
+    its page data; helper planned his email into the alert box instead of handing the run to Workday."""
+    page = browser.new_page()
+    page.set_content("""<h1>Junior Full Stack Developer</h1><p>Build things.</p>
+      <form><label for="alert">Enter Email address</label><input id="alert" name="notifiedEmail" type="email">
+        <button type="submit">Sign up for job alerts</button></form>
+      <script>var phApp = {"jobDetail": {"data": {"job": {"applyUrl": "https:\\/\\/acme.wd5.myworkdayjobs.com\\/Acme_Careers\\/job\\/Chicago\\/Junior-Full-Stack-Developer_R100-1\\/apply"}}}};</script>""")
+    assert generic.scan_page(page).delegate == \
+        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Chicago/Junior-Full-Stack-Developer_R100-1"
+    page.close()
+
+
+def test_paylocity_s_form_without_a_form_element_is_found(browser: Any) -> None:  # Midland Scientific, 2026-12-28
+    """Paylocity's apply page has no <form>, and its email and phone boxes are plain text boxes, so helper found no form
+    (twice) and filled nothing."""
+    page = browser.new_page()
+    page.set_content("""<h2>Agentic AI Developer Intern</h2><input type="file" id="btn-resume" style="display:none">
+      <label for="info.firstName">First Name (required)</label><input type="text" id="info.firstName">
+      <label for="info.lastName">Last Name (required)</label><input type="text" id="info.lastName">
+      <label for="info.email">Email Address (required)</label><input type="text" id="info.email">
+      <label for="info.cellPhone">Mobile Number (required)</label><input type="text" id="info.cellPhone">""")
+    assert generic.find_form(page, timeout_ms=2000) is not None
+    page.close()
+
+
 def test_a_company_page_that_links_to_lever(browser: Any) -> None:
     page = browser.new_page()
     page.goto(f"file://{(FIXTURES / 'generic_links_to_lever.html').resolve()}")

@@ -2471,3 +2471,10 @@ synonyms:
       - "already approved: Cloud Data Warehouses, Data Modelling, Analytics Engineering"
     approved: true
     note: Added 2026-12-28 for RDV Corporation's IT Data Analyst Intern ("Interested in developing, maintaining, and optimizing critical data warehouses, data marts, and data lakes"). The posting's name for the marts tier of ExperimentIQ's dbt models over DuckDB and Snowflake; no enterprise data mart is claimed, and data lakes stay a gap.
+
+  - term: Recommendation Systems
+    evidence:
+      - "recommendation_engine: hybrid recommendation system, content-based + collaborative filtering via matrix factorization (Precision@10 0.64, Recall@10 0.76, MAP 0.59)"
+      - "already approved: Recommender Systems, Personalization"
+    approved: true
+    note: Added 2026-12-28 for Reddit's 2027 Machine Learning Engineer Intern, Ads and CCE (MS + PhD) ("Research experience in Machine Learning, Deep Learning, Recommendation systems, Gen AI (LLMs)"). The posting's name for his hybrid recommendation system; no production recommender or ads ranking system is claimed.

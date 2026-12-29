@@ -1530,6 +1530,9 @@ def _plain(bullet: str) -> str:
 
 _PARTIAL_LIST_RE = re.compile(r"(?i)^\s*(loading more|load more|more results|searching|no results( found)?|no matches( found)?|type to search)\b")
 _ROW_FIELD_RE = re.compile(r"^(generic:\d+)-(\d+)-(\d+)$")
+# Paylocity names a school row's boxes educationHistory.<column>.<row> (and txt-educationHistory-<column>-<row>): its
+# second row took his master's too, "Northeastern University", Computer Science, May 2027 (Midland, 2026-12-28)
+_PAYLOCITY_ROW_RE = re.compile(r"^generic:(?:txt-)?(educationHistory)[.-](\w+)[.-](\d+)$")
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
            "November", "December")
 
@@ -1566,7 +1569,7 @@ def _job_rows(paths: Paths, cfg: Config, run_id: str, answers: list[PlannedAnswe
     availability date, January 1, 2027, and IBM refused the page: "The date must be before 26-Dec-2026" (2026-12-25)."""
     groups: dict[str, list[tuple[int, PlannedAnswer]]] = {}
     for a in answers:
-        m = _ROW_FIELD_RE.match(a.field)
+        m = _ROW_FIELD_RE.match(a.field) or _PAYLOCITY_ROW_RE.match(a.field)
         if m:
             groups.setdefault(m.group(1), []).append((int(m.group(3)), a))
     _school_rows(paths, run_id, [g for g in groups.values()
@@ -1617,11 +1620,18 @@ def _school_rows(paths: Paths, run_id: str, groups: list[list[tuple[int, Planned
 
 
 def _fill_school_rows(groups: list[list[tuple[int, PlannedAnswer]]], schools: list[Any], grad_date: str) -> None:
-    def month(text: Optional[str]) -> Optional[str]:
+    from .answers import us_state_name
+
+    def month(text: Optional[str], short: bool = False) -> Optional[str]:
         from .dates import parse_month_year
 
         my = parse_month_year(text or "")
-        return f"{_MONTHS[my.month - 1]} 1, {my.year}" if my else None
+        if not my:
+            return None
+        return f"{_MONTHS[my.month - 1]} {my.year}" if short else f"{_MONTHS[my.month - 1]} 1, {my.year}"
+
+    def option(options: list[str], *patterns: str) -> Optional[str]:
+        return next((o for pat in patterns for o in options if re.search(pat, o, re.I)), None)
 
     for group in groups:
         for row, a in group:
@@ -1632,21 +1642,44 @@ def _fill_school_rows(groups: list[list[tuple[int, PlannedAnswer]]], schools: li
                 ed = schools[row]
                 end = grad_date if ed.end == "per_run" else ed.end
                 done = month(end) is not None and ed.end != "per_run"
-                if _SCHOOL_LABEL_RE.match(label):
+                short = "educationHistory" in a.field  # Paylocity's month boxes take "May 2027"
+                place = [p.strip() for p in (getattr(ed, "location", None) or "").split(",") if p.strip()]
+                us = len(place) == 2 and bool(us_state_name(place[1]))
+                if re.search(r"\bschool\s+type\b|\btype\s+of\s+(school|institution)\b", label):
+                    college = re.search(r"(?i)\b(bachelor|master|doctor|ph\.?\s?d|associate)", ed.degree or "")
+                    value = option(a.options, r"college|university") if college else None
+                    skip = value is None
+                elif re.match(r"\s*country\b", label):
+                    country = "United States" if us else (place[-1] if place else "")
+                    value = (option(a.options, rf"^\s*{re.escape(country)}\s*$") if a.options else country) or None
+                    skip = value is None
+                elif re.match(r"\s*state\b", label):
+                    name = us_state_name(place[1]) if us else None
+                    value = (option(a.options, rf"^\s*{re.escape(name)}\s*$", rf"^\s*{re.escape(place[1])}\s*$")
+                             if a.options else place[1]) if name else None
+                    skip = value is None  # a school abroad keeps what the page put there
+                elif re.match(r"\s*city\b", label):
+                    value = place[0] if place else None
+                    skip = value is None
+                elif _SCHOOL_LABEL_RE.match(label):
                     value = ed.school
                 elif re.search(r"\b(type|level)\s+of\s+degree\b|\bdegree\s+(type|level)\b", label):
                     word = (ed.degree or "").split()[0].lower() if ed.degree else ""
                     value = next((o for o in a.options if o.lower().startswith(word)), None) if word else None
                     skip = value is None
                 elif re.search(r"\bdegree\b", label):
-                    value = ed.degree
-                elif re.search(r"\b(major|field of study|discipline)\b", label):
+                    word = (ed.degree or "").split()[0].lower() if ed.degree else ""
+                    # a list of levels ("Degree Obtained": Bachelor, Master...; Paylocity) takes the level, never "Other"
+                    value = (next((o for o in a.options if word and o.lower().startswith(word)), None)
+                             if a.options else ed.degree)
+                    skip = value is None
+                elif re.search(r"\b(major|field of study|area of study|discipline)\b", label):
                     value = ed.major
                 elif re.search(r"\bstart\s+date\b", label):
                     value, skip = month(ed.start), True
                 elif re.search(r"\b(end|graduation|completion)\s+date\b", label):
-                    value, skip = month(end), True
-                elif re.search(r"\bcompleted\b", label):
+                    value, skip = month(end, short), True
+                elif re.search(r"\bcompleted\b|\bdid you graduate\b", label):
                     want = "yes" if done else "no"
                     value = next((o for o in a.options if o.strip().lower() == want), None) if a.options else want.title()
             else:

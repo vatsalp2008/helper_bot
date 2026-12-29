@@ -1224,7 +1224,14 @@ def _upload(page: Any, label: str, path: Path) -> Optional[bool]:
         if not root.evaluate(_ATTACH_JS, label):
             return None
         before = root.locator("input[type=file]").count()
-        root.locator("[data-sf-attach='1']").first.click(timeout=5000)
+        try:
+            root.locator("[data-sf-attach='1']").first.click(timeout=5000)
+        except Exception:
+            # the letter's click timed out right after the resume went up, and the letter stayed off (Wagner, Knights
+            # of Columbus, Gallo, Ingersoll Rand, 2026-12-28; a refill attached it): close what's over it, wait, once more
+            _close_popups(page)
+            page.wait_for_timeout(3000)
+            root.locator("[data-sf-attach='1']").first.click(timeout=15000)
         # the letter's dialog can take longer than the resume's to add its file box (Acuity, Churchill Downs, BMW,
         # 2026-12-21): waiting 1.2 seconds left the letter unattached, or set it on the resume's old box
         inputs = root.locator("input[type=file]")
@@ -1244,6 +1251,7 @@ def _upload(page: Any, label: str, path: Path) -> Optional[bool]:
         _dump(page, f"upload_{label.split('/')[0].replace(' ', '_').lower()}")
         return False
     except Exception:
+        _dump(page, f"upload_{label.split('/')[0].replace(' ', '_').lower()}_error")  # what stopped it, for the next fix
         return False
 
 

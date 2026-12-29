@@ -706,6 +706,22 @@ def test_uk_english_cv_box_and_take_note_of_privacy(page: Any, tmp_path: Path) -
     assert sf._accept_privacy(page) is True  # already taken note of: nothing to click
 
 
+def test_the_letter_is_attached_once_a_layer_over_it_clears(page: Any, tmp_path: Path) -> None:  # 2026-12-28
+    """Wagner, Knights of Columbus, Gallo and Ingersoll Rand: the letter's attach click timed out right after the resume
+    went up, and the letter stayed off; a refill attached it. helper now waits and clicks once more."""
+    pdf = _files(tmp_path)
+    letter = pdf.with_name(pdf.name.replace("_Resume", "_CoverLetter"))
+    page.set_content("""<div><span id="72:_ariaAttachLabel">Attach a Cover Letter</span>
+        <div id="72:_attachLabel"><span id="clname">Attach a Cover Letter</span></div>
+        <div class="attachActions"><span role="button" id="72:_attachIcon"
+          onclick="const i = document.createElement('input'); i.type = 'file';
+                   i.onchange = () => { document.getElementById('clname').textContent = i.files[0].name; };
+                   document.body.appendChild(i);">+</span></div></div>
+      <div id="layer" style="position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:9"></div>
+      <script>setTimeout(() => document.getElementById('layer').remove(), 6000)</script>""")
+    assert sf._upload(page, "Cover Letter", letter) is True
+
+
 def test_deny_in_a_cookie_box_counts_as_declining(page: Any) -> None:  # RWE, 2026-12-28
     page.set_content("""<div class="cookie-consent" style="position:fixed;bottom:0">We use cookies on this site.
       <button onclick="window.cookies='all'">Accept All</button>

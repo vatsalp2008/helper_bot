@@ -651,3 +651,52 @@ def test_a_company_forms_numbered_school_rows_get_the_profiles_schools() -> None
     assert (got["generic:37299-5-1"], got["generic:37299-4-1"], got["generic:37299-7-1"]) == (
         "October 1, 2021", "May 1, 2025", "Yes")
     assert got["generic:37299-5-2"] is None  # no third school: never his availability date
+
+
+def test_paylocity_school_rows_get_one_school_each() -> None:  # Midland Scientific, 2026-12-28
+    """Paylocity's educationHistory.<column>.<row> boxes: its second row took his master's too (Northeastern, Computer
+    Science, May 2027, United States), both rows said School Type "Other", and Northeastern said "Did you Graduate? Yes"."""
+    from types import SimpleNamespace
+
+    from helper import apply as ap
+    from helper.answers import PlannedAnswer
+
+    schools = [SimpleNamespace(school="Northeastern University", degree="Master of Science", major="Computer Science",
+                               start="September 2025", end="per_run", location="Seattle, WA"),
+               SimpleNamespace(school="University of Mumbai", degree="Bachelor of Engineering",
+                               major="Computer Engineering", start="October 2021", end="May 2025",
+                               location="Mumbai, India")]
+
+    def a(field: str, label: str, type_: str = "text", options: list[str] = [], value: Any = None) -> Any:
+        return PlannedAnswer(field=f"generic:{field}", label=label, type=type_, required=True, options=options,
+                             kind="auto" if value else "unknown", value=value)
+
+    types = ["--", "High School", "College / University", "Trade / Technical", "Other"]
+    levels = ["--", "N/A", "High School", "Associate", "Bachelor", "Master", "Doctoral", "Other"]
+    countries = ["UNITED STATES", "INDIA", "CANADA"]
+    plan = []
+    for row in (0, 1):
+        plan += [a(f"educationHistory.name.{row}", "School Name", value="Northeastern University"),
+                 a(f"educationHistory.type.{row}", "School Type", "select", types, value="Other"),
+                 a(f"educationHistory.areaOfStudy.{row}", "Area of Study", value="Computer Science"),
+                 a(f"educationHistory.didYouGraduate.{row}", "Did you Graduate?", "select", ["Yes", "No"], value="Yes"),
+                 a(f"educationHistory.degreeId.{row}", "Degree Obtained", "select", levels),
+                 a(f"txt-educationHistory-graduationDate-{row}", "Graduation Date", "date", value="May 2027"),
+                 a(f"educationHistory.country.{row}", "Country", "select", countries, value="UNITED STATES"),
+                 a(f"educationHistory.city.{row}", "City", value="Boston")]
+    groups: dict[str, list[tuple[int, Any]]] = {}
+    for p in plan:
+        m = ap._PAYLOCITY_ROW_RE.match(p.field)
+        assert m, p.field
+        groups.setdefault(m.group(1), []).append((int(m.group(3)), p))
+    ap._fill_school_rows(list(groups.values()), schools, "May 2027")
+    got = {p.field[8:]: p.value for p in plan}
+    assert [got[f"educationHistory.{c}.0"] for c in ("name", "type", "areaOfStudy", "didYouGraduate", "degreeId",
+                                                     "country", "city")] == [
+        "Northeastern University", "College / University", "Computer Science", "No", "Master", "UNITED STATES",
+        "Seattle"]
+    assert [got[f"educationHistory.{c}.1"] for c in ("name", "type", "areaOfStudy", "didYouGraduate", "degreeId",
+                                                     "country", "city")] == [
+        "University of Mumbai", "College / University", "Computer Engineering", "Yes", "Bachelor", "INDIA", "Mumbai"]
+    assert (got["txt-educationHistory-graduationDate-0"], got["txt-educationHistory-graduationDate-1"]) == (
+        "May 2027", "May 2025")
