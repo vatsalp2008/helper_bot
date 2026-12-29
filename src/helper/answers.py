@@ -515,7 +515,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                           r"contingent)\b"
                           # "Have you worked at AppLovin or any of its affiliates before?" (Wurl, 2026-11-20); never
                           # "worked with" (a skill: "Have you worked with Python before?")
-                          r"|\bhave you (ever )?(worked|been employed)\s+(at|for|by)\b.{0,80}\bbefore\b", 0.9),
+                          r"|\bhave you (ever )?(worked|been employed)\s+(at|for|by)\b.{0,80}\bbefore\b"
+                          # "I am a CURRENT or PREVIOUS Employee of Ingersoll Rand or Gardner Denver" (Ingersoll Rand,
+                          # 2026-12-28); "employee", never "employer" ("your current or previous employer's name")
+                          r"|\b(current|previous|former|past) or (current|previous|former|past) (employee|contractor|"
+                          r"associate)\b", 0.9),
     # "Have you ever applied for a position at a Ryan entity?", "Have you previously applied for a position at Cboe
     # and/or Bats Global Markets?" (2026-11-24): the tracker knows
     ("applied_before", r"\b(ever|previously|before|already)\b.{0,20}\b(applied|submitted an application)\b"

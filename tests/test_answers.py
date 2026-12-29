@@ -723,6 +723,10 @@ def test_questions_about_past_employers_follow_the_master_list() -> None:  # T-M
                       "I do not work for BioMarin in any capacity"]))  # BioMarin, 2026-12-10
     assert (biomarin.key, biomarin.value) == ("previous_employee", "I do not work for BioMarin in any capacity")
     assert (umb.key, umb.kind, umb.value) == ("previous_employee", "auto", "No")
+    irco = one(q("I am a CURRENT or PREVIOUS Employee of Ingersoll Rand or Gardner Denver", "select",
+                 ["No", "Yes"]))  # Ingersoll Rand, 2026-12-28
+    assert (irco.key, irco.kind, irco.value) == ("previous_employee", "auto", "No")
+    assert one(q("Name of your current or previous employer", "text", [])).key != "previous_employee"
     age = one(q("In order to be employed at T-Mobile, you must be at least 18 years of age. Can you meet this "
                 "requirement?", "select", ["Yes", "No"]))
     assert age.key == "age_18"

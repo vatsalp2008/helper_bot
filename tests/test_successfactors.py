@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from helper import mailcodes
-from helper.adapters import adapter_for, successfactors as sf
+from helper.adapters import adapter_for, generic, successfactors as sf
 from helper.adapters.workday_page import SchoolEntry, WorkEntry
 from helper.answers import AnswerContext, plan_answers
 from helper.ats import detect_ats
@@ -488,6 +488,27 @@ def test_an_account_he_creates_by_hand_is_noted(page: Any, tmp_path: Path) -> No
     assert _recorded(page)["passcode"] == "482913" and _recorded(page)["saved"] is True
 
 
+def test_a_page_that_moves_but_still_shows_the_account_form_notes_no_account(page: Any, tmp_path: Path,
+                                                                             monkeypatch: Any) -> None:
+    """RWE (2026-12-28): its cookie box closing over the Quick Apply page counted as "the page moved" after helper
+    asked him to create the account; an account that was never made got noted, and the next window's sign-in failed."""
+    pdf = _files(tmp_path)
+    said: list[str] = []
+    noted: list[str] = []
+    ctx = flow(said, pdf)
+    ctx.on_account = noted.append
+    monkeypatch.setattr(sf, "_hand_over", lambda page, ctx, message: "moved")
+    page.set_content("<input id='fbclc_userName'><button id='fbqa_apply'>Apply</button>")
+    out = sf.FlowResult(start_url="x")
+    assert sf._his_create(page, ctx, out, "click Create Account in the window.")
+    assert noted == [] and out.account != "created"
+    # he created it: the application page shows instead of the form
+    page.set_content("<h2>My Documents</h2><p>Upload a Resume</p>")
+    out = sf.FlowResult(start_url="x")
+    assert sf._his_create(page, ctx, out, "click Create Account in the window.")
+    assert noted == ["created"] and out.account == "created"
+
+
 def test_an_account_that_already_exists_is_signed_in_to(page: Any, tmp_path: Path) -> None:
     pdf = _files(tmp_path)
     page.goto(SF_HOME)
@@ -621,6 +642,78 @@ def test_a_cookiebot_dialog_over_the_posting_s_apply_is_declined(page: Any) -> N
     assert page.evaluate("() => window.cookies") == "necessary"
     sf._apply_link(page).click(timeout=3000)
     assert page.evaluate("() => window.applied") is True
+
+
+def test_a_usercentrics_banner_in_a_shadow_root_is_denied(page: Any) -> None:  # RWE, 2026-12-28
+    """Usercentrics draws "Welcome to RWE" with "Save Settings", "Deny" and "Accept All" inside a shadow root; the page
+    script couldn't see it, and it lay over the documents, the privacy box and the EEO dropdowns of RWE's Quick Apply."""
+    page.set_content("""<h1>AI Engineer Intern</h1><div id="usercentrics-root"></div><script>
+      const root = document.getElementById('usercentrics-root').attachShadow({mode: 'open'});
+      root.innerHTML = '<div role="dialog" style="position:fixed;inset:0;background:#123;z-index:9"><h2>Welcome to RWE</h2>' +
+        '<p>Select which cookies and pixels we are allowed to use.</p>' +
+        '<button onclick="window.cookies=\\'settings\\'">Save Settings</button>' +
+        '<button data-testid="uc-deny-all-button" onclick="window.cookies=\\'denied\\'; this.parentNode.remove()">Deny</button>' +
+        '<button onclick="window.cookies=\\'all\\'">Accept All</button></div>';
+    </script>""")
+    sf._close_popups(page)
+    assert page.evaluate("() => window.cookies") == "denied"
+
+
+def test_a_usercentrics_banner_that_loads_late_is_waited_for(page: Any) -> None:  # RWE, 2026-12-28
+    """On RWE's Quick Apply page the box was still empty when helper looked, then covered the documents."""
+    page.set_content("""<div id="usercentrics-root"></div><script>
+      const root = document.getElementById('usercentrics-root').attachShadow({mode: 'open'});
+      setTimeout(() => { root.innerHTML = '<div role="dialog" style="position:fixed;inset:0;z-index:9">' +
+        '<button data-testid="uc-deny-all-button" onclick="window.cookies=\\'denied\\'; this.parentNode.remove()">Deny</button>' +
+        '<button onclick="window.cookies=\\'all\\'">Accept All</button></div>'; }, 1200);
+    </script>""")
+    assert generic.decline_cookies(page)
+    assert page.evaluate("() => window.cookies") == "denied"
+
+
+def test_usercentrics_is_denied_through_its_own_api(page: Any) -> None:  # RWE, 2026-12-28
+    """helper's clicks couldn't close the box on RWE's Quick Apply page; Usercentrics' UC_UI.denyAllConsents is its
+    Deny. Only while it still asks for consent: an answered one is left alone."""
+    page.set_content("""<script>
+      window.calls = [];
+      window.UC_UI = {required: true, isConsentRequired() { return this.required; },
+                      denyAllConsents() { calls.push('deny'); this.required = false; return Promise.resolve(); },
+                      closeCMP() { calls.push('close'); return Promise.resolve(); }};
+    </script>""")
+    assert generic.decline_cookies(page)
+    assert page.evaluate("() => window.calls") == ["deny", "close"]
+    assert not generic.decline_cookies(page)  # answered: nothing more to decline
+    assert page.evaluate("() => window.calls") == ["deny", "close"]
+
+
+def test_uk_english_cv_box_and_take_note_of_privacy(page: Any, tmp_path: Path) -> None:  # RWE, 2026-12-28
+    """RWE's Quick Apply is in UK English: "Upload a CV" for the resume and a data protection statement whose button
+    says "Take note of"; helper looked for "Upload a Resume" and "Accept", and left both undone three times."""
+    pdf = _files(tmp_path)
+    page.set_content("""<div class="attachWrapper"><div><span id="70:_ariaAttachLabel">Upload a CV Required</span>
+        <div id="70:_attachLabel"><span id="cvname">Upload a CV</span></div>
+        <div class="attachActions"><span role="button" id="70:_attachIcon" class="addAttachments"
+          onclick="const i = document.createElement('input'); i.type = 'file';
+                   i.onchange = () => { document.getElementById('cvname').textContent = i.files[0].name; };
+                   document.body.appendChild(i);">+</span></div></div></div>
+      <a id="dataPrivacyId" role="button" onclick="document.getElementById('dlg').style.display = 'block'">Take note of</a>
+      <div id="dlg" style="display:none"><p>Data protection information</p>
+        <button onclick="document.getElementById('dataPrivacyId').textContent = 'Taken note of';
+                         this.parentNode.style.display = 'none'">Take note of</button></div>""")
+    assert sf._upload(page, "Resume/CV", pdf) is True
+    assert sf._accept_privacy(page) is True
+    assert page.inner_text("#dataPrivacyId") == "Taken note of"
+    assert sf._accept_privacy(page) is True  # already taken note of: nothing to click
+
+
+def test_deny_in_a_cookie_box_counts_as_declining(page: Any) -> None:  # RWE, 2026-12-28
+    page.set_content("""<div class="cookie-consent" style="position:fixed;bottom:0">We use cookies on this site.
+      <button onclick="window.cookies='all'">Accept All</button>
+      <button onclick="window.cookies='denied'; this.parentNode.remove()">Deny</button></div>
+      <button onclick="window.other=true">Deny</button>""")
+    assert generic.decline_cookies(page)
+    assert page.evaluate("() => window.cookies") == "denied"
+    assert page.evaluate("() => window.other") is None  # a Deny outside a box about cookies is left alone
 
 
 def test_the_answer_size_written_beside_a_question_is_its_limit(page: Any) -> None:  # ENGIE, 2026-12-27

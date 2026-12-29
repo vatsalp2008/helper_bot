@@ -2415,3 +2415,59 @@ synonyms:
       - "skills: Voice AI: OpenAI Whisper (speech-to-text); already approved: Conversational AI"
     approved: true
     note: Added 2026-12-26 for OpenBots' Junior AI Engineer - Voice AI & Generative AI ("Experience with Voice AI, conversational AI, speech recognition, or voice synthesis"). The posting's name for the speech-to-text step (OpenAI Whisper) in his own voice AI coach; no speech recognition model was trained or fine-tuned, and acoustic modeling stays a gap.
+
+  - term: Image Classification
+    evidence:
+      - "deskscope: names every object on a desk three ways, including a pretrained ResNet18 embedding and a ResNet18 CNN fine-tuned on 65 photos in PyTorch, scored on 937 frames of 10 learned objects (97.5% accuracy for the fine-tuned CNN)"
+      - "transitlens: on-device MobileNetV3-Small TFLite scene classifier (<50ms)"
+      - "afterglow: on-device doodle recognition with a small CNN trained on a Quick, Draw! subset, exported to ONNX"
+      - "wardrobe: Apple Vision + Core ML on-device classification (6 categories)"
+      - "already claimable: Computer Vision; already approved: Object Detection, Image Processing"
+    approved: true
+    note: Added 2026-12-28 for Intel's AI Software Engineering Summer Intern ("Additional opportunities for experience on image classification, multiscale attention for object detection, computer vision, and image processing"). The posting's name for the CNN and classifier work on camera images in his projects; no multiscale attention or new classification architecture is claimed.
+
+  - term: Time-Series AI
+    evidence:
+      - "investment_prediction: time-series forecasting platform using LSTM/GRU on 1.2M data points spanning 10+ years, 68% directional accuracy with backtesting"
+      - "skills: LSTM/GRU (Machine Learning & AI); already approved: Time-Series Analysis; already claimable: Time-series forecasting"
+    approved: true
+    note: Added 2026-12-28 for Intel's AI Software Engineering Summer Intern ("Experience with Generative AI/LLMs, Time-Series AI, Agentic AI, Multi-Agent Systems"). The posting's name for his LSTM/GRU time-series forecasting; no other time-series model family is claimed.
+
+  - term: Information Extraction
+    evidence:
+      - "themanager: ingests PRDs/SRS via Gemma 4 and auto-generates kanban boards with structured user stories (an LLM pulling the details out of requirement documents into structured records)"
+      - "already approved: Document Extraction, Document Parsing, Structured Outputs, Large Language Models"
+    approved: true
+    note: Added 2026-12-28 for Genentech's 2027 Summer Intern - Applied AI for In Vivo Scientific Workflows ("Experience with retrieval-augmented generation, information extraction, agentic workflows, or LLM evaluation"). The posting's name for the approved Document Extraction; LLM ingestion of requirement documents into structured user stories in his own project, no named-entity or relation extraction models.
+
+  - term: LLM Evaluation
+    evidence:
+      - "echocoach: from-scratch LLM-as-judge evaluation harness comparing two system prompt variants on a 25-30 case labeled test set across 5 difficulty tiers, scored on a 4-axis rubric by the Claude API with t-tests (+1.3 Actionability, p < 0.01; borderline tone cost, p = 0.06)"
+      - "echocoach: ran the LoRA fine-tuned small open-source LLM through the same harness alongside the baseline and prompt-engineered variant"
+      - "skills: LLM-as-judge evaluation harnesses, statistical significance testing; already approved: AI Evaluation, Prompt Evaluation, Model Evaluation"
+    approved: true
+    note: Added 2026-12-28 for Genentech's 2027 Summer Intern - Applied AI for In Vivo Scientific Workflows ("Experience with retrieval-augmented generation, information extraction, agentic workflows, or LLM evaluation"). The posting's name for evaluating his own LLM outputs with a labeled test set, a rubric and significance tests, as in EchoCoach; no commercial LLM evaluation platform is claimed.
+
+  - term: Regression Analysis
+    evidence:
+      - "housing_price: ensemble regression (XGBoost, Random Forest, Gradient Boosting) with hyperparameter tuning and cross-validation, R² 0.82, RMSE $45,000 and MAE $32,000 on 50,000+ property records, plus R-based statistical validation"
+      - "kalini_sde: predictive maintenance with Random Forest and Logistic Regression (85% accuracy)"
+      - "already approved: Statistical Modeling, Predictive Modeling, Statistical Analysis"
+    approved: true
+    note: Added 2026-12-28 for Ariens Company's Data Scientist Intern ("Completion of a programming course and a course in Regression Analysis"). The posting's name for his regression modeling and R-based statistical validation in Housing Price Prediction; Linear Regression itself stays unclaimed, and no regression course is claimed.
+
+  - term: AI Guardrails
+    evidence:
+      - "swarm: human review gates on agents in isolated browser sandboxes; security: PII redaction, OAuth token vault (per-Bee scope isolation), default-deny compliance architecture, SHA-256 hash-chain audit logging; user-as-principal legal posture with permanent deny-list"
+      - "forum: binding input and output refusal layer (no persuasive messaging, no live-election forecasts within 60 days); multi-provider LLM layer that fails loudly on unreadable replies instead of fabricating votes"
+      - "already approved: Responsible AI, AI Governance"
+    approved: true
+    note: Added 2026-12-28 for RWE's AI Engineer Intern, Summer 2027 ("spanning data ingestion, models, agents, retrieval, evaluation, security and guardrails"). The posting's name for the refusal layer, review gates, deny-list and PII redaction around his own agents and LLM calls; no guardrail product (NeMo Guardrails, Guardrails AI, Azure AI Content Safety) is claimed.
+
+  - term: Data Marts
+    evidence:
+      - "experimentiq: dbt transformation layer (staging/intermediate/marts) over DuckDB (local) and Snowflake (production-scale)"
+      - "experimentiq: 12 dbt models across 3 tiers; metric computation cut from 45s to 0.8s"
+      - "already approved: Cloud Data Warehouses, Data Modelling, Analytics Engineering"
+    approved: true
+    note: Added 2026-12-28 for RDV Corporation's IT Data Analyst Intern ("Interested in developing, maintaining, and optimizing critical data warehouses, data marts, and data lakes"). The posting's name for the marts tier of ExperimentIQ's dbt models over DuckDB and Snowflake; no enterprise data mart is claimed, and data lakes stay a gap.

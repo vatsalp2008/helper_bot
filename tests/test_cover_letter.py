@@ -215,6 +215,25 @@ def test_naming_the_role_is_not_claiming_its_words(ready: Path) -> None:  # Cyme
     assert any("'Contract Management' is a gap" in str(e) for e in report.errors), report.errors
 
 
+def test_naming_the_role_is_not_claiming_its_tools(ready: Path) -> None:  # Ingersoll Rand, 2026-12-28
+    # "AI SAP, COE Intern": naming the role read as an SAP claim, so the letter had to quote the title
+    paths = Paths(ready)
+    ctx = load_context(paths, load_config(paths), RunOptions(projects_per_resume=5, bullets_per_item=2,
+                                                             grad_date="December 2027"))
+    items = [ctx.master.item(i) for i in [e.entry_id for e in TAILOR.experience] + [p.project_id for p in TAILOR.projects]]
+    profile = Profile.model_validate(yaml.safe_load((FIXTURES / "profile_sample.yaml").read_text(encoding="utf-8")))
+    posting = job().model_copy(update={"role_title": "AI SAP, COE Intern"})
+    named = CoverLetterOutput.model_validate({**LETTER, "paragraphs": [
+        "I'm writing to apply for the AI SAP, COE Intern role. " + P[0], *P[1:]]})
+    report = validate_letter(named, ctx, items, posting, TAILOR, profile)
+    assert not any("SAP" in str(e) for e in report.errors), [str(e) for e in report.errors]
+    # SAP claimed as a tool he used is still refused
+    claimed = CoverLetterOutput.model_validate({**LETTER, "paragraphs": [
+        P[0], P[1] + " In ExperimentIQ, I also worked in SAP.", *P[2:]]})
+    report = validate_letter(claimed, ctx, items, posting, TAILOR, profile)
+    assert any("'SAP' (SAP) isn't a technology" in str(e) for e in report.errors), [str(e) for e in report.errors]
+
+
 def test_a_title_joined_by_a_slash_can_be_named(ready: Path) -> None:  # Neros, 2026-11-21
     # "Firmware/Embedded Software Engineer Intern": the slash kept 'firmware' (a gap) in the text, so the letter had to
     # call it the "Embedded Software Engineer Intern" role and helper warned that it didn't name the role

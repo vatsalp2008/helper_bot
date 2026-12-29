@@ -484,7 +484,10 @@ def _his_create(page: Any, ctx: FlowContext, out: FlowResult, message: str) -> b
     if _hand_over(page, ctx, message) == "timeout":
         return False
     out.done.add("created")
-    if not _ALREADY_RE.search(_text(page)):
+    # only once the page has left the account form: on RWE's Quick Apply page (2026-12-28) a cookie box closing counted
+    # as "the page moved", an account that was never made got noted, and the next window's sign-in was refused
+    still_form = any(_visible(page, sel) for sel in ("#fbclc_userName", "#fbclc_createAccountButton", "#fbqa_apply"))
+    if not still_form and not _ALREADY_RE.search(_text(page)):
         out.account = "created"
         ctx.on_account("created")
     return True
@@ -567,6 +570,9 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     prefs = _visible(page, "input[name=fbclc_searPref]")
     if prefs:
         common.tick(prefs[0])
+    # a cookie box that loaded after the page's first look covers the privacy statement and the documents: RWE's
+    # Usercentrics dialog came up on its Quick Apply page a few seconds in (2026-12-28)
+    _close_popups(page)
     accepted = _accept_privacy(page)
     before = signature(page)
     button = _visible(page, "#fbclc_createAccountButton")
@@ -693,7 +699,8 @@ def _note_created(out: FlowResult, ctx: FlowContext) -> None:
 def _accept_privacy(page: Any) -> bool:
     """"Read and accept the data privacy statement": a dialog with Accept (Vatsal accepts these, 2026-11-28). False
     when the form asks for it and helper couldn't accept it."""
-    if "has been accepted" in _text(page):
+    # "Taken note of" once RWE's UK-English statement is acknowledged (2026-12-28)
+    if re.search(r"(?i)has been accepted|\btaken note of\b", _text(page)):
         return True
     link = _visible(page, "#dataPrivacyId")
     if not link:
@@ -704,9 +711,9 @@ def _accept_privacy(page: Any) -> bool:
     return _click_accept(page)
 
 
-# Teleflex's privacy notice says "Acknowledge" (beside Decline and Print, 2026-12-19). Never the cookie banner's
-# "Accept All Cookies"
-_ACCEPT_RE = re.compile(r"(?i)accept|i accept|agree|i agree|acknowledge|i acknowledge")
+# Teleflex's privacy notice says "Acknowledge" (beside Decline and Print, 2026-12-19), RWE's UK-English one "Take
+# note of" (2026-12-28). Never the cookie banner's "Accept All Cookies"
+_ACCEPT_RE = re.compile(r"(?i)accept|i accept|agree|i agree|acknowledge|i acknowledge|take note of( and continue)?")
 
 
 def _click_accept(page: Any, seconds: float = 10) -> bool:
@@ -1180,6 +1187,7 @@ _UPLOADED_JS = r"""() => { const all = document.body.innerText; const s = all.in
 
 def _upload_documents(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
     results: list[common.FieldResult] = []
+    _close_popups(page)  # a late cookie box over the attach buttons (RWE, 2026-12-28)
     letter = ctx.resume_pdf.with_name(ctx.resume_pdf.name.replace("_Resume", "_CoverLetter"))
     for kind, label, path in (("resume", "Resume/CV", ctx.resume_pdf), ("cover", "Cover Letter", letter)):
         try:
@@ -1202,7 +1210,8 @@ def _upload_documents(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
 _ATTACH_JS = r"""(label) => { const icons = [...document.querySelectorAll('[id$="_attachIcon"]')];
   const txt = s => (s || '').replace(/\s+/g, ' ').trim();
   for (const i of icons) { const near = txt((i.closest('div') || i).parentElement ? (i.closest('div').parentElement || i).innerText : '');
-    const want = label === 'Resume/CV' ? /Upload a Resume/i : /Attach a Cover Letter/i;
+    // UK English says "Upload a CV" (RWE, 2026-12-28)
+    const want = label === 'Resume/CV' ? /Upload a (Resume|CV)\b/i : /Attach a Cover Letter/i;
     if (want.test(near) || want.test(txt(i.innerText) + ' ' + txt(i.getAttribute('aria-label')))) { i.setAttribute('data-sf-attach', '1'); return true; } }
   return false; }"""
 

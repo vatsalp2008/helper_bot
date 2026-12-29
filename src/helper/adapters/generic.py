@@ -1362,13 +1362,25 @@ _COOKIE_DECLINE_JS = r"""
     const prefs = banner.querySelector('#onetrust-pc-btn-handler');
     if (shown(prefs)) { prefs.click(); return 'opened'; }
   }
+  // Usercentrics draws its banner inside a shadow root under #usercentrics-root, with "Save Settings", "Deny" and
+  // "Accept All" (RWE's SuccessFactors site, 2026-12-28: it lay over the documents, the privacy box and the EEO
+  // dropdowns, and the page script couldn't see it)
+  // It loads a few seconds after the page: an empty box is still loading (on RWE's Quick Apply page it came up after
+  // helper had looked, and covered the uploads anyway)
+  for (const host of document.querySelectorAll('#usercentrics-root, #usercentrics-cmp-ui')) {
+    const root = host.shadowRoot || host;
+    const deny = root.querySelector('[data-testid="uc-deny-all-button"]') || [...root.querySelectorAll('button')]
+      .find(x => /^(deny|deny all|decline|decline all|reject all)$/i.test((x.innerText || '').trim()));
+    if (shown(deny)) { deny.click(); return true; }
+    if (!root.childElementCount) return 'pending';
+  }
   // Cookiebot's "Necessary only" beside "Allow selection" and "Allow all cookies" (ENGIE, 2026-12-27)
   const boxes = [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal=true], [id*=cookie i], ' +
                  '[class*=cookie i], [data-ui*=cookie i], [id*=consent i], [class*=consent i]')]
     .filter(b => /cookie/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '').slice(0, 600)));
   for (const b of boxes) {
     const btn = [...b.querySelectorAll('button, [role=button], a')].find(x =>
-      /^(decline|reject|refuse)( all)?( optional)?( cookies)?$|^(only )?(necessary|essential|required)( cookies)? only$|^use necessary cookies only$/i
+      /^(decline|reject|refuse|deny)( all)?( optional)?( cookies)?$|^(only )?(necessary|essential|required)( cookies)? only$|^use necessary cookies only$/i
         .test((x.innerText || x.getAttribute('aria-label') || '').trim()));
     if (btn && btn.offsetParent !== null) { btn.click(); return true; }
   }
@@ -1377,14 +1389,34 @@ _COOKIE_DECLINE_JS = r"""
 """
 
 
+def _usercentrics_denied(page: Any) -> bool:
+    """Usercentrics' own "Deny" (UC_UI.denyAllConsents, then closeCMP) while it still asks for consent: the same as its
+    Deny button, which helper's clicks couldn't reach on RWE's Quick Apply page (2026-12-28, twice)."""
+    try:
+        if not page.evaluate("() => !!(window.UC_UI && typeof UC_UI.denyAllConsents === 'function' && "
+                             "typeof UC_UI.isConsentRequired === 'function' && UC_UI.isConsentRequired())"):
+            return False
+        page.evaluate("async () => { await UC_UI.denyAllConsents(); "
+                      "if (typeof UC_UI.closeCMP === 'function') await UC_UI.closeCMP(); }")
+        page.wait_for_timeout(500)
+        return True
+    except Exception:
+        return False
+
+
 def decline_cookies(page: Any) -> bool:
     """Decline a cookie banner's optional cookies, so it no longer covers the form: Workable's notice laid a backdrop
     over the Submit button (Serko, 2026-11-24). Only a Decline/Reject button inside a box about cookies is clicked."""
     try:
-        for _ in range(3):  # OneTrust's preferences open first, then decline there
+        for _ in range(4):  # OneTrust's preferences open first, then decline there
+            if _usercentrics_denied(page):
+                return True
             clicked = page.evaluate(_COOKIE_DECLINE_JS)
             if clicked == "opened":
                 page.wait_for_timeout(800)
+                continue
+            if clicked == "pending":  # Usercentrics' box is still loading its buttons
+                page.wait_for_timeout(1500)
                 continue
             if clicked:
                 page.wait_for_timeout(500)

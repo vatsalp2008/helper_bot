@@ -420,7 +420,9 @@ def _check_paragraph(paragraph: str, n: int, items: list[MasterItem], ctx: Conte
                                                  or in_text(token, ctx.item_text(i)) for i in about):
                 continue
             r.error("numbers", where, f"'{token}' isn't in {label}")
-        for m in ctx.vocab.find(mask_comparisons(sentence)):
+        # naming the role isn't claiming its tools: "the AI SAP, COE Intern role" read as an SAP claim, and the letter
+        # had to put the title in quotes (Ingersoll Rand, 2026-12-28); the gap check below skips the title the same way
+        for m in ctx.vocab.find(mask_comparisons(_without_role_title(sentence, job.role_title))):
             if same_company(m.text, job.company) or same_company(m.canonical, job.company):
                 continue  # the company's own name ("ServiceNow" is also a platform in the lexicon; 2026-11-17)
             if not any(m.canonical in i.allowed_tech or m.canonical in (item_tech or {}).get(i.id, set())
