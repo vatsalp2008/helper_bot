@@ -2523,3 +2523,36 @@ synonyms:
       - "ta: debugged C implementations of graphs (with linked lists, trees and hash tables) with 100+ students"
     approved: true
     note: Added 2026-12-29 for Glydways' Autonomy Software Engineering Intern ("Experience with robotics, graph algorithms, geometry, simulation, data visualization, or distributed systems is welcome but optional"). The posting's name for the A*, BFS and Dijkstra pathfinding he built and compared; no other graph algorithm is claimed.
+
+  - term: MSSQL
+    evidence:
+      - "skills: SQL Server (Databases & Data Warehousing), confirmed as a genuine hands-on skill (Vatsal, 2026-12-23)"
+      - "already approved: Microsoft SQL Server, MS-SQL"
+    approved: true
+    note: Added 2026-12-30 for Conning's Information Technology (IT) Intern (Summer 2027) ("Ability to write MSSQL queries to support ad-hoc requests is a plus"). The posting's short name for SQL Server, which the master Skills section lists without a project tie; no T-SQL, stored procedures or SQL Server DBA work is claimed.
+
+  - term: Cloud Migration
+    evidence:
+      - "ecommerce_platform: migrated one service's database from PostgreSQL to Cosmos DB (Azure's NoSQL offering) within the database-per-service architecture"
+      - "pulsetrader: migrated the analytical storage layer to BigQuery for scalable historical/batch querying, while retaining TimescaleDB continuous aggregates for sub-100ms real-time serving"
+      - "pnwer: moved hosting from Vercel to Cloudflare Pages when the repo transferred to PNWER's GitHub organization"
+      - "already approved: Data Migration, Cloud Services, Cloud Platforms"
+    approved: true
+    note: Added 2026-12-30 for M&T Bank's 2027 Technology Development Program - Software Engineering (Consumer & Marketing Application Development) ("supporting work across cloud migration, data engineering, and generative AI"). Moving a database, a warehouse layer and a site's hosting onto cloud services in his own projects; no enterprise data-center-to-cloud migration is claimed.
+
+  - term: AI Code Assistants
+    evidence:
+      - "themanager: MCP integration (11 tools, 3 resources, 2 prompts) giving Cursor, Claude Code and Windsurf editor-native access"
+      - "skills: GitHub Copilot and ChatGPT (Tools & Platforms), confirmed as genuine hands-on skills (Vatsal, 2026-12-23)"
+      - "already approved: AI Coding Assistants, AI Coding Tools, AI-Assisted Development"
+    approved: true
+    note: Added 2026-12-30 for Haemonetics' Internship - R&D Software Development (Hybrid, Boston) ("Experience with GitHub, an IDE, and an AI code assistant"). The posting's name for the approved AI Coding Assistants; Cursor, Claude Code and Windsurf through theManager's MCP integration, plus GitHub Copilot from the Skills section, no other assistant is claimed.
+
+  - term: N-Tier Architecture
+    evidence:
+      - "ecommerce_platform: React and TypeScript frontend, an API Gateway, Java Spring Boot services (plus one Go service), each with its own dedicated database"
+      - "kalini_sde: full-stack dashboard with a React.js front end on a Flask REST API (5 production lines, sub-second latency)"
+      - "experimentiq: React/TypeScript dashboard over a FastAPI + WebSocket backend and a PostgreSQL-backed assignment log"
+      - "already approved: Three-Tier Architecture, Client/Server Architecture, Client-Server Architecture"
+    approved: true
+    note: Added 2026-12-30 for Copart's Software Engineering Intern, JR113572 ("Understanding of architecture and development methodologies of n-tier systems"). The posting's general name for the approved Three-Tier Architecture, the layered frontend, service and database tiers in his own projects; no enterprise n-tier platform work is claimed.

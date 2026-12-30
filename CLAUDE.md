@@ -226,7 +226,7 @@ helper reads a site's emailed code or account link from Gmail itself (`src/helpe
   - IBMid's sign-in code (from ibmacct@iam.ibm.com; the page shows the code's prefix, such as "V3280-", and the email with that prefix is used).
   - Oracle's code after SUBMIT (Oceaneering, 2026-12-25): some tenants ask "Confirm Your Identity" again after SUBMIT, and the application stays a draft until the code is in. helper reads that second code too, and only the profile page after it counts as sent.
   - Not iCIMS's codes, yet.
-- **Matching:** only an email that arrived after the page asked, from that site, for this company.
+- **Matching:** only an email that arrived after the page asked, from that site, for this company. helper waits 15 seconds before choosing (`SETTLE`), then takes the newest unused one, so the page's own email beats a code left over from the window before (four DC Water windows typed the previous window's leftover, 2026-12-30).
   - Oracle: the sender's tenant matches the careers host (egup.fa.sender ↔ egup.fa...oraclecloud.com), or the email names the company.
   - Greenhouse: the company is named in the subject. Its code email doesn't name the job, so one window per company waits for its code at a time: helper takes the company's turn before its own Submit click (three Roblox windows took each other's codes, 2026-12-15).
   - Workday: the link's host is the window's own host.

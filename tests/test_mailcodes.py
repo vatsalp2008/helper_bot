@@ -152,6 +152,22 @@ def test_a_code_one_window_used_is_never_typed_in_the_next(tmp_path: Any) -> Non
     assert wait(Source([[first, second]]), NOW + 180) is None  # both spent
 
 
+def test_a_leftover_code_waits_while_the_pages_own_email_comes(tmp_path: Any) -> None:  # DC Water, 2026-12-30
+    # the window before left an unused code (its first try took an older one); this page's own email lands a poll later
+    leftover = _mail("elxb.fa.sender@x.oraclecloud.com", "Confirm your identity",
+                     "confirm your identity using the one-time pass code : 555000", at=NOW - 60)
+    own = _mail("elxb.fa.sender@x.oraclecloud.com", "Confirm your identity",
+                "confirm your identity using the one-time pass code : 999123", at=NOW + 3)
+    clock = {"t": NOW}
+    tick = dict(sleep=lambda s: clock.update(t=clock["t"] + s), now=lambda: clock["t"])
+    req = Request("oracle", NOW - 180, "elxb.fa.us2.oraclecloud.com", "DC Water")
+    assert mailcodes.wait_for(req, Source([[leftover], [leftover, own]]), used_file=tmp_path / "u.txt", **tick) == "999123"
+    # with nothing newer, the leftover is still taken once the settle time is up (a resent code, say)
+    clock["t"] = NOW
+    assert mailcodes.wait_for(req, Source([[leftover]]), used_file=tmp_path / "v.txt", **tick) == "555000"
+    assert clock["t"] - NOW >= mailcodes.SETTLE
+
+
 def test_without_gmail_settings_there_is_no_fetcher(repo: Any) -> None:
     from helper.config import Paths
 

@@ -39,6 +39,10 @@ USED = Path.home() / ".helper" / "used_code_emails.txt"  # hashes of the Message
 LOCKS = Path.home() / ".helper" / "locks"  # one file per company whose code a window is waiting for (CodeTurn)
 WAIT = 240  # seconds to wait for the email
 POLL = 6
+# seconds after the page asks before a code is chosen: the page's own email lands a few seconds later, and until then an
+# unused code from the window before (same tenant, inside GRACE) looks like the newest (DC Water, 2026-12-30: four of
+# seven windows typed the previous window's leftover code and Oracle refused it)
+SETTLE = 15
 KINDS = ("oracle", "greenhouse", "workday", "successfactors", "ibmid")
 
 
@@ -431,19 +435,22 @@ class CodeTurn:
             self.handle, self.since = None, None
 
 
-def wait_for(req: Request, source: Recent, *, timeout: float = WAIT, poll: float = POLL,
+def wait_for(req: Request, source: Recent, *, timeout: float = WAIT, poll: float = POLL, settle: float = SETTLE,
              sleep: Callable[[float], None] = time.sleep, now: Callable[[], float] = time.time,
              used_file: Optional[Path] = None) -> Optional[str]:
-    """The newest matching code or link no window has used yet, waiting up to `timeout` seconds for its email."""
-    deadline = now() + timeout
+    """The newest matching code or link no window has used yet, waiting up to `timeout` seconds for its email. Nothing
+    is taken in the first `settle` seconds, so the page's own email, not an older leftover, is the newest."""
+    start = now()
+    deadline = start + timeout
     try:
         while True:
             mail = source.recent()
+            settled = now() >= start + settle
             with _claiming(used_file):  # read and mark under one lock, so two windows never take the same email
                 used = _used(used_file)
                 hits = [(key, found) for raw in mail
                         if (key := email_key(raw)) not in used and (found := match(raw, req))]
-                if hits:
+                if hits and (settled or now() >= deadline):
                     key, found = hits[-1]  # a resent code replaces the first
                     _mark_used(used_file, key)
                     return found
