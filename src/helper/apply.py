@@ -331,6 +331,68 @@ def answers_step(paths: Paths, cfg: Config, run_id: str, approve: bool = False) 
     return f"Answers approved. Fill the form with `helper fill {run_id}`.{save_hint}"
 
 
+# --------------------------------------------------------------------------- YC and Wellfound: the founder note
+
+# Vatsal, 2026-12-29: helper never signs in to or fills Work at a Startup or Wellfound. Their runs are resume runs, and
+# after the cover letter passes, Claude drafts the short note those sites ask for (and a YC company's own questions)
+# through the usual questions handoff; the drafts go into answers_plan.json, so `helper assist`'s paste sheet shows them
+NOTE_LABELS = {"yc": "Message to the founders (Work at a Startup)",
+               "wellfound": "Note to the hiring manager (Wellfound)"}
+NOTE_FIELD = "founder_note"
+
+
+def note_site(job: Job) -> Optional[str]:
+    """"yc" or "wellfound" for a posting on those sites (a pasted description keeps its link), else None."""
+    from .ats import detect_ats
+
+    site = job.ats if job.ats in NOTE_LABELS else detect_ats(job.url or job.apply_url)
+    return site if site in NOTE_LABELS else None
+
+
+def note_step(paths: Paths, cfg: Config, run_id: str) -> Optional[str]:
+    """A YC or Wellfound resume run's note, once its cover letter is built. Raises WaitingForClaude while the note is
+    Claude's to write; returns a message when it was just added; None for every other run, and once it's done."""
+    state = load_state(paths, run_id)
+    folder = run_dir(paths, run_id)
+    letter, step = state.steps.get("cover_letter"), state.steps.get("answers")
+    if (state.command != "resume" or not (letter and letter.status == "done") or (step and step.status == "done")
+            or not (folder / "job.json").is_file()):
+        return None
+    job = Job.model_validate(read_json(folder / "job.json"))
+    site = note_site(job)
+    if site is None:
+        return None
+    if step is None or not (folder / PLAN).is_file():
+        note = FormQuestion(label=NOTE_LABELS[site], field_name=NOTE_FIELD, type="textarea", required=True)
+        extra = [q for q in job.questions if q.field_name != NOTE_FIELD]  # a YC company's own questions
+        plan = plan_answers([note, *extra], _context(paths, cfg, run_id, job))
+        write_json(folder / PLAN, plan.model_dump(mode="json"))
+        write_json(folder / NEEDED, _needed(plan, job, state.options, paths, run_id))
+        set_step(state, "answers", "waiting_for_claude", f"write {PROVIDED}")
+        save_state(paths, state)
+        more = f" and the company's {len(extra)} question(s)" if extra else ""
+        raise WaitingForClaude(run_id, rel(paths, folder / NEEDED), rel(paths, folder / PROVIDED),
+                               f"Next, the note for {NOTE_LABELS[site]}{more}, for `helper assist`'s paste sheet.")
+    plan = AnswerPlan.model_validate(read_json(folder / PLAN))
+    if not (folder / PROVIDED).is_file():
+        raise WaitingForClaude(run_id, rel(paths, folder / NEEDED), rel(paths, folder / PROVIDED),
+                               f"{PROVIDED} isn't there yet.")
+    problems = _merge(plan, read_json(folder / PROVIDED))
+    note = plan.get(NOTE_FIELD)
+    if not problems and note is not None and not note.value:
+        problems = [f"{NOTE_FIELD}: the note has no answer yet"]
+    if problems:
+        raise WaitingForClaude(run_id, rel(paths, folder / NEEDED), rel(paths, folder / PROVIDED),
+                               "Fix these answers:\n" + "\n".join(f"  {p}" for p in problems))
+    write_json(folder / PLAN, plan.model_dump(mode="json"))
+    set_step(state, "answers", "done", "the note is on the paste sheet for Vatsal to check")
+    save_state(paths, state)
+    drafted = [a for a in plan.answers if a.value and a.source.startswith("Claude")]
+    lines = ["Drafted for the paste sheet (check them before you send):"]
+    lines += [f"  {a.label}\n" + "\n".join(f"    {line}" for line in str(a.value).splitlines()) for a in drafted]
+    return "\n".join(lines)
+
+
 # --------------------------------------------------------------------------- filling (spec 10.1, 10.2, 9 steps 8-11)
 
 

@@ -10,7 +10,8 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 PERSONAL = ("profile.yaml", "grades.yaml", "answers.yaml", "certifications.yaml", "cover_letter_examples.md",
-            "learned_sources.json", "learned_sources.json.tmp")  # the last two: machine-local, from helper find
+            "learned_sources.json", "learned_sources.json.tmp",  # these and the next two: machine-local, helper find's
+            "yc_companies.json", "yc_companies.json.tmp")
 
 
 @pytest.fixture

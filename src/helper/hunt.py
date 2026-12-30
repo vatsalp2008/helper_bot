@@ -104,14 +104,14 @@ def find_command(paths: Paths, cfg: Any, hours: float, limit: int, check: bool =
         listed = {id(f): (f.title, f.location) for f in found}
         find.check_all(paths, cfg, found, limit=limit)
         for f in found:  # the posting's own title can show what the feed's didn't ("(Bachelors Summer 2027)")
-            if f.eligibility and not f.eligibility.get("blockers") and not find.wanted(f.title, f.location, f.url):
+            if f.eligibility and not f.eligibility.get("blockers") and not find.wanted(f.title, f.location, f.url, f.early):
                 # ...but a page title that only leaves out the field the list named keeps the list's reading: Aon's
                 # iCIMS page says "Early Careers: Health Specialist" for its Health Analytics Specialist (2026-11-23).
                 # So does a page location that only leaves out the state: TQL's Avature pages say "Cincinnati" where
                 # the list said "Cincinnati, OH" (2026-11-25). A page naming a place abroad still skips it.
                 title, location = listed[id(f)]
                 if (not find.title_blocked(f.title) and not find.NOT_US.search(f.location or "")
-                        and find.wanted(title, location or f.location, f.url)):
+                        and find.wanted(title, location or f.location, f.url, f.early)):
                     continue
                 f.eligibility["blockers"] = [f"not a fit for the search: {f.title}"]
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -149,7 +149,8 @@ def _same_posting(a: str, b: str) -> bool:
     return bool(ids & set(pa.split("/")))
 
 
-_FETCHABLE = {"greenhouse", "lever", "ashby", "workday", "smartrecruiters", "icims"}  # read over HTTP, no browser
+# read over HTTP, no browser
+_FETCHABLE = {"greenhouse", "lever", "ashby", "workday", "smartrecruiters", "icims", "yc"}
 
 
 def _fetched(url: str) -> dict[str, Any]:

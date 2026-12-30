@@ -17,7 +17,11 @@ MANUAL = {"smartrecruiters": "SmartRecruiters", "taleo": "Taleo",
           "ibm": "IBM",
           # a three-page wizard whose radio questions helper's form reader doesn't see (ETC, Americo, TetraMem,
           # Identity Digital, 2026-12-26)
-          "clearcompany": "ClearCompany"}
+          "clearcompany": "ClearCompany",
+          # Vatsal, 2026-12-29: "do steps 1 and 2 for now, skip the platform filling". helper reads their postings for
+          # `helper resume` (Wellfound only from a pasted description) and never signs in or fills there
+          "yc": "Work at a Startup (YC)", "wellfound": "Wellfound"}
+RESUME_ONLY = ("yc", "wellfound")  # `helper apply` builds the resume and cover letter only, then `helper assist`
 
 
 def adapter_for(url: str, purpose: str = "apply") -> ModuleType:
@@ -49,6 +53,10 @@ def adapter_for(url: str, purpose: str = "apply") -> ModuleType:
                         "use that link. If you want, I can read the job description from this posting so the resume "
                         "can still be built: `helper resume --jd-file ...`.")
     if ats in MANUAL:
+        if purpose == "resume" and ats in RESUME_ONLY:  # plain requests, never a browser
+            from . import wellfound, yc
+
+            return yc if ats == "yc" else wellfound
         if purpose == "resume":
             from . import smartrecruiters
 
@@ -67,6 +75,8 @@ def manual_stop(site: str, url: str) -> NeedsUser:
            else
            "its application is a three-page wizard whose questions helper's form reader doesn't read yet"
            if site == "ClearCompany" else
+           "helper never signs in to or fills Work at a Startup or Wellfound (Vatsal, 2026-12-29)"
+           if site in (MANUAL["yc"], MANUAL["wellfound"]) else
            "they need an account at each company, and helper never creates one there (rule 8; the account exceptions "
            "cover Workday, iCIMS and SuccessFactors only)")
     return NeedsUser(f"helper doesn't fill {site} applications: {why}. Apply in your own browser. "

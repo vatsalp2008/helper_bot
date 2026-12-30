@@ -277,7 +277,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                              r"|\b(match|consider)\w*\b.{0,30}\b(against|for)\b.{0,30}\b(other|future)\b.{0,40}"
                              r"\b(roles?|positions?|opportunit\w*|openings?)\b", 0.9),
     ("transcript", r"\btranscripts?\b|\bacademic record\b", 0.95),
-    ("hiring_manager_note", r"\b(note|message)\b.{0,25}\b(hiring manager|recruiter|hiring team)\b", 0.9),
+    # "Message to the founders (Work at a Startup)": a YC or Wellfound run's note (Vatsal, 2026-12-29)
+    ("hiring_manager_note", r"\b(note|message)\b.{0,25}\b(hiring manager|recruiter|hiring team|founders?)\b", 0.9),
     ("cover_letter", r"\bcover letter\b", 0.95),
     # "Enter your name (required) and the name of your agency (if applicable) or N/A." (State Street, 2026-12-01 and
     # 12-07: it went to Claude both times): his name, and N/A for the agency, since he applies himself
@@ -1148,9 +1149,10 @@ def posted_pay(text: str, level: Optional[str] = None) -> Optional[Pay]:
         # the amount's own line says the period first: Voya's "$75,000-$90,000 USD" followed a sentence about
         # prorating "hours", which read as an hourly rate and dropped it (2026-11-30)
         period = _pay_period(_own_line(text, m.start(), m.end()), low) or _pay_period(around, low)
-        if period is None and re.search(r"\b(hiring|pay|salary|wage|compensation)\s+range\b", around):
+        if period is None and re.search(r"\b(hiring|pay|salary|wage|compensation)\s+(range|statement|rate)\b", around):
             # "Hiring Range\n$16.00 - $18.00" names no period: cents under $200 are an hourly rate (Arkansas Blue
-            # Cross, 2026-12-02)
+            # Cross, 2026-12-02); so is Greenhouse's "Compensation Statement\n\n$23—$23 USD" (Sharp Electronics,
+            # 2026-12-29: its salary dropdown was about to get the $70,000 fallback)
             period = "hour" if high < 200 else None
         if period is None:
             continue  # a fee or a bonus, not a pay range

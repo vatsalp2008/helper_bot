@@ -5,8 +5,9 @@ public GitHub lists (SimplifyJobs, speedyapply, vanshb03), which cover every sys
 Taleo, iCIMS...). Companies come from data/sources.yaml (a public list), Vatsal's tracker history (read at run time,
 never written anywhere), the lists themselves, and every company an earlier search learned from the lists
 (data/learned_sources.json, git-ignored; Vatsal, 2026-12-17: a company whose postings left the lists was never
-read again). LinkedIn, Indeed, Glassdoor and Handshake aren't searched: they turn automated readers away and
-their terms forbid it.
+read again). YC's hiring companies come too (find_yc, Vatsal 2026-12-29): their own boards join the feeds, and the
+postings of companies with none are read on YC's public job pages ("you apply"). LinkedIn, Indeed, Glassdoor and
+Handshake aren't searched: they turn automated readers away and their terms forbid it.
 
 What comes back is filtered to early-career software, data and ML roles in the US that he hasn't applied to and that
 aren't on the job hunt's list, then checked for eligibility the same way `helper apply --dry-run` does. Picking the
@@ -19,6 +20,7 @@ import html
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -41,6 +43,8 @@ FIELD = re.compile(r"(?i)software|developer|programmer|\bdata\b|analytics|machin
                    # autonomy teams write the software that drives or flies (Neros's "Autonomy Intern", 2026-11-22)
                    r"\bautonom(y|ous)\b|"
                    r"forward deployed|solutions? engineer|"
+                   # a startup's first engineers: YC's "Founding Engineer" open to new grads (2026-12-29)
+                   r"founding (?:\w+ )?engineer|"
                    # a title that is only "Engineering Internship" (Genius Sports' "Summer Engineering Internship 2027",
                    # a software internship, 2026-12-13); another discipline named in it is still blocked
                    r"^\W*(?:(?:summer|fall|spring|winter)\s+)?(?:20\d\d\s+)?engineering\s+intern(?:ship)?s?\b|"
@@ -125,7 +129,12 @@ SMARTRECRUITERS_TERMS = ("intern", "graduate", "entry", "associate")
 YOU_APPLY = {"smartrecruiters", "taleo", "ukg", "ibm",  # helper never fills these (rule 8): `helper assist`
              "adp",  # ADP's page form is its talent community sign-up, not the application (2026-12-20)
              "clearcompany",  # its three-page wizard's questions aren't read yet (2026-12-26)
-             "lever"}  # Lever's bot check rejects submits from helper's window (TRI, Quest; Vatsal, 2026-11-17)
+             "lever",  # Lever's bot check rejects submits from helper's window (TRI, Quest; Vatsal, 2026-11-17)
+             "yc", "wellfound"}  # never signed in to or filled (Vatsal, 2026-12-29): resume, founder note, assist
+# The public job feeds the scanners read, by company slug (YC companies' boards are found through them too)
+FEEDS = {"greenhouse": "https://boards-api.greenhouse.io/v1/boards/{}/jobs",
+         "lever": "https://api.lever.co/v0/postings/{}?mode=json",
+         "ashby": "https://api.ashbyhq.com/posting-api/job-board/{}"}
 
 
 @dataclass
@@ -141,6 +150,9 @@ class Found:
     how: str = ""  # "helper fills" or "you apply"
     eligibility: dict[str, Any] = field(default_factory=dict)
     error: str = ""  # why it couldn't be read this time (a network hiccup): left unchecked, so it comes back
+    # the source itself says it's early career: YC's "Any (new grads ok)" or an internship, under a plain "Software
+    # Engineer" title with no early-career word (2026-12-29)
+    early: bool = False
 
 
 @dataclass
@@ -152,6 +164,7 @@ class Sources:
     smartrecruiters: set[str] = field(default_factory=set)
     lists: list[str] = field(default_factory=list)
     remembered: int = 0  # feeds read only because an earlier search learned them from a list
+    yc: str = ""  # what the YC part read (find_yc.YcPart.counts), when it ran
 
     def add_link(self, url: str) -> None:
         """Learn a company's feed from one of its posting links."""
@@ -174,7 +187,8 @@ class Sources:
     def counts(self) -> str:
         text = (f"{len(self.greenhouse)} Greenhouse boards, {len(self.lever)} Lever, {len(self.ashby)} Ashby, "
                 f"{len(self.workday)} Workday sites, {len(self.smartrecruiters)} SmartRecruiters, {len(self.lists)} lists")
-        return text + (f"; {self.remembered} of the sites remembered from earlier lists" if self.remembered else "")
+        text += f"; {self.remembered} of the sites remembered from earlier lists" if self.remembered else ""
+        return text + (f"; {self.yc}" if self.yc else "")
 
 
 def load_sources(paths: Paths, tracker_urls: Iterable[str]) -> Sources:
@@ -270,12 +284,14 @@ def title_blocked(title: str) -> bool:
     return bool(SENIOR.search(title) or NOT_FIELD.search(title) or NOT_US_TITLE.search(title))
 
 
-def wanted(title: str, location: str, url: str = "") -> bool:
+def wanted(title: str, location: str, url: str = "", early: bool = False) -> bool:
+    """A posting worth reading: early career (in its title, or `early` when its source says so), in his field, not
+    ruled out by a title word, in the U.S."""
     if not title or title_blocked(title):
         return False
     if url and (NOT_US_PATH.search(url) or NOT_US.search(urlparse(url).path.replace("-", " "))):
         return False
-    if not (EARLY.search(title) and FIELD.search(title)):
+    if not ((early or EARLY.search(title)) and FIELD.search(title)):
         return False
     # a list of places is in the U.S. when one of them is: Proofpoint's "Draper, UT; Toronto, Canada; Pittsburgh, PA"
     # was dropped for its Toronto (2026-12-07)
@@ -315,7 +331,7 @@ def workday_req(path: str) -> str:
 
 
 def scan_greenhouse(board: str, since: datetime, get: Callable[..., Any]) -> list[Found]:
-    r = get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs")
+    r = get(FEEDS["greenhouse"].format(board))
     if r is None:
         return []
     out = []
@@ -336,7 +352,7 @@ def scan_greenhouse(board: str, since: datetime, get: Callable[..., Any]) -> lis
 
 
 def scan_lever(company: str, since: datetime, get: Callable[..., Any]) -> list[Found]:
-    items = get(f"https://api.lever.co/v0/postings/{company}?mode=json")
+    items = get(FEEDS["lever"].format(company))
     if not isinstance(items, list):
         return []
     out = []
@@ -352,7 +368,7 @@ def scan_lever(company: str, since: datetime, get: Callable[..., Any]) -> list[F
 
 
 def scan_ashby(org: str, since: datetime, get: Callable[..., Any]) -> list[Found]:
-    data = get(f"https://api.ashbyhq.com/posting-api/job-board/{org}")
+    data = get(FEEDS["ashby"].format(org))
     if not isinstance(data, dict):
         return []
     out = []
@@ -627,6 +643,19 @@ class Http:
         except ValueError:
             return r.text
 
+    def fetch(self, url: str) -> tuple[int, Any]:
+        """The HTTP status with the JSON (or text), so a caller can stop at a 429; status 0 when unreachable."""
+        try:
+            r = self.session.get(url, timeout=25)
+        except Exception:
+            return 0, None
+        if r.status_code != 200:
+            return r.status_code, None
+        try:
+            return 200, r.json()
+        except ValueError:
+            return 200, r.text
+
     def post(self, url: str, payload: dict[str, Any]) -> Any:
         try:
             r = self.session.post(url, json=payload, headers={"Accept": "application/json"}, timeout=25)
@@ -676,16 +705,47 @@ def search(paths: Paths, hours: float, known_urls: set[str], known_ids: set[str]
     if parsed:  # a search that read no list learns nothing and forgets nothing
         remember_feeds(learned, from_lists, today)
         save_learned(paths, learned)
+    yc = _yc_part(paths, sources, http)
     jobs: list[Callable[[], list[Found]]] = []
     jobs += [lambda b=b: scan_greenhouse(b, since, http.get) for b in sorted(sources.greenhouse)]
     jobs += [lambda c=c: scan_lever(c, since, http.get) for c in sorted(sources.lever)]
     jobs += [lambda o=o: scan_ashby(o, since, http.get) for o in sorted(sources.ashby)]
     jobs += [lambda s=s: scan_workday(s, since, http.post) for s in sorted(sources.workday)]
     jobs += [lambda c=c: scan_smartrecruiters(c, since, http.get) for c in sorted(sources.smartrecruiters)]
+    # YC's new companies are checked for boards, and its pages read, beside the feed scans (in a thread of its own)
+    yc_pool = ThreadPoolExecutor(1) if yc is not None else None
+    yc_found = yc_pool.submit(_yc_jobs, paths, yc, http, hours, deepcopy(sources)) if yc_pool else None
     with ThreadPoolExecutor(workers) as pool:
         for batch in pool.map(lambda job: _safe(job), jobs):
             found += batch
-    return dedupe([f for f in found if wanted(f.title, f.location, f.url)], known_urls, known_ids), sources
+    if yc_pool is not None and yc_found is not None:
+        found += _safe(yc_found.result)
+        yc_pool.shutdown()
+        sources.yc = yc.counts()
+    return dedupe([f for f in found if wanted(f.title, f.location, f.url, f.early)], known_urls, known_ids), sources
+
+
+def _yc_part(paths: Paths, sources: Sources, http: Any) -> Any:
+    """YC's hiring companies, the boards found for them before added to the search's feeds (Vatsal, 2026-12-29). None
+    when the YC part can't run: a search never fails because of it."""
+    fetch = getattr(http, "fetch", None)
+    if fetch is None:
+        return None
+    try:
+        from . import find_yc
+
+        part = find_yc.prepare(paths, fetch, datetime.now(timezone.utc))
+        find_yc.add_boards(sources, part)
+        return part
+    except Exception:
+        return None
+
+
+def _yc_jobs(paths: Paths, part: Any, http: Any, hours: float, scanned: Sources) -> list[Found]:
+    """New YC companies' boards and YC's own pages, read while the feeds are (find_yc.search_part)."""
+    from . import find_yc
+
+    return find_yc.search_part(paths, part, http.fetch, http.get, hours, datetime.now(timezone.utc), scanned)
 
 
 def _safe(job: Callable[[], list[Found]]) -> list[Found]:
@@ -724,7 +784,8 @@ def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> lis
     out: dict[str, Found] = {}
     taken_ids: set[str] = set()
     taken_links: set[str] = set()
-    for f in sorted(found, key=lambda f: f.source.startswith("list")):
+    # a feed's link wins, then a list's, then YC's page (a company's own board is filled by helper; YC's is yours)
+    for f in sorted(found, key=lambda f: 2 if f.source == "yc" else 1 if f.source.startswith("list") else 0):
         # a list's link carries no id of its own, and its ".../application?embed=true" ending hid the Ashby posting
         # the feed had already found (DriveWealth, 2026-11-18): read the id from the link and compare clean links
         key_id = job_id_key(f.job_id or job_id_from_url(f.url))
@@ -752,7 +813,9 @@ def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> lis
 def real_company(page: Optional[str], listed: str) -> str:
     """The page's company, unless it gave only a placeholder: then the list's name stays (UKG's "Unknown",
     2026-11-20; iCIMS's "UNAVAILABLE" for Lettuce Entertain You, 2026-12-01)."""
-    if not page or page.strip().lower() in ("unknown", "?", "unavailable", "not available", "n/a"):
+    if not page or page.strip().lower() in ("unknown", "?", "unavailable", "not available", "n/a",
+                                            # the site, not the employer (Vatsal, 2026-12-29)
+                                            "y combinator", "ycombinator", "work at a startup", "wellfound"):
         return listed
     words = re.findall(r"[A-Za-z]+", listed or "")
     if len(words) > 1 and re.sub(r"[^a-z]", "", page.lower()) == "".join(w[0] for w in words).lower():
@@ -804,7 +867,8 @@ def check_all(paths: Paths, cfg: Any, found: list[Found], limit: int = 100) -> N
                          # its two SuccessFactors sites, 2026-12-26)
                          "warnings": [x.message for x in e.flags if x.level == "warning" or x.id == "possible_duplicate"]}
 
-    feeds = [f for f in found[:limit] if f.ats in ("greenhouse", "lever", "ashby", "workday", "smartrecruiters")]
+    # read over plain HTTP, several at a time (YC's posting pages too, 2026-12-29)
+    feeds = [f for f in found[:limit] if f.ats in ("greenhouse", "lever", "ashby", "workday", "smartrecruiters", "yc")]
     pages = [f for f in found[:limit] if f not in feeds]  # company sites open a hidden browser: one at a time
     with ThreadPoolExecutor(6) as pool:
         list(pool.map(one, feeds))

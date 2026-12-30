@@ -30,7 +30,8 @@ REVIEW_ONLY = {"icims": "iCIMS runs always stop before Submit for you",
 }
 AUTO_CAPABLE = ("greenhouse", "lever", "ashby", "workday", "generic")  # Workday and company sites from 2026-11-16
 DEDICATED = ("greenhouse", "lever", "ashby", "workday", "icims", "oracle", "successfactors")  # their own adapter
-STOPPED = ("taleo", "smartrecruiters")  # never filled (rule 8); SuccessFactors is filled since 2026-12-03
+STOPPED = ("taleo", "smartrecruiters",  # never filled (rule 8); SuccessFactors is filled since 2026-12-03
+           "yc", "wellfound")  # never signed in to or filled (Vatsal, 2026-12-29)
 
 
 def site_kind(ats: Optional[str]) -> str:

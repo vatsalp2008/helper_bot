@@ -20,6 +20,9 @@ exports/
 # Company job boards helper find learned from the public lists, and their short links (machine-local)
 data/learned_sources.json
 data/learned_sources.json.tmp
+# YC's hiring companies, their own boards and when their YC pages were read (helper find, 2026-12-29)
+data/yc_companies.json
+data/yc_companies.json.tmp
 *.db
 *.db-journal
 

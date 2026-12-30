@@ -369,6 +369,17 @@ def test_a_note_to_the_hiring_manager_is_drafted_short() -> None:
     assert _merge(plan, {"answers": [{"field": "note", "answer": good}]}) == []
 
 
+def test_a_message_to_the_founders_is_the_hiring_manager_note() -> None:  # YC and Wellfound runs, 2026-12-29
+    from helper.answers import key_for
+
+    for label in ("Message to the founders (Work at a Startup)", "Note to the hiring manager (Wellfound)",
+                  "A short note for the founder"):
+        assert key_for(q(label, "textarea"))[0] == "hiring_manager_note", label
+        note = one(q(label, "textarea", name="note"))
+        assert note.kind == "free_text" and "60 to 90 words" in (note.note or "")
+    assert key_for(q("Who are the founders you know here?", "textarea"))[0] != "hiring_manager_note"
+
+
 def test_privacy_notices_and_terms_are_accepted() -> None:
     notice = one(q("Candidate Notice: Please read and accept the Global Personal Data Privacy Notice for Candidates.",
                    "select", ["Acknowledge/Confirm"]))
@@ -2011,6 +2022,15 @@ def test_arch_and_arkansas_blue_cross_questions_answer_themselves() -> None:  # 
 def test_a_hiring_range_without_a_period_is_hourly() -> None:  # Arkansas Blue Cross, 2026-12-02
     from helper.answers import Pay, posted_pay
     assert posted_pay("Certifications\n\nHiring Range\n$16.00 - $18.00\n\nSecurity Requirements") == Pay(16, 18, "hour")
+    # Greenhouse's "Compensation Statement" heading over a one-number range (Sharp Electronics, 2026-12-29)
+    sharp = "subject to the rules governing these programs.\n\nCompensation Statement\n\n$23\u2014$23 USD\n\nSharp is"
+    assert posted_pay(sharp) == Pay(23, 23, "hour")
+    salary = q("What is your desired salary range?", "select",
+               ["$30,000\u2013$40,000", "$40,000\u2013$50,000", "$50,000\u2013$60,000", "$70,000\u2013$80,000"])
+    job = FIGMA.model_copy(update={"description_text": sharp})
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.salary_from_posting = True
+    assert one(salary, job=job, profile=profile).value == "$40,000\u2013$50,000"
 
 
 def test_relatives_named_after_a_long_aside_are_none() -> None:  # TriState Capital (Raymond James), 2026-12-02

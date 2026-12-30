@@ -2478,3 +2478,13 @@ synonyms:
       - "already approved: Recommender Systems, Personalization"
     approved: true
     note: Added 2026-12-28 for Reddit's 2027 Machine Learning Engineer Intern, Ads and CCE (MS + PhD) ("Research experience in Machine Learning, Deep Learning, Recommendation systems, Gen AI (LLMs)"). The posting's name for his hybrid recommendation system; no production recommender or ads ranking system is claimed.
+
+  - term: Three-Tier Architecture
+    evidence:
+      - "experimentiq: React/TypeScript dashboard (presentation), FastAPI + WebSocket backend (application), PostgreSQL-backed assignment log and SQL analytics backbone (data)"
+      - "kalini_sde: full-stack dashboard with a React.js front end on a Flask REST API (5 production lines, sub-second latency)"
+      - "seattle_transit: Flask REST API handling 1000+ queries/second, backed by PostgreSQL"
+      - "ecommerce_platform: React and TypeScript frontend over Java Spring Boot services, each with its own dedicated database"
+      - "already approved: Client/Server Architecture, Client-Server Architecture, Web Application Development, Full Stack Development"
+    approved: true
+    note: Added 2026-12-29 for Swivel Transactions' (SWBC) Junior Software Engineer, R0015796 ("General knowledge of domain-drive design (DDD), three-tier architecture, and other design patterns"). The posting's name for the presentation, application and data tiers of his own web apps (React front ends, Python or Java backends, relational databases); domain-driven design stays a gap.

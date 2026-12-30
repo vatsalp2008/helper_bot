@@ -323,6 +323,9 @@ _NO_SPONSOR_RE = re.compile(
     r"(?:visa |immigration |employment visa )?sponsor|\bno (?:visa |immigration )?sponsorship|\bsponsorship (?:is )?not "
     r"(?:available|offered|provided)|\bmust be (?:legally )?authorized to work in the (?:U\.?S\.?|United States)"
     r"|\bnot eligible for (?:visa |immigration )?sponsorship"  # Samsung, 2026-11-17
+    # YC's visa field "US citizen/visa only" (2026-12-29): the company won't sponsor, and a visa holder already allowed
+    # to work (CPT/OPT) is fine, so it reads as any no-sponsorship posting, never as a citizenship requirement
+    r"|\bU\.?S\.? citizen\s*/\s*visa only\b"
 )
 _EXPORT_RE = re.compile(
     r"(?i)\bexport[- ]control|\bITAR\b|\bexport administration regulations|\bU\.?S\.? persons?\b|\bdeemed export"

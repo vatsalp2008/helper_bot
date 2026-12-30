@@ -35,6 +35,10 @@ _HOSTS: list[tuple[str, str]] = [
     ("eightfold", r"(^|\.)eightfold\.ai$"),
     ("linkedin", r"(^|\.)linkedin\.com$"),
     ("handshake", r"(^|\.)joinhandshake\.com$"),
+    # YC's Work at a Startup and Wellfound: helper reads their postings for a resume and never signs in or fills there
+    # (Vatsal, 2026-12-29: "do steps 1 and 2 for now, skip the platform filling")
+    ("yc", r"(^|\.)ycombinator\.com$|(^|\.)workatastartup\.com$"),
+    ("wellfound", r"(^|\.)wellfound\.com$|(^|\.)angel\.co$"),
 ]
 
 
@@ -74,6 +78,11 @@ _JOB_ID_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # Cornerstone numbers requisitions per company site, so the id keeps the site: Chartway's 2372 came back as
     # .../requisition/2372/application after he'd applied at .../home/requisition/2372 (2026-12-26)
     ("cornerstone", re.compile(r"(?i)//([\w-]+)\.csod\.com/ux/ats/careersite/\d+/(?:home/)?requisition/(\d+)")),
+    # Work at a Startup's /jobs/<n> is YC's own posting number (the job id helper stores for a YC posting); a
+    # ycombinator.com link names the posting by a short code instead, so it's compared by its link
+    ("yc", re.compile(r"workatastartup\.com/jobs/(\d+)")),
+    # wellfound.com/jobs/<n>-<title> and wellfound.com/company/<slug>/jobs/<n>-<title> are one posting
+    ("wellfound", re.compile(r"(?:wellfound\.com|angel\.co)/(?:company/[^/]+/)?jobs/(\d+)")),
 ]
 
 
@@ -143,10 +152,35 @@ _TRACKING_KEYS = re.compile(r"^(?:fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|igshi
                             r"|lever-origin|jr_id|utm_[a-z]+)$", re.I)
 
 
+# A Work at a Startup or Wellfound posting link, by its path (Vatsal, 2026-12-29)
+_STARTUP_POSTING = (
+    (re.compile(r"(?i)(^|\.)ycombinator\.com$"), re.compile(r"^/companies/([\w.-]+)/jobs/([A-Za-z0-9]+-[^/?#]*|[A-Za-z0-9]+)"),
+     "www.ycombinator.com"),
+    (re.compile(r"(?i)(^|\.)workatastartup\.com$"), re.compile(r"^/jobs/(\d+)"), "www.workatastartup.com"),
+    # wellfound.com/company/<slug>/jobs/<n>-<title> is kept as wellfound.com/jobs/<n>-<title>, the same posting
+    (re.compile(r"(?i)(^|\.)(wellfound\.com|angel\.co)$"), re.compile(r"^/(?:company/[\w.-]+/)?(jobs/\d+[^/?#]*)"),
+     "wellfound.com"),
+)
+
+
+def startup_posting(url: Optional[str]) -> Optional[str]:
+    """One link per YC or Wellfound posting: https, the site's own host, the posting's path, and no query, fragment,
+    trailing slash or /apply. None for any other link."""
+    parsed = urlparse((url or "").strip())
+    host = (parsed.hostname or "").lower()
+    for host_re, path_re, canonical in _STARTUP_POSTING:
+        if host_re.search(host) and (m := path_re.match(parsed.path)):
+            path = "/" + m.group(1) if canonical == "wellfound.com" else m.group(0)
+            return f"https://{canonical}{path}"
+    return None
+
+
 def clean_url(url: str) -> str:
     """The posting link without tracking parameters (fbclid, utm_*, gh_src...), so it is what gets stored."""
     from urllib.parse import urlencode, urlunparse
 
+    if (startup := startup_posting(url)) is not None:  # their links carry only tracking in the query
+        return startup
     parsed = urlparse(url.strip())
     query = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if not _TRACKING_KEYS.match(k)]
     return urlunparse(parsed._replace(query=urlencode(query), fragment=""))

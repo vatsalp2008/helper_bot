@@ -1,9 +1,10 @@
 """`helper assist <run_id>`: Vatsal applies, helper prepares (Vatsal, 2026-11-16).
 
-For postings helper can't fill (SmartRecruiters turns automated browsers away; helper never disguises itself), or that
-Vatsal would rather fill himself. It opens the posting in his normal browser (not helper's automated window), shows
-the run's resume and cover letter in Finder, and prints a paste sheet of his details and the run's answers. Nothing is
-typed anywhere; after he submits, `helper mark <id> applied` logs it.
+For postings helper can't fill (SmartRecruiters turns automated browsers away; helper never disguises itself; it never
+signs in to Work at a Startup or Wellfound), or that Vatsal would rather fill himself. It opens the posting in his
+normal browser (not helper's automated window), shows the run's resume and cover letter in Finder, and prints a paste
+sheet of his details and the run's answers. Nothing is typed anywhere; after he submits, `helper mark <id> applied`
+logs it.
 """
 
 from __future__ import annotations
@@ -92,8 +93,16 @@ def prepare(paths: Paths, run_id: str) -> Assist:
 
 
 def sheet_text(paths: Paths, a: Assist) -> str:
-    width = max((len(k) for k, _ in a.rows), default=10)
-    lines = [f"  {k.ljust(width)}  {v}" for k, v in a.rows]
+    """One row per field; an answer of several lines (a founder note, 2026-12-29) in full under its label, its line
+    breaks kept, so it pastes as written."""
+    width = max((len(k) for k, v in a.rows if "\n" not in v.strip()), default=10)
+    lines = []
+    for k, v in a.rows:
+        text = v.strip("\n")
+        if "\n" in text:
+            lines += [f"  {k}:", *[f"    {line}".rstrip() for line in text.splitlines()]]
+        else:
+            lines.append(f"  {k.ljust(width)}  {v}")
     files = [f"  Resume:        {rel(paths, a.resume)}" if a.resume else "",
              f"  Cover letter:  {rel(paths, a.letter)}" if a.letter else "",
              f"  Letter text:   {rel(paths, a.letter_text)} (for a text box)" if a.letter_text else ""]

@@ -152,13 +152,19 @@ def apply(
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Read the posting and show checks and answers; no run.")] = False,
 ) -> None:
     """Full run: intake, eligibility, tailored resume, form answers, then `helper fill` (review mode stops before Submit)."""
+    from .adapters import RESUME_ONLY
     from .apply import fetch_job
+    from .ats import detect_ats
     from .config import load_config
     from .pipeline import blocked_message, format_started, start_run, waiting
 
     paths = _paths()
     cfg = load_config(paths)
-    job = fetch_job(url, jd_text=jd_file.read_text(encoding="utf-8") if jd_file else None)
+    # Work at a Startup and Wellfound are never signed in to or filled (Vatsal, 2026-12-29): only the posting is read,
+    # and the run ends with the resume, the cover letter, a founder note and `helper assist`
+    resume_only = detect_ats(url) in RESUME_ONLY
+    job = fetch_job(url, jd_text=jd_file.read_text(encoding="utf-8") if jd_file else None,
+                    purpose="resume" if resume_only else "apply")
     from .hunt import named_job
 
     job = named_job(paths, cfg, job, url)  # a page that names no employer takes the list's company
@@ -167,8 +173,19 @@ def apply(
 
         typer.echo(preview(paths, cfg, job))
         return
-    started = start_run(paths, cfg, job, command="apply", projects=projects, include_experience=include_experience,
-                        grad_date=grad_date)
+    started = start_run(paths, cfg, job, command="resume" if resume_only else "apply", projects=projects,
+                        include_experience=include_experience, grad_date=grad_date)
+    if resume_only:
+        typer.echo(format_started(paths, started))
+        typer.echo("helper never signs in to or fills Work at a Startup or Wellfound, so this run builds the resume, "
+                   "the cover letter and a short note for the founders or hiring manager; you apply with `helper "
+                   f"assist {started.state.run_id}`.")
+        from .hunt import on_run_started
+
+        on_run_started(paths, cfg, url, started.state)
+        if started.blocked:
+            raise blocked_message(started.state)
+        raise waiting(paths, started.state.run_id)
     submit_mode = mode.value if mode is not None else cfg.submit_mode
     if submit_mode != "review":  # auto: helper submits only when every spec 10.5 condition holds
         from .runs import save_state
@@ -686,13 +703,20 @@ def continue_(
     letter = cover_letter_step(paths, cfg, run_id)  # every resume gets a cover letter (Vatsal, 2026-11-14)
     if letter:
         typer.echo(letter)
+    noted = None
     if load_state(paths, run_id).command == "apply":
         from .apply import answers_step
 
         typer.echo(answers_step(paths, cfg, run_id, approve=approve_answers))
-    elif done is None and not letter:
-        typer.echo(f"Run {run_id} is finished: its resume and cover letter are built.")
-    if letter and load_state(paths, run_id).command == "resume":
+    else:
+        from .apply import note_step
+
+        noted = note_step(paths, cfg, run_id)  # YC and Wellfound runs: Claude's note for the paste sheet (2026-12-29)
+        if noted:
+            typer.echo(noted)
+        elif done is None and not letter:
+            typer.echo(f"Run {run_id} is finished: its resume and cover letter are built.")
+    if (letter or noted) and load_state(paths, run_id).command == "resume":
         typer.echo(f"To apply yourself: `helper assist {run_id}` opens the posting in your browser with a paste sheet.")
         from .hunt import on_resume_ready
 

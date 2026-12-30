@@ -77,3 +77,24 @@ def test_ibm_openings_are_yours_to_apply_with_helper_assist() -> None:
     assert adapter_for(url, purpose="resume") is generic  # the posting is still read for the resume
     with pytest.raises(NeedsUser, match="helper assist"):
         adapter_for(url)
+
+
+def test_yc_and_wellfound_postings_have_one_link_each() -> None:  # Vatsal, 2026-12-29
+    from helper.ats import clean_url, job_id_from_url, normalize_url
+
+    yc = "https://www.ycombinator.com/companies/quillo/jobs/Ab1Cd-software-engineer-intern"
+    assert detect_ats(yc) == detect_ats("https://www.workatastartup.com/jobs/48213") == "yc"
+    assert clean_url(yc + "/apply?utm_source=list#top") == yc
+    assert clean_url("http://ycombinator.com/companies/quillo/jobs/Ab1Cd-software-engineer-intern/") == yc
+    assert clean_url("https://workatastartup.com/jobs/48213/?ref=feed") == "https://www.workatastartup.com/jobs/48213"
+    assert job_id_from_url("https://www.workatastartup.com/jobs/48213") == "48213"  # YC's own posting number
+    assert job_id_from_url(yc) is None  # compared by its link
+    wf = "https://wellfound.com/jobs/3141592-software-engineer-intern"
+    assert detect_ats(wf) == detect_ats("https://wellfound.com/company/quillo/jobs/3141592-x") == "wellfound"
+    assert clean_url("https://www.wellfound.com/company/quillo/jobs/3141592-software-engineer-intern?utm_x=1") == wf
+    assert job_id_from_url("https://wellfound.com/company/quillo/jobs/3141592-x") == job_id_from_url(wf) == "3141592"
+    assert normalize_url(clean_url(wf + "/")) == normalize_url(wf)
+    # their other pages aren't postings: still the site (never filled), but not cleaned as a posting
+    assert detect_ats("https://www.ycombinator.com/companies/quillo") == "yc"
+    assert clean_url("https://www.ycombinator.com/companies/quillo?tab=jobs") == \
+        "https://www.ycombinator.com/companies/quillo?tab=jobs"
