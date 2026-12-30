@@ -700,3 +700,41 @@ def test_paylocity_school_rows_get_one_school_each() -> None:  # Midland Scienti
         "University of Mumbai", "College / University", "Computer Engineering", "Yes", "Bachelor", "INDIA", "Mumbai"]
     assert (got["txt-educationHistory-graduationDate-0"], got["txt-educationHistory-graduationDate-1"]) == (
         "May 2027", "May 2025")
+
+
+def test_fills_noting_accounts_at_once_lose_none_and_never_leave_half_a_file(tmp_path: Path) -> None:
+    # FHLBank Topeka's fill read accounts.yaml while another fill was writing it and stopped with a YAML error, and two
+    # fills that read it together could each write back without the other's account (2026-12-29)
+    import threading
+
+    from helper.apply import _accounts_file, _add_account, _update_accounts
+
+    paths = Paths(tmp_path)
+    paths.data.mkdir(parents=True, exist_ok=True)
+    (paths.data / "accounts.yaml").write_text("workday:\n- workday:mockco.wd1/careers\n", encoding="utf-8")
+    stop, bad = threading.Event(), []
+
+    def reader() -> None:
+        while not stop.is_set():
+            try:
+                yaml.safe_load((paths.data / "accounts.yaml").read_text(encoding="utf-8"))
+            except yaml.YAMLError as exc:
+                bad.append(exc)
+
+    def writer(n: int) -> None:
+        for i in range(25):
+            _update_accounts(paths, lambda data, k=f"workday:co{n}-{i}.wd1/careers": _add_account(data, "workday", k))
+
+    watching = threading.Thread(target=reader)
+    watching.start()
+    writers = [threading.Thread(target=writer, args=(n,)) for n in range(6)]
+    for w in writers:
+        w.start()
+    for w in writers:
+        w.join()
+    stop.set()
+    watching.join()
+    assert not bad
+    assert len(_accounts_file(paths)["workday"]) == 1 + 6 * 25
+    assert not list(paths.data.glob("accounts.yaml.*.tmp"))
+    assert not _add_account(_accounts_file(paths), "workday", "workday:mockco.wd1/careers")  # known: nothing to write

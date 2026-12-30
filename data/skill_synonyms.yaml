@@ -2488,3 +2488,38 @@ synonyms:
       - "already approved: Client/Server Architecture, Client-Server Architecture, Web Application Development, Full Stack Development"
     approved: true
     note: Added 2026-12-29 for Swivel Transactions' (SWBC) Junior Software Engineer, R0015796 ("General knowledge of domain-drive design (DDD), three-tier architecture, and other design patterns"). The posting's name for the presentation, application and data tiers of his own web apps (React front ends, Python or Java backends, relational databases); domain-driven design stays a gap.
+
+  - term: AI-Native Tools
+    evidence:
+      - "themanager: MCP integration (11 tools, 3 resources, 2 prompts) giving Cursor, Claude Code and Windsurf editor-native access"
+      - "themanager: an AI-powered software factory whose 7-agent pipeline (planner, architect, coder, tester, reviewer, debugger, docs) turns specs into executable code"
+      - "already approved: AI Coding Tools, AI Coding Assistants, AI-Assisted Development, AI Tools"
+    approved: true
+    note: Added 2026-12-29 for Loop's 2027 Summer Intern | AI Software Engineer (Chicago, New York, San Francisco) ("You live and breathe AI-native tools (Cursor, Codex, Claude Code, etc.)"). The posting's name for the approved AI Coding Tools, the Cursor and Claude Code work in theManager; OpenAI Codex is not claimed.
+
+  - term: Event Infrastructure
+    evidence:
+      - "ecommerce_platform: transactional outbox pattern with Kafka event streaming for reliable inter-service communication; choreography-based Saga pattern across 9 event-driven microservices"
+      - "pulsetrader: 10,000 trade events/sec across 8 symbols via Kafka with Avro schema evolution (Confluent Schema Registry), 3 Flink jobs, dead letter queues"
+      - "swarm: LangGraph.js orchestrator with Postgres LISTEN/NOTIFY"
+      - "streamline: event-driven messaging engine on Java 21 and Spring Boot with real-time WebSocket communication"
+      - "already claimable: Event-Driven Architecture, Kafka; already approved: Message Queuing"
+    approved: true
+    note: Added 2026-12-29 for Loop's 2027 Summer Intern | AI Software Engineer (Chicago, New York, San Francisco) ("Work across system boundaries, from frontend UX to LLM agents, database schemas, and event infrastructure"). The posting's name for the Kafka event streaming, outbox and LISTEN/NOTIFY work in his own projects; no production event platform at a company is claimed.
+
+  - term: Cloud Platforms
+    evidence:
+      - "ecommerce_platform: Terraform modules provisioning production AWS infrastructure (an RDS instance per microservice, a VPC, an ECS cluster, scoped IAM roles per service); one service's database migrated to Cosmos DB (Azure)"
+      - "pulsetrader: migrated the analytical storage layer to BigQuery for scalable historical/batch querying"
+      - "skills: Cloud & DevOps group (AWS, Google Cloud, Azure, Vercel, Cloudflare Pages, Fly.io)"
+      - "already approved: Cloud Computing, Cloud Services, Cloud Infrastructure"
+    approved: true
+    note: Added 2026-12-29 for Together AI's Software Engineer, New Grad (2027) ("Experience with web development, databases, distributed systems, or cloud platforms, OSS contributions", listed as a bonus). The posting's name for the cloud providers and hosting platforms he deployed his own projects on; no cloud platform engineering role is claimed.
+
+  - term: Graph Algorithms
+    evidence:
+      - "seattle_transit: graph-based route optimization; A*, BFS and Dijkstra compared across 15,000+ transit stops using NetworkX; 35% computation time reduction via algorithm/data structure optimization"
+      - "transitlens: accessibility-aware router, a constraint-weighted Dijkstra over GTFS + OpenStreetMap data"
+      - "ta: debugged C implementations of graphs (with linked lists, trees and hash tables) with 100+ students"
+    approved: true
+    note: Added 2026-12-29 for Glydways' Autonomy Software Engineering Intern ("Experience with robotics, graph algorithms, geometry, simulation, data visualization, or distributed systems is welcome but optional"). The posting's name for the A*, BFS and Dijkstra pathfinding he built and compared; no other graph algorithm is claimed.

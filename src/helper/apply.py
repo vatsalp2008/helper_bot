@@ -1263,6 +1263,7 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
                        "country": profile.tier1.address.country or "", "phone": profile.tier1.phone or ""},
             wait_seconds=wait * 60,
             poll_seconds=poll_seconds,
+            confirm_email=mailcodes.applied_checker(paths, job.company, job.role_title, time.time()),
         )
         # SuccessFactors clicks Apply itself once the draft is saved and nothing is missing (Vatsal, 2026-12-23: "if
         # the draft is saved successfully, click apply automatically without waiting for me"); once per run (rule 10:
@@ -1842,9 +1843,7 @@ def _long_password_accounts(paths: Paths) -> set[str]:
 
 
 def _note_long_password(paths: Paths, key: str) -> None:
-    data = _accounts_file(paths)
-    data["long_password"] = sorted(_long_password_accounts(paths) | {key})
-    _write_accounts_file(paths, data)
+    _update_accounts(paths, lambda data: _add_account(data, "long_password", key))
 
 
 def _accounts_file(paths: Paths) -> dict[str, Any]:
@@ -1853,12 +1852,41 @@ def _accounts_file(paths: Paths) -> dict[str, Any]:
 
 
 def _write_accounts_file(paths: Paths, data: dict[str, Any]) -> None:
+    """Written whole to a file beside it, then put in its place in one step, so a fill reading it never sees half a file
+    (a FHLBank Topeka fill read it mid-write and stopped with a YAML error, 2026-12-29)."""
     import yaml
 
-    (paths.data / "accounts.yaml").write_text(
+    path = paths.data / "accounts.yaml"
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(
         "# Application accounts helper knows about (git-ignored, no secrets). long_password: made with\n"
         "# APPLICATION_PASSWORD_LONG; workday, successfactors: accounts that exist, so helper signs in first.\n"
         + yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _update_accounts(paths: Paths, change: Callable[[dict[str, Any]], bool]) -> None:
+    """Read, change and write accounts.yaml under a lock: several fills note accounts at once, and two that read it
+    together would each write back without the other's account. `change` returns False when there's nothing to write."""
+    import fcntl
+
+    paths.data.mkdir(parents=True, exist_ok=True)
+    with open(paths.data / ".accounts.yaml.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            data = _accounts_file(paths)
+            if change(data):
+                _write_accounts_file(paths, data)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _add_account(data: dict[str, Any], section: str, key: str) -> bool:
+    known = set(data.get(section) or [])
+    if key in known:
+        return False
+    data[section] = sorted(known | {key})
+    return True
 
 
 def _sf_account_key(job: Job) -> Optional[str]:
@@ -1879,20 +1907,13 @@ def _note_account(paths: Paths, job: Job) -> None:
 
     if job.ats == "successfactors":
         key = _sf_account_key(job)
-        data = _accounts_file(paths)
-        known = set(data.get("successfactors", []))
-        if key and key not in known:
-            data["successfactors"] = sorted(known | {key})
-            _write_accounts_file(paths, data)
+        if key:
+            _update_accounts(paths, lambda data: _add_account(data, "successfactors", key))
         return
     ref = parse_ref(job.url or "") or parse_ref(job.apply_url or "")
     if ref is None:
         return
-    data = _accounts_file(paths)
-    known = set(data.get("workday", []))
-    if ref.account_key not in known:
-        data["workday"] = sorted(known | {ref.account_key})
-        _write_accounts_file(paths, data)
+    _update_accounts(paths, lambda data: _add_account(data, "workday", ref.account_key))
 
 
 def _has_workday_account(paths: Paths, cfg: Config, state: Any, job: Job) -> bool:
@@ -2076,9 +2097,7 @@ def _avature_sign_in(paths: Paths, state: RunState, page: Any) -> Optional[bool]
     except Exception:
         signed = False
     if not signed:  # the other windows of this site don't try it either: a wrong password tried again can lock it
-        data = _accounts_file(paths)
-        data["avature_sign_in_failed"] = sorted(failed | {f"avature:{host}"})
-        _write_accounts_file(paths, data)
+        _update_accounts(paths, lambda data: _add_account(data, "avature_sign_in_failed", f"avature:{host}"))
     else:
         state.options["avature_signed_in"] = True
         save_state(paths, state)
@@ -2163,9 +2182,7 @@ def _ibmid_sign_in(paths: Paths, state: RunState, page: Any) -> Optional[bool]:
             page.wait_for_timeout(500)
         if not refused:
             return None  # neither through nor refused: the page is his
-    data = _accounts_file(paths)
-    data["ibmid_sign_in_failed"] = sorted(failed | {_IBMID_KEY})
-    _write_accounts_file(paths, data)
+    _update_accounts(paths, lambda data: _add_account(data, "ibmid_sign_in_failed", _IBMID_KEY))
     return False
 
 

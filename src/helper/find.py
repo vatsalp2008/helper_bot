@@ -19,6 +19,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
@@ -712,12 +713,17 @@ def search(paths: Paths, hours: float, known_urls: set[str], known_ids: set[str]
     jobs += [lambda o=o: scan_ashby(o, since, http.get) for o in sorted(sources.ashby)]
     jobs += [lambda s=s: scan_workday(s, since, http.post) for s in sorted(sources.workday)]
     jobs += [lambda c=c: scan_smartrecruiters(c, since, http.get) for c in sorted(sources.smartrecruiters)]
-    # YC's new companies are checked for boards, and its pages read, beside the feed scans (in a thread of its own)
+    # YC's pages are read beside the feed scans (in a thread of its own); its new companies are checked for boards
+    # once the feeds are read, since those checks ask the feeds' own hosts (find_yc.search_part)
+    feeds_done = threading.Event()
     yc_pool = ThreadPoolExecutor(1) if yc is not None else None
-    yc_found = yc_pool.submit(_yc_jobs, paths, yc, http, hours, deepcopy(sources)) if yc_pool else None
-    with ThreadPoolExecutor(workers) as pool:
-        for batch in pool.map(lambda job: _safe(job), jobs):
-            found += batch
+    yc_found = yc_pool.submit(_yc_jobs, paths, yc, http, hours, deepcopy(sources), feeds_done) if yc_pool else None
+    try:
+        with ThreadPoolExecutor(workers) as pool:
+            for batch in pool.map(lambda job: _safe(job), jobs):
+                found += batch
+    finally:
+        feeds_done.set()
     if yc_pool is not None and yc_found is not None:
         found += _safe(yc_found.result)
         yc_pool.shutdown()
@@ -741,11 +747,13 @@ def _yc_part(paths: Paths, sources: Sources, http: Any) -> Any:
         return None
 
 
-def _yc_jobs(paths: Paths, part: Any, http: Any, hours: float, scanned: Sources) -> list[Found]:
-    """New YC companies' boards and YC's own pages, read while the feeds are (find_yc.search_part)."""
+def _yc_jobs(paths: Paths, part: Any, http: Any, hours: float, scanned: Sources,
+             feeds_done: Optional[threading.Event] = None) -> list[Found]:
+    """YC's own pages, read while the feeds are, and new YC companies' boards, after them (find_yc.search_part)."""
     from . import find_yc
 
-    return find_yc.search_part(paths, part, http.fetch, http.get, hours, datetime.now(timezone.utc), scanned)
+    return find_yc.search_part(paths, part, http.fetch, http.get, hours, datetime.now(timezone.utc), scanned,
+                               feeds_done)
 
 
 def _safe(job: Callable[[], list[Found]]) -> list[Found]:

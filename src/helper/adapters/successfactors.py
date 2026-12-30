@@ -139,8 +139,14 @@ _PASSCODE_RE = re.compile(r"(?i)\bone[- ]time password\b|\bpass ?code\b")
 _NO_OPTIONS = "No answer options are available for this question."
 
 
+_EMAILED: set[int] = set()  # pages (id) whose application the employer's thank-you email confirmed (_wait_at_apply)
+
+
 def is_confirmation(page: Any, form: Optional[Any] = None) -> bool:
-    """SuccessFactors' thank-you page. The application page itself (its Apply button showing) never is one."""
+    """SuccessFactors' thank-you page, or a page whose application the employer's email confirmed. The application
+    page itself (its Apply button showing) never is one."""
+    if id(page) in _EMAILED:
+        return True
     if _visible(page, '[id$="_submitBtn"]') or _visible(page, '[id$="_attachIcon"]'):
         return False
     return bool(_CONFIRM_RE.search(_text(page, 4000)))
@@ -878,8 +884,9 @@ _FIELDS_JS = r"""() => {
 # formal education", Westinghouse's plain "Education"
 _WORK_SECTION_RE = re.compile(r"(?i)\b(employment history|(previous|prior|past) employment|work (experience|history)"
                               r"|employers)\b")
-# Yazaki asks "What is your educational background?" (2026-12-23: both schools were "no row for it")
-_SCHOOL_SECTION_RE = re.compile(r"(?i)\bformal education\b|\beducational background\b|^\s*education\s*$")
+# Yazaki asks "What is your educational background?" (2026-12-23: both schools were "no row for it"), Ventura Foods
+# "What is your education background? (Starting with your highest level of education)" (2026-12-29: the same)
+_SCHOOL_SECTION_RE = re.compile(r"(?i)\bformal education\b|\beducation(?:al)? background\b|^\s*education\s*$")
 _SKIP_SECTIONS = ("My Documents", "Certifications/Licenses", "Language Skills")
 
 
@@ -1671,18 +1678,28 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     return result != "changed"
 
 
+# SuccessFactors' own status lines sit in the same alert boxes as its errors: right after Apply, L3Harris' page showed
+# "The draft application was saved successfully." and "Loading...", and helper said Apply was refused (2026-12-29)
+_SF_STATUS_RE = re.compile(r"(?i)\bsaved successfully\b|\buploaded successfully\b|^\s*(?:loading|saving|submitting|"
+                           r"processing|please wait)\b")
+_SF_BUSY_RE = re.compile(r"(?i)^\s*(?:loading|saving|submitting|processing|please wait)\b")
+
+
 def _refusal(page: Any, seconds: float = 12) -> list[str]:
-    """After helper's Apply click: the errors the page came back with over its Apply button (nothing sent), or []."""
+    """After helper's Apply click: the errors the page came back with over its Apply button (nothing sent), or []. A
+    status line is no error, and while the page says it's loading, its answer hasn't come yet."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if is_confirmation(page) or _stage(page) == "passcode":
             return []
         try:
-            errors = common.visible_errors(page.main_frame)
+            shown = common.visible_errors(page.main_frame)
         except Exception:
-            errors = []
-        errors = [e for e in errors if not e.startswith("helper couldn't read")]  # mid-reload
-        if errors and (_visible(page, "#fbqa_apply") or _visible(page, '[id$="_submitBtn"]')):
+            shown = []
+        shown = [e for e in shown if not e.startswith("helper couldn't read")]  # mid-reload
+        errors = [e for e in shown if not _SF_STATUS_RE.search(e)]
+        busy = any(_SF_BUSY_RE.search(e) for e in shown)
+        if errors and not busy and (_visible(page, "#fbqa_apply") or _visible(page, '[id$="_submitBtn"]')):
             return errors
         page.wait_for_timeout(1000)
     return []
@@ -1740,8 +1757,12 @@ def _wait_at_apply(page: Any, ctx: FlowContext) -> str:
     """At Apply, Vatsal reviews and applies: 'confirmed', 'changed' (he left the page) or 'timeout'."""
     path, start = urlparse(page.url).path, _stage(page)
     deadline = time.monotonic() + ctx.wait_seconds
+    emailed = common.email_watch(getattr(ctx, "confirm_email", None), ctx.say)
     while time.monotonic() < deadline:
         if is_confirmation(page):
+            return "confirmed"
+        if emailed():  # L3Harris' Apply led to its candidate portal, and the window waited on (2026-12-29)
+            _EMAILED.add(id(page))  # so apply.py's own wait reads it as confirmed too (the email is used up here)
             return "confirmed"
         if ctx.go_on():
             return "changed"

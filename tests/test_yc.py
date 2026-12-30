@@ -147,6 +147,37 @@ def test_probing_is_cached_and_a_company_with_no_board_is_checked_again_after_30
     assert later.probed == 1  # Brindle (no board) again; Quillo's board stays
 
 
+def test_board_checks_wait_for_the_feed_scans_but_yc_pages_don_t(repo: Path) -> None:
+    # the first YC search: Greenhouse said "slow down" while its 388 boards were being read, and a feed's 429 reads
+    # as an empty board, so the checks that ask the feeds' hosts now wait for the feeds (2026-12-29)
+    import threading
+    import time
+
+    paths = Paths(repo)
+    hiring = [company("quillo", "Quillo", ["Remote"]), company("brindle", "Brindle", ["United States of America"])]
+    fetch = FakeBoards({find_yc.HIRING_URL: (200, hiring),
+                        find_yc.JOBS_PAGE.format("brindle"): (200, page({"jobPostings": []}))})
+    part = find_yc.prepare(paths, fetch, NOW)
+    part.known["brindle"] = {"name": "Brindle", "checked_at": (NOW - timedelta(days=1)).isoformat(), "board": None}
+    fetch.asked.clear()
+    feeds_done = threading.Event()
+    worker = threading.Thread(target=find_yc.search_part,
+                              args=(paths, part, fetch, lambda url: fetch(url)[1], 24, NOW, Sources(), feeds_done))
+    worker.start()
+    deadline = time.monotonic() + 5
+    while find_yc.JOBS_PAGE.format("brindle") not in fetch.asked and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.2)
+    feed_hosts = ("greenhouse.io", "ashbyhq.com", "lever.co")
+    assert find_yc.JOBS_PAGE.format("brindle") in fetch.asked  # YC's own site is no feed's host: read meanwhile
+    assert not any(host in url for url in fetch.asked for host in feed_hosts)  # Quillo's check waits
+    feeds_done.set()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert GH.format("quillo") in fetch.asked and part.probed == 1
+    assert part.pages_read == 2  # Brindle before the feeds; Quillo (no board found) after its check
+
+
 def test_new_companies_are_checked_first_and_at_most_the_cap_per_search() -> None:
     companies = [{"slug": f"co{i}", "name": f"Co {i}"} for i in range(5)]
     known = {"co0": {"checked_at": (NOW - timedelta(days=40)).isoformat(), "board": None},

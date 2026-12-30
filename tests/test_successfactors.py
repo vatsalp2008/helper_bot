@@ -781,6 +781,20 @@ def test_a_refused_apply_is_reported_with_the_page_s_words(page: Any) -> None:  
     assert sf._refusal(page, seconds=2) == []
 
 
+def test_status_lines_after_apply_are_no_refusal(page: Any) -> None:  # L3Harris, 2026-12-29
+    page.set_content("<div class='globalMessage' role='alert'>The draft application was saved successfully.</div>"
+                     "<div role='alert'>Loading...</div><button id='fbqa_apply'>Apply</button>")
+    assert sf._refusal(page, seconds=2) == []
+    # still loading: an error under it isn't the page's answer yet
+    page.set_content("<div role='alert'>Loading...</div><div class='globalMessage error' role='alert'>Please answer "
+                     "all required questions.</div><button id='fbqa_apply'>Apply</button>")
+    assert sf._refusal(page, seconds=2) == []
+    page.set_content("<div class='globalMessage' role='alert'>The draft application was saved successfully.</div>"
+                     "<div class='globalMessage error' role='alert'>Please answer all required questions.</div>"
+                     "<button id='fbqa_apply'>Apply</button>")
+    assert sf._refusal(page, seconds=2) == ["Please answer all required questions."]
+
+
 def test_a_generic_label_takes_the_question_in_the_heading_row_above(page: Any) -> None:  # Hubbell, 2026-12-26
     def row(qid: str, question: str) -> str:
         return (f"<tr><th>&nbsp;</th><td><div role='heading' aria-level='2'>{question}</div></td></tr>"
@@ -1248,7 +1262,8 @@ def test_a_box_whose_label_has_curly_quotes_is_found_and_typed_into(page: Any) -
 def test_school_sections_by_their_titles() -> None:
     # Yazaki (2026-12-23): "What is your educational background?" had no rows and both schools were "no row for it"
     for title in ("Formal Education", "Education", "What is your educational background?",
-                  "Please provide your formal education"):
+                  "Please provide your formal education",
+                  "What is your education background? (Starting with your highest level of education)"):  # Ventura
         assert sf._SCHOOL_SECTION_RE.search(title)
     assert not sf._SCHOOL_SECTION_RE.search("What professional development courses have you taken?")
 
@@ -1295,3 +1310,26 @@ def test_a_filled_position_ends_the_run_as_closed(page: Any, monkeypatch: pytest
     assert sf._CLOSED_RE.search("This job is no longer accepting applications.")
     assert sf._CLOSED_RE.search("The job you are looking for is no longer available.")
     assert not sf._CLOSED_RE.search("Positions filled on a rolling basis; apply early.")
+
+
+def test_a_thank_you_email_confirms_an_application_whose_next_page_helper_doesn_t_know(
+        page: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # L3Harris (2026-12-29): Apply led to its candidate portal, which isn't a thank-you page helper knows, and the window
+    # waited on although "Thank you for applying at L3Harris!" had come four seconds after the click
+    from helper.adapters import common
+
+    monkeypatch.setattr(common, "CONFIRM_EMAIL_FIRST", 0)
+    page.set_content("<div>Career Opportunities: My Applications</div><div class='portal'>Jobs Applied</div>")
+    said: list[str] = []
+    ctx = flow(said, _files(tmp_path))
+    ctx.wait_seconds = 5
+    asked: list[int] = []
+    ctx.confirm_email = lambda: asked.append(1) or len(asked) >= 1
+    assert sf._wait_at_apply(page, ctx) == "confirmed"
+    assert sf.is_confirmation(page)  # apply.py's own wait reads it too: the email is used up
+    assert any("email confirms" in s for s in said)
+    other = page.context.new_page()
+    other.set_content("<div>Career Opportunities: My Applications</div>")
+    ctx.confirm_email = lambda: False
+    ctx.wait_seconds = 1
+    assert sf._wait_at_apply(other, ctx) == "timeout" and not sf.is_confirmation(other)

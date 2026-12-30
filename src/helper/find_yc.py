@@ -390,14 +390,22 @@ def scan_new_boards(boards: Iterable[str], since: datetime, get: Callable[[str],
 
 
 def search_part(paths: Paths, part: YcPart, fetch: Fetch, get: Callable[[str], Any], hours: float, now: datetime,
-                scanned: Sources) -> list[Found]:
-    """The YC work that runs beside the feed scans: new companies checked for a board (and those boards read), then
-    YC's own pages of the companies with none. Remembered as it goes."""
+                scanned: Sources, feeds_done: Optional[threading.Event] = None) -> list[Found]:
+    """The YC work that runs beside the feed scans: YC's own pages of the companies known to have no board, then,
+    once the feeds are read (`feeds_done`), new companies checked for a board (and those boards read), then the YC
+    pages of companies just found with none. Remembered as it goes.
+
+    The board checks ask Greenhouse, Lever and Ashby, the hosts the feed scans read, so they wait for the feeds: a
+    feed that gets a 429 is read as an empty board (the first YC search, 2026-12-29: "greenhouse asked helper to slow
+    down" while the 388 Greenhouse boards were being read). YC's own site is no feed's host, so its pages go first."""
     try:
+        found = read_jobs(part, fetch, hours, now)
+        if feeds_done is not None:
+            feeds_done.wait()
         new = Sources()
         add_boards(new, part, probe_due(part, fetch, now))
         unread = [f"{kind}:{slug}" for kind in HOSTS for slug in sorted(getattr(new, kind) - getattr(scanned, kind))]
-        found = scan_new_boards(unread, now - timedelta(hours=hours), get)
+        found += scan_new_boards(unread, now - timedelta(hours=hours), get)
         save_cache(paths, part.cache)
         return found + read_jobs(part, fetch, hours, now)
     finally:
@@ -405,6 +413,11 @@ def search_part(paths: Paths, part: YcPart, fetch: Fetch, get: Callable[[str], A
 
 
 def read_jobs(part: YcPart, fetch: Fetch, hours: float, now: datetime) -> list[Found]:
-    found, part.pages_read, part.pages_stopped = read_pages(part.companies, part.known, fetch, hours, now)
-    part.postings = len(found)
+    """The due companies' YC pages, counted onto the part (a search reads them in two turns: see search_part). After YC
+    turned a read away, nothing more is asked of it in this search."""
+    if part.pages_stopped:
+        return []
+    found, read, part.pages_stopped = read_pages(part.companies, part.known, fetch, hours, now)
+    part.pages_read += read
+    part.postings += len(found)
     return found

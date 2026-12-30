@@ -155,6 +155,9 @@ class FlowContext:  # the same shape as Workday's, so apply.py drives both
     # its final Submit clicked once; on_submit_click records the click first, so no later fill clicks it (rule 10)
     submit: bool = False
     on_submit_click: Callable[[], None] = lambda: None
+    # True once the employer's thank-you email for this posting is in Gmail (mailcodes.applied_checker): the proof when
+    # the page after Apply isn't one helper knows (L3Harris' SuccessFactors candidate portal, 2026-12-29)
+    confirm_email: Optional[Callable[[], bool]] = None
 
 
 def app_frame(page: Any) -> Optional[Any]:

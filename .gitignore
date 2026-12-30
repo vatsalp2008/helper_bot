@@ -45,3 +45,5 @@ dist/
 
 # Which application accounts use the long password (no secrets)
 data/accounts.yaml
+data/accounts.yaml.*.tmp
+data/.accounts.yaml.lock

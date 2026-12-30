@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
 # Text that means the application went through (Greenhouse, Lever, Ashby).
@@ -201,3 +201,27 @@ _SUBMIT_SHOWN_JS = r"""
   return /^(submit( (my |your |the )?application)?|send( (my )?application)?|complete application)$/i.test(label);
 })
 """
+
+
+# How often a window waiting for Vatsal looks in Gmail for the employer's thank-you email (seconds): first, then after
+CONFIRM_EMAIL_FIRST, CONFIRM_EMAIL_EVERY = 45, 120
+
+
+def email_watch(confirm: Optional[Callable[[], bool]], say: Callable[[str], None]) -> Callable[[], bool]:
+    """`check()` -> True once `confirm` (mailcodes.applied_checker) finds the thank-you email, asking it at most every
+    CONFIRM_EMAIL_EVERY seconds; always False without one."""
+    state = {"next": time.monotonic() + CONFIRM_EMAIL_FIRST}
+
+    def check() -> bool:
+        if confirm is None or time.monotonic() < state["next"]:
+            return False
+        state["next"] = time.monotonic() + CONFIRM_EMAIL_EVERY
+        try:
+            found = bool(confirm())
+        except Exception:
+            return False
+        if found:
+            say("The employer's email confirms the application (read from Gmail).")
+        return found
+
+    return check

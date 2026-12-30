@@ -300,6 +300,9 @@ class FlowContext:
     from_email: Optional[Callable[[str, float, str], Optional[str]]] = None
     wait_seconds: float = 1800
     poll_seconds: float = 2.0
+    # True once the employer's thank-you email for this posting is in Gmail (mailcodes.applied_checker): the proof when
+    # the page after Apply isn't one helper knows (L3Harris' SuccessFactors candidate portal, 2026-12-29)
+    confirm_email: Optional[Callable[[], bool]] = None
 
 
 @dataclass

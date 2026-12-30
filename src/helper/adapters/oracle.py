@@ -372,8 +372,12 @@ def _wait_at_submit(page: Any, ctx: FlowContext) -> str:
     path = urlparse(page.url).path
     saving = False
     deadline = time.monotonic() + ctx.wait_seconds
+    emailed = common.email_watch(getattr(ctx, "confirm_email", None), ctx.say)
     while time.monotonic() < deadline:
         if is_confirmation(page):
+            return "confirmed"
+        if emailed():
+            _SUBMITTED.add(id(page))
             return "confirmed"
         _keep_session(page, ctx)
         try:
