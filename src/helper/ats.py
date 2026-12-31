@@ -98,6 +98,20 @@ def job_id_from_url(url: Optional[str]) -> Optional[str]:
     return None
 
 
+# Oracle numbers a job per tenant, and the tenant's career sites share the numbers: INL's job 2517, applied to under
+# .../sites/intern/job/2517 (2026-12-22), came back as .../sites/pro/job/2517 and was built again (2026-12-30). The
+# number alone isn't an id: another tenant's 2517 is another company's job, so the key keeps the host
+_ORACLE_JOB_RE = re.compile(r"(?i)/hcmUI/CandidateExperience/(?:[^/?#]+/)*?job/(\d+)(?:[/?#]|$)")
+
+
+def oracle_job_key(url: Optional[str]) -> str:
+    """"oracle:<host>#<job number>" for an Oracle Candidate Experience link, else ""."""
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    m = _ORACLE_JOB_RE.search(parsed.path or "")
+    return f"oracle:{host}#{m.group(1)}" if host and m else ""
+
+
 # The posting's own labelled id in its text: "Req ID: 531443" on jobs.sw.siemens.com, whose links carry a GUID, and
 # "Job ID\n531443" on siemens.avature.net/.../JobDetail/531443. One Siemens job on its two sites read as two postings,
 # and three were built again five days after he'd applied (2026-12-25)

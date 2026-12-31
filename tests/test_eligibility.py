@@ -14,6 +14,7 @@ from helper.eligibility import (
     CompanyApplication,
     Eligibility,
     check_eligibility,
+    find_duplicates,
     format_eligibility,
     load_applications,
     same_company,
@@ -514,6 +515,17 @@ def check_url(url: Optional[str], apps: list[CompanyApplication], role: str = "S
     job = Job(url=url, company="Acme, Inc.", role_title=role, location=location, description_text="Join us.",
               source="jd_file", fetched_at="2026-11-14")
     return check_eligibility(job, CFG, caps=CAPS, applications=apps, profile=PROFILE, today=TODAY)
+
+
+def test_an_oracle_job_under_another_of_the_tenants_sites_is_the_same_posting() -> None:  # INL, 2026-12-30
+    base = "https://abcd.fa.us8.oraclecloud.com/hcmUI/CandidateExperience/en/sites"
+    applied = dup(9, url=f"{base}/intern/job/2517")
+    dups = find_duplicates(f"{base}/pro/job/2517", "Acme", "Software Engineer Intern", [applied])
+    assert [(d.application.id, d.kind) for d in dups] == [(9, "exact")]
+    # another job number, or another tenant's job 2517, is another posting
+    assert find_duplicates(f"{base}/pro/job/2518", "Acme", "Software Engineer Intern", [applied]) == []
+    other_tenant = "https://wxyz.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/2517"
+    assert find_duplicates(other_tenant, "Other Co", "Data Intern", [applied]) == []
 
 
 def test_applying_twice_to_the_same_posting_blocks() -> None:

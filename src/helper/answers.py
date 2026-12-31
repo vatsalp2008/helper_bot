@@ -367,6 +367,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "Will you now, or in the future require SDI Presence to file a petition or application for employment-based visa
     # status on your behalf...?" (SDI Presence, 2026-12-16: it came to Claude)
     ("sponsorship", r"\b(file|submit)\b.{0,20}\bpetition\b.{0,60}\bvisa\b", 0.95),
+    # "Are you currently on OPT ... or STEM OPT ... under an F-1 student Visa?" (JB Harris, 2026-12-30) asks whether he
+    # works on OPT now, not whether he's a student: No, since he's enrolled and not employed (Vatsal, 2026-12-02). A
+    # question that also asks about applying for CPT or OPT later still goes to f1_student
+    ("currently_on_opt", r"^(?!.*\b(will|apply\w*|plan\w*|future|cpt|curricular|eligib\w*)\b).*\b(currently|now|presently)"
+                         r"\s+(on|using|working on)\s+(an?\s+)?(stem\s+)?opt\b", 0.95),
     # "Are you an F1 student who has or will be applying for CPT, OPT, or STEM OPT?" (Boston Scientific, 2026-11-17):
     # the profile's f1_student answer. After the sponsorship rule, so a sponsorship question naming F-1 stays there.
     ("f1_student", r"\bF-?1\b.{0,12}\b(student|visa|status)\b|\bon an? F-?1\b"
@@ -1943,6 +1948,12 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         if not q.options:
             return Value("Available immediately", why)
         return Value(now[0], why) if len(now) == 1 else Value(None, why, note="no single 'immediately' choice to pick")
+    if key == "currently_on_opt":  # enrolled and not employed (Vatsal, 2026-12-02), so not working on OPT now
+        why = "rule: not on OPT now (enrolled, not employed)"
+        if q.options:
+            no = [o for o in q.options if re.search(r"(?i)^\W*(no|not)\b", o)]
+            return Value(no[0], why) if len(no) == 1 else Value(None, why, note="no single 'No' choice to pick")
+        return Value("No", why)
     if key == "currently_employed":  # Vatsal, 2026-12-02: "currently not employed"
         why = "rule: not currently employed (Vatsal, 2026-12-02)"
         if q.options:
@@ -2272,7 +2283,10 @@ _GENERIC_UPLOAD = re.compile(r"(?i)^\W*(file|upload( a)?( file)?|attach(ment)?( 
                              # below, or drag and drop into this box. Choose a File Google Drive Dropbox" was skipped
                              # as optional and the form refused Submit (Dallas Mavericks, 2026-12-23)
                              r"|^\W*upload an? (text|word|pdf|doc\w*)\b[\w ,/]{0,30}\bfile\b(?!.*\b(additional|other|"
-                             r"supporting|cover|transcript)\b)")
+                             r"supporting|cover|transcript)\b)"
+                             # the Venetian's only box: "My Documents Upload either DOC, DOCX, PDF or TXT file types (1 MB
+                             # max)" was skipped, and auto mode could have sent the form without a resume (2026-12-30)
+                             r"|^\W*(my )?documents?\W+upload\b(?!.*\b(additional|other|supporting|cover|transcript)\b)")
 
 
 def _generic_uploads(answers: list[PlannedAnswer], questions: list[FormQuestion], ctx: AnswerContext) -> None:

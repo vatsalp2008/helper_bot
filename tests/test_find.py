@@ -248,6 +248,20 @@ def test_dedupe_knows_an_icims_job_by_its_number_on_either_host() -> None:  # Le
     assert [f.url for f in dedupe([other, elsewhere], known_urls=known, known_ids=set())] == [other.url, elsewhere.url]
 
 
+def test_dedupe_knows_an_oracle_job_under_another_of_the_tenants_sites() -> None:  # INL, 2026-12-30
+    base = "https://abcd.fa.us8.oraclecloud.com/hcmUI/CandidateExperience/en/sites"
+    listed = Found(url=f"{base}/pro/job/2517", company="Example Lab", title="Embedded Software Intern",
+                   location="Idaho Falls, ID", ats="oracle", source="list: x")
+    assert dedupe([listed], known_urls={f"{base}/intern/job/2517/?utm_medium=jobshare"}, known_ids=set()) == []
+    # another job number, or another tenant's job 2517, is a new posting
+    other = Found(url=f"{base}/pro/job/2518", company="Example Lab", title="Data Intern", location="Idaho Falls, ID",
+                  ats="oracle", source="list: x")
+    elsewhere = Found(url="https://wxyz.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/2517",
+                      company="Other Co", title="Data Intern", location="Washington, DC", ats="oracle", source="list: x")
+    known = {f"{base}/intern/job/2517"}
+    assert [f.url for f in dedupe([other, elsewhere], known_urls=known, known_ids={"2517"})] == [other.url, elsewhere.url]
+
+
 def test_dedupe_keeps_new_postings_behind_a_page_address_every_job_shares() -> None:  # 0 new postings, 2026-11-18
     known = {"https://boards.greenhouse.io/embed/job_app?for=acme&token=4606014005",
              "https://www.jumptrading.com/hr/job?jid=7", "https://www.vantage.sh/careers?gh_jid=5551234"}

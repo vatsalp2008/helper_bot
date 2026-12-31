@@ -936,6 +936,12 @@ def test_unlabelled_upload_boxes_get_the_resume_then_the_letter() -> None:  # La
                "Google Drive Dropbox", "file", required=False, name="generic:fileUpload")  # Dallas Mavericks, 2026-12-23
     (box,) = plan_answers([paycor], ctx()).answers
     assert box.key == "resume" and box.kind == "file"
+    venetian = q("My Documents Upload either DOC, DOCX, PDF or TXT file types (1 MB max)", "file", required=False,
+                 name="generic:field-1")  # The Venetian Resort, 2026-12-30
+    (box,) = plan_answers([venetian], ctx()).answers
+    assert box.key == "resume" and box.kind == "file"
+    extra = q("My Documents Upload any additional documents", "file", required=False, name="generic:field-2")
+    assert plan_answers([extra], ctx()).answers[0].key is None
 
 
 def test_company_sites_get_a_us_phone_without_the_plus() -> None:  # Boston Scientific, 2026-11-17
@@ -1932,6 +1938,19 @@ def test_a_private_value_never_shows_in_a_note() -> None:  # 2026-12-02: "no opt
     planned = _decide(country, Value("+1 555 0100", "profile"), 0.9, Config(), "phone")
     assert planned["kind"] == "unknown" and "555" not in str(planned["note"]) and "phone" in str(planned["note"])
     assert "phone" in PRIVATE_KEYS and "school" not in PRIVATE_KEYS
+
+
+def test_currently_on_opt_is_no_whatever_the_student_answer() -> None:  # JB Harris on BambooHR, 2026-12-30
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.f1_student.value = "Yes"
+    jbh = one(q("Are you currently on OPT (Optional Practial Traning) or STEM OPT (Science, Technology, Engineering, and "
+                "Mathmatics Optional Practical Training) under an F-1 student Visa?", "radio", ["Yes", "No"]),
+              profile=profile)
+    assert (jbh.key, jbh.value) == ("currently_on_opt", "No")
+    # applying for CPT or OPT later is the student question, not this one
+    later = one(q("Are you an F1 student who has or will be applying for CPT, OPT, or STEM OPT?", "select", ["Yes", "No"]),
+                profile=profile)
+    assert (later.key, later.value) == ("f1_student", "Yes")
 
 
 def test_currently_employed_is_no_and_pursuing_a_degree_is_yes() -> None:  # The Hartford, 2026-12-02 (Vatsal)

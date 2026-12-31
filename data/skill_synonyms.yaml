@@ -2556,3 +2556,21 @@ synonyms:
       - "already approved: Three-Tier Architecture, Client/Server Architecture, Client-Server Architecture"
     approved: true
     note: Added 2026-12-30 for Copart's Software Engineering Intern, JR113572 ("Understanding of architecture and development methodologies of n-tier systems"). The posting's general name for the approved Three-Tier Architecture, the layered frontend, service and database tiers in his own projects; no enterprise n-tier platform work is claimed.
+
+  - term: State Management
+    evidence:
+      - "experimentiq: React 19 and TypeScript dashboard (experiment builder, results, diagnostics, causal inference, SQL explorer) with Zustand among its technologies"
+      - "themanager: TypeScript and React workspace with Zustand among its technologies, real-time SSE updates"
+      - "pulsetrader: React 19, TypeScript, Recharts and D3.js frontend with Zustand among its technologies"
+      - "afterglow: React 19 and Vite app with Zustand among its technologies"
+      - "skills: Zustand (Frontend Development)"
+    approved: true
+    note: Added 2026-12-30 for Woven by Toyota's Software Engineer, Full Stack (Internship) ("Experience with React hooks, state management, routing, or building reusable component libraries"). Zustand is a React state management library, used in four of his React frontends; no Redux or other state library is claimed.
+
+  - term: Clean Code
+    evidence:
+      - "spiceai: addressed a maintainer's style nit on PR #13508 (no inline closures) by turning the closure into a named associated function; every fix validated with make lint-rust clean and zero warnings"
+      - "chef: reused the idiom already in the codebase (Chef::FileAccessControl::Unix#mode_from_resource, Mixlib::ShellOut#umask=) instead of inventing a new approach; lint and cookstyle --chefstyle clean on PR #16260"
+      - "already approved: Code Quality, Coding Standards; already claimable: Code Review"
+    approved: true
+    note: Added 2026-12-30 for QualityAI's Internship - Software Development Intern, Data CoE, job 62740044 ("Interest in software engineering best practices, including unit testing, code reviews, clean code, and design patterns"). The posting's name for the approved Code Quality and Coding Standards, the readable, lint-clean code that follows a codebase's own conventions in his merged chef/chef and spiceai fixes; no Clean Code training or book study is claimed.
