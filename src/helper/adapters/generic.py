@@ -98,8 +98,12 @@ DISCOVER_JS = r"""
   // a dropdown's hidden twin that only carries its value and required mark for the form: Workable's
   // <input name="CA_2109" required tabindex="-1" aria-hidden="true"> beside its combobox was read as a second, text
   // question named "CA_2109" (Thorlabs, 2026-12-08)
-  const twin = x => x.tagName === 'INPUT' && x.getAttribute('aria-hidden') === 'true' && x.tabIndex === -1
-    && !['radio', 'checkbox', 'file'].includes((x.type || '').toLowerCase());
+  // Pinpoint keeps a phone-sized <select> with the same id beside each React-Select box, hidden on a wide screen, so the
+  // box around both looked like two questions and its "Country" label was never reached (Wolverine, 2027-01-01)
+  const twin = x => (x.tagName === 'INPUT' && x.getAttribute('aria-hidden') === 'true' && x.tabIndex === -1
+      && !['radio', 'checkbox', 'file'].includes((x.type || '').toLowerCase()))
+    || (x.tagName === 'SELECT' && !!x.id && !visible(x)
+        && [...document.querySelectorAll('input[role=combobox]')].some(i => i.id === x.id));
   // a honeypot: a box nobody can see or tab to, which only bots fill in. Breezy's sits in
   // <div aria-hidden="true" style="position:absolute;left:-9999px;opacity:0"> as <input name="hp_7f2b" tabindex="-1">
   // and was read as a question (NationsBenefits, 2026-12-17). A select stays: Select2 hides the real one that way.
@@ -202,7 +206,13 @@ DISCOVER_JS = r"""
     // a radio group's own container first: Rippling hides each input four levels inside its option (2026-11-18)
     const group = members[0].type === 'radio' || members[0].type === 'checkbox'
       ? members[0].closest('[role=radiogroup], [role=group], fieldset') : null;
-    const holds = group && members.every(m => group.contains(m));
+    // ...but not a section's fieldset: Pinpoint puts all its questions in one, so each Yes/No question marked the same
+    // fieldset and only the last was found again (Wolverine, 2027-01-01). One written box beside the choices ("If yes,
+    // please explain") still belongs to the question
+    const others = group ? [...group.querySelectorAll(CONTROLS)].filter(x => !members.includes(x)
+      && !skipType((x.type || '').toLowerCase()) && !twin(x) && !members.some(m => x.contains(m) || m.contains(x))) : [];
+    const holds = group && members.every(m => group.contains(m)) && (!others.length
+      || (others.length === 1 && others[0].matches('textarea, input:not([type]), input[type=text]')));
     let w = holds ? group.parentElement : members[0].parentElement, best = holds ? group : null;
     for (let i = 0; i < depth && w && w !== document.body; i++, w = w.parentElement) {
       const inside = [...w.querySelectorAll(CONTROLS)].filter(x => !skipType((x.type || '').toLowerCase()) && !twin(x));
@@ -230,9 +240,10 @@ DISCOVER_JS = r"""
     }
     for (const el of box.querySelectorAll('legend, label, p, h3, h4, h5, span, div')) {
       if (el.querySelector('input, select, textarea') || members.some(m => m.labels && [...m.labels].some(l => l.contains(el)))) continue;
-      // an option's words or a dropdown's shown value aren't the question ("Full Stack", "Select...": Rippling)
+      // an option's words or a dropdown's shown value aren't the question ("Full Stack", "Select...": Rippling; Pinpoint's
+      // Country box shows "United States", and that answer's name was remembered as Washington, 2027-01-01)
       if (members.some(m => el.contains(m)) || el.closest('[role=radio], [role=checkbox], [role=option], [role=listbox], '
-                                                        + '[role=combobox]')) continue;
+                                                        + '[role=combobox], [class*="__single-value"], [class*="__multi-value"]')) continue;
       const t = text(el);
       if (t && t.length > 1) { labelEl = el; return t; }
     }
@@ -386,7 +397,10 @@ DISCOVER_JS = r"""
                                      || c.hasAttribute('aria-controls')
                                      // React-Select 1 says aria-haspopup="false" until it opens: eGourmet's State box
                                      // read as text, and the typed "WA" was gone when helper left it (2026-12-31)
-                                     || !!c.closest('.Select-control'))) listbox = true;
+                                     || !!c.closest('.Select-control')
+                                     // React-Select 5 says aria-haspopup="true": every dropdown on Pinpoint's form read
+                                     // as text (Wolverine, 2027-01-01)
+                                     || !!c.closest('[class*="select__control"]'))) listbox = true;
     const required = members.some(m => m.required || m.getAttribute('aria-required') === 'true')
       || /\*|\(required\)/i.test(label) || starred(labelEl) || (box !== c && starred(box))
       || (box !== c && [...box.querySelectorAll('input[required]')].some(twin));  // the twin carries the mark
@@ -609,7 +623,11 @@ def employer_brand(company: str, url: str, text: str) -> str:
 def as_spelled(name: str, text: str) -> str:
     """A name taken from the site's address, spelled the way the posting spells it: careers.sap.com is "SAP", not
     "Sap" (2026-11-23). Title case when the posting never writes it."""
-    found = re.findall(rf"(?i)(?<![\w-]){re.escape(name)}(?![\w-])", text or "")
+    # a web or email address is no spelling: accommodations@moodys.com made Moody's "moodys" (2027-01-01)
+    found = re.findall(rf"(?i)(?<![\w@./-]){re.escape(name)}(?![\w-]|\.(?:com|net|org|io|ai|co|jobs|careers)\b)", text or "")
+    if not found and name[-1:].lower() == "s":  # an address has no apostrophe either
+        found = [f.replace("\u2019", "'") for f in
+                 re.findall(rf"(?i)(?<![\w-]){re.escape(name[:-1])}['\u2019]s(?![\w-])", text or "")]
     return max(sorted(set(found)), key=found.count) if found else name.title()
 
 
@@ -737,23 +755,26 @@ def sf_classic_title(url: str, title: str, company: str, text: str) -> tuple[str
     Engineering Intern (Summer 2027) (14912)" is the role with the site's words and the requisition number around it
     (Teleflex and Corbion, 2026-12-19)."""
     param = (parse_qs(urlparse(url).query).get("company") or [""])[0]
-    param = re.sub(r"(?<=[a-z]{3})P\d*$", "", param)  # "freemanP1" is Freeman's production site (2026-12-23)
+    # "freemanP1" is Freeman's production site (2026-12-23), and "MoodysProd" is Moody's (2027-01-01)
+    param = re.sub(r"(?<=[a-z]{3})P(?:rod)?\d*$", "", param)
     # SAP NS2's tenants end in their data center: career-hcm20.ns2cloud.com/career?company=PSEGHCM20 is PSEG, not
     # the host's "Hcm20" (2026-12-26)
     param = re.sub(r"(?i)(?<=[a-z]{3})HCM\d*$", "", param)
     if re.fullmatch(r"[A-Za-z]{3,24}", param) and (not company or re.fullmatch(r"(?i)career\d*|hcm\d*",
                                                                                company.strip())):
-        company = as_spelled(param, text)
-    title = re.sub(r"(?i)^\s*career opportunities\s*:\s*", "", title)
+        company = label_employer(param, text)
+    # the site's own words before the role; Moody's put "Let's begin!" there
+    title = re.sub(r"(?i)^\s*(?:career opportunities\s*:|let['\u2019]s begin\s*!)\s*", "", title)
     title = re.sub(r"\s*\(\d{3,}\)\s*$", "", title)
     return title, company
 
 
 def label_employer(label: str, text: str) -> str:
     """The employer a career site's host names, without the site's own words: careers-crocsinc.jobs.hr.cloud.sap is
-    Crocs, not "Careers Crocsinc" (2026-12-14). A glued "inc" goes when the posting names the bare brand."""
+    Crocs, not "Careers Crocsinc" (2026-12-14). A glued "inc", or BMW's German "ag" ("bmwag", 2027-01-01), goes when the
+    posting names the bare brand."""
     label = re.sub(r"^(?:careers?|jobs)\s+(?=\S{3})|\s+(?:careers?|jobs)$", "", label)
-    bare = re.sub(r"(?<=\w{3})(?:inc|llc|corp)$", "", label)
+    bare = re.sub(r"(?i)(?<=\w{3})(?:inc|llc|corp|ag|gmbh)$", "", label)
     named = lambda n: re.search(rf"(?i)(?<![\w-]){re.escape(n)}(?![\w-])", text or "")  # noqa: E731
     if bare != label and named(bare) and not named(label):
         label = bare
@@ -950,7 +971,10 @@ _ROBOT = (r"are you a (human|robot)|verify you are (a )?human|(you are|you're|i'
 _ROBOT_RE = re.compile(_ROBOT, re.I)
 _UNREADABLE_RE = re.compile(r"access denied|403 forbidden|page not found|\b404\b|no longer (available|accepting|open|supported)|"
                             r"browser (is )?not supported|unsupported browser|"
-                            r"(job|position|posting) (has been |is )?(closed|filled|expired|removed)|"
+                            r"(job|position|posting) (has been |has |is )?(closed|filled|expired|removed)|"
+                            # Amazon's "Sorry, the job you're looking for is not available" over its page of links read
+                            # as an open posting of that title (2027-01-01)
+                            r"(job|position|posting|opportunity) ((you're|you\u2019re|you are) looking for )?is (currently )?not available|"
                             r"(enable|requires) javascript|" + _ROBOT, re.I)
 
 
@@ -1162,11 +1186,14 @@ def scan_page(page: Any) -> Scan:
             delegate = known_link(_sources(page))
             if delegate:
                 return Scan(delegate=delegate, title=title, company=company, description=description)
-            if robot_check(page):
-                scan.robot_check = urlparse(page.url).hostname or page.url
-                return scan
+            # asked before the robot check: SuccessFactors' sign-in can hold its own "Confirm you are not a robot" box,
+            # which a fill leaves to him with the login typed in. The posting itself was read: Moody's and eight BMW
+            # roles got no resume over it (2026-12-23)
             if _applies_elsewhere(page.url):
                 scan.apply_url = page.url
+                return scan
+            if robot_check(page):
+                scan.robot_check = urlparse(page.url).hostname or page.url
                 return scan
             if _embedded_paycor(page, scan):
                 return scan
@@ -1894,7 +1921,7 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
         block = find(a)
         select = block.locator("select")
         try:
-            if block.count() != 1 or select.count() != 1 or select.first.evaluate(
+            if block.count() != 1 or select.count() != 1 or dom.phone_twin(block) is not None or select.first.evaluate(
                     "(s, want) => s.selectedIndex >= 0 && (s.options[s.selectedIndex].text || '').trim() === want",
                     str(result.value).strip()):
                 continue
@@ -1932,7 +1959,11 @@ _GEO_ORDER = {"address_country": 0, "address_state": 1, "address_zip": 2, "addre
 
 _FILLED_JS = r"""
 b => {
-  const els = b.matches('input, textarea, select') ? [b] : [...b.querySelectorAll('input:not([type=hidden]), textarea, select')];
+  // the phone-sized copy of a React-Select box holds "blank" before any pick (Pinpoint's State, 2027-01-01)
+  const copy = e => e.tagName === 'SELECT' && !!e.id && !e.getClientRects().length
+    && [...b.querySelectorAll('input[role=combobox]')].some(i => i.id === e.id);
+  const els = (b.matches('input, textarea, select') ? [b] : [...b.querySelectorAll('input:not([type=hidden]), textarea, select')])
+    .filter(e => !copy(e));
   const has = e => (e.type === 'radio' || e.type === 'checkbox') ? e.checked
     : e.type === 'file' ? !!(e.files && e.files.length)
     : e.tagName === 'SELECT' ? e.selectedIndex > 0 || (e.value || '').trim() !== ''
@@ -1944,6 +1975,10 @@ b => {
   // a multi-select shows its picks in its own label, never in its hidden input (Disney's PrimeVue box, 2026-12-22)
   const multi = b.querySelector('.p-multiselect-label');
   if (multi && !multi.matches('.p-placeholder, .p-multiselect-label-empty') && (multi.innerText || '').trim()) return true;
+  // React-Select 5 keeps its search box empty and shows the pick beside it
+  const control = b.closest('[class*="select__control"]') || b.querySelector('[class*="select__control"]');
+  const pick = control && control.querySelector('[class*="__single-value"], [class*="__multi-value"]');
+  if (pick && (pick.innerText || '').trim()) return true;
   const combo = b.getAttribute('role') === 'combobox' ? b : b.querySelector('[role=combobox]');
   const shown = combo && !combo.matches('input') ? (combo.innerText || '').trim() : '';
   return !!shown && !/^(select|choose|--|search)/i.test(shown);
@@ -1986,8 +2021,8 @@ def _shown_value(block: Any) -> str:
     """What a place box shows now: its text box's value, or a dropdown's chosen option."""
     try:
         box = block.locator("input:not([type=hidden]):not([type=checkbox]):not([type=radio])")
-        if box.count():
-            return (box.first.input_value() or "").strip()
+        if box.count():  # a React-Select box shows its pick beside the empty search box
+            return (box.first.evaluate(dom._SHOWN_JS) or "").strip()
         pick = block.locator("select")
         if pick.count():
             return (pick.first.evaluate("s => s.selectedIndex > 0 ? s.options[s.selectedIndex].text : ''") or "").strip()

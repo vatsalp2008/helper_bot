@@ -134,7 +134,7 @@ def match_option(value: str, options: list[str], aliases: tuple[str, ...] | list
 
 # (key, pattern, confidence that the label means this). First match wins, so order matters.
 # a label naming one part of an address ("Permanent Address City") asks for that part, not the whole address
-_ADDRESS_PART = r"(?!\s*(line\b|\d|country\b|state\b|province\b|city\b|town\b|county\b|zip\b|postal\b))"
+_ADDRESS_PART = r"(?!\s*(line\b|\d|country\b|state\b|province\b|city\b|town\b|county\b|zip(?:code)?\b|postal\b))"
 # a choice in a list of places that isn't a place: a refusal ("Not willing to relocate", "None of these") or a write-in
 _NOT_A_PLACE = re.compile(r"(?i)^\W*(no|none|n/?a|other)\b|\bnot (willing|open|interested|able)\b|\bunwilling\b"
                           r"|\bunable\b|\bprefer not\b|\b(do|would|will) not\b|\b(don|won)'?t\b")
@@ -163,6 +163,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("terms_consent", r"\bhereby (declare|certify)\b.{0,80}\binformation\b.{0,80}\b(true|accurate|correct)\b", 0.9),
     # "I agree to isolved Talent Acquisition's Privacy Policy." (BE&K's ApplicantPro, 2026-12-23): no "the"
     ("terms_consent", r"^\W*I\s+agree\s+to\s+[^.]{0,60}\b(privacy (policy|notice|statement)|terms of (use|service))\W*$", 0.9),
+    # "(Required) Allow us to process your personal information." (Pinpoint's consent box: Wolverine, 2027-01-01)
+    ("terms_consent", r"\b(allow|permit|authori[sz]e)\b.{0,40}\bto (process|store|use|hold)\b.{0,40}\bpersonal (information|"
+                      r"data|details)\b", 0.9),
     # "Do you agree to these terms?" (SPX's SuccessFactors acknowledgment, 2026-12-26)
     ("terms_consent", r"\b(read and accept|accept the|acknowledge (the|that)|agree to (the|these|this|our))\b.{0,100}\b(privacy|terms|notice|"
                       r"policy|conditions)\b|\b(privacy|data protection) (notice|policy)\b.{0,60}\b(accept|acknowledge|"
@@ -698,7 +701,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("eeo_other", r"\bpronoun|\bsexual orientations?\b|\blgbt|\btransgender\b", 0.95),
     ("work_location", r"\bwhich (\w+ )?(office|hub|location|city)\b|\b(prefer|preference)\w*\b.*\b(location|office|hub|site"
                       r"|city)\b|\bwork (location|arrangement)\b", 0.95),
-    ("address_zip", r"\bzip\b|\bpostal\b", 0.9),
+    # "Zipcode" in one word came to Claude (Wolverine on Pinpoint, 2027-01-01)
+    ("address_zip", r"\bzip(?:code)?\b|\bpostal\b|\bpostcode\b", 0.9),
     # "Permanent Address Line 1/Line 2/City/Country/State" are its parts (Armstrong on SuccessFactors, 2026-12-07: all
     # five got the whole address)
     ("address_full", r"\b(mailing|home|current|full|permanent|residential|physical) address\b" + _ADDRESS_PART, 0.9),
@@ -1237,6 +1241,9 @@ def salary_answer(q: FormQuestion, pay: Pay) -> str:
     return str(value)  # digits only: number boxes (iCIMS: "only the digits 0 to 9") reject "$36 per hour"
 
 
+# a pay question that wants the base and the bonus named separately
+_BASE_AND_BONUS_RE = re.compile(r"(?i)\bbreak\s*(?:it\s+)?down\b.{0,60}\bbonus|\bbase\b[^.?!]{0,60}\b(?:and|&|\+|plus)\b"
+                                r"[^.?!]{0,40}\bbonus\w*\s+(?:\w+\s+)?(?:expectations?|requirements?)")
 _OPTION_MONEY = r"\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*([kK])?"
 
 
@@ -1310,6 +1317,31 @@ def _grad_candidates(grad: str) -> tuple[str, ...]:
             # "Winter '27" for December 2027, "Spring '27" for May 2027 (Direct Supply, 2026-11-16)
             *((f"Winter '{my.year % 100:02d}",) if my.month == 12 else ()), f"{season} '{my.year % 100:02d}",
             season)  # a term without the year: "Spring (April - June)"
+
+
+# a date asked in three boxes, each named "<question> - Day" (or ": Day"): Pinpoint's graduation date (Wolverine,
+# 2027-01-01) got "5", May's number, in its Day box
+_DATE_PART_RE = re.compile(r"(?i)\s(?:[-\u2013\u2014]\s*)(month|day|year)\s*$|:\s*(month|day|year)\s*$")
+
+_WRITTEN_DATE_RE = re.compile(r"\b([A-Za-z]{3,9})\.?\s+(?:(\d{1,2})(?:st|nd|rd|th)?,?\s+)?(\d{4})\b")
+
+
+def _date_part(q: FormQuestion, value: Value) -> Value:
+    """The part of a date that one box of a split date asks for: "May 2027" is May, 1 and 2027 (a month stands for its
+    first day, as in a full date box), "May 17, 2027" is May, 17 and 2027. Any other question keeps the whole date."""
+    asked = _DATE_PART_RE.search(q.label or "")
+    when = _WRITTEN_DATE_RE.search(value.text or "") if asked else None
+    month_year = parse_month_year(f"{when.group(1)} {when.group(3)}") if when else None
+    if not asked or not when or not month_year:
+        return value
+    part, month = (asked.group(1) or asked.group(2)).lower(), month_year.month
+    if part == "year":
+        return Value(str(month_year.year), value.source)
+    if part == "month":
+        name = _MONTH_NAMES[month - 1]
+        return Value(name, value.source, candidates=(name, name[:3], f"{month:02d}", str(month)))
+    day = int(when.group(2) or 1)
+    return Value(str(day), value.source, candidates=(str(day), f"{day:02d}"))
 
 
 # a written graduation question that asks where he is and what he studies too: "What is your current academic year,
@@ -1936,6 +1968,13 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                 pick = money_option(float(amount), q.options)
                 if pick:
                     return Value(pick, "the posting's pay, midpoint rounded, in its range (Vatsal, 2026-11-14)")
+            if (q.type in ("text", "textarea") and not (q.field_name or "").startswith("workday:")
+                    and _BASE_AND_BONUS_RE.search(q.label) and t2.salary_expectation.value):
+                # "What is your total compensation expectation? Please break down base and discretionary bonus
+                # expectations" got a bare 100000 (Wolverine, 2027-01-01): the posting's pay is the base, and the bonus
+                # gets his no-pay-named answer
+                return Value(f"Base salary: ${int(amount):,}. Bonus: {t2.salary_expectation.value.strip().lower()}.",
+                             "the posting's pay, midpoint rounded (Vatsal, 2026-11-14), and his salary_expectation")
             return Value(amount, "the posting's pay, midpoint rounded (Vatsal, 2026-11-14)")
         if q.options and t2.salary_number.value and not any(
                 re.search(r"(?i)negotiable|\bopen\b|flexible|prefer not|discuss", o) for o in q.options):
@@ -2267,6 +2306,10 @@ def _approved_answer(q: FormQuestion, approved: AnswersFile) -> Optional[str]:
     return None
 
 
+_ASKS_FOR_WORDS_RE = re.compile(r"(?i)^\W*(?:\(\w+\)\W*)?(?:why|how (?:do|does|did|would|will|have|has|are|can|could)|what|describe"
+                                r"|explain|tell us|(?:please )?(?:share|describe|explain|tell))\b")
+
+
 def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPlan:
     cfg = ctx.cfg
     answers = []
@@ -2331,6 +2374,15 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
                 answers.append(PlannedAnswer(**base, kind=kind, note="no profile value matches this question"))
                 continue
         value = value_for(key, q, ctx)
+        if not q.options and q.type in ("text", "textarea") and _ASKS_FOR_WORDS_RE.search(q.label) and \
+                (value.text or "").strip().lower().rstrip(".") == "yes":
+            # "Why are you willing to relocate to Chicago? Please share what interests you..." got the relocation rule's
+            # "Yes" (Wolverine, 2027-01-01): it wants a written answer
+            answers.append(PlannedAnswer(**base, note="asks for a written answer, not a yes", kind="free_text"
+                                         if q.type == "textarea" and q.required else "unknown" if q.required else "skip"))
+            continue
+        if key in ("graduation_date", "start_date", "full_time_start"):
+            value = _date_part(q, value)
         planned = _decide(q, value, label_conf, cfg, key)
         answers.append(PlannedAnswer(**base, **planned))
     _autofill_uploads(answers)
@@ -2412,6 +2464,14 @@ CHOICE_TYPES = ("select", "radio", "multi_select", "yesno", "boolean", "prompt")
 NEVER_REMEMBERED = ("gpa", "resume", "cover_letter", "transcript", "file",
                     # the posting's job type decides these: "90 days" of notice was a full-time role's answer (Fiery)
                     "applying_for", "notice_period")
+# these follow the run and today's date: "4-6 Months" until he can start was saved on January 1, right for a few weeks
+# (Wolverine, 2027-01-01). A plain yes or no ("Are you seeking full-time employment upon graduation?") stays true
+_DATED_KEYS = ("start_date", "full_time_start", "graduation_date")
+
+
+def never_remembered(key: Optional[str], answer: str) -> bool:
+    """Whether a choice answer is worked out anew on every form, never saved for later ones or reused from them."""
+    return key in NEVER_REMEMBERED or (key in _DATED_KEYS and not re.fullmatch(r"(?i)\W*(yes|no)\W*", answer or ""))
 
 
 def _apply_remembered(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
@@ -2422,7 +2482,7 @@ def _apply_remembered(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
         if a.type not in CHOICE_TYPES or a.kind not in ("unknown", "confirm", "skip") or (a.key in NEVER_REMEMBERED):
             continue
         stored = _approved_answer(FormQuestion(label=a.label, field_name=a.field, type=a.type), ctx.approved)
-        if not stored:
+        if not stored or never_remembered(a.key, stored):
             continue
         if a.options and a.type == "multi_select":
             # each remembered choice on its own: "Spark; Flink; Kafka; PyTorch; SQL at scale" came back as "Spark"
@@ -2442,8 +2502,10 @@ def _apply_remembered(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
 
 def label_pattern(label: str) -> str:
     """A pattern that matches this question again, on any posting."""
-    words = re.findall(r"[A-Za-z0-9']+", label.replace("\u2019", "'"))
-    return r"^\W*" + r"\W+".join(re.escape(w).replace("'", "['\u2019]") for w in words) + r"\W*$"
+    words = re.findall(r"C\+\+|\b[CF]#|[A-Za-z0-9']+", label.replace("\u2019", "'"))
+    # "your experience working with C++?" is another question than C# or C (Wolverine, 2027-01-01)
+    plain_c = lambda w: r"(?![+#])" if w == "C" else ""  # noqa: E731
+    return r"^\W*" + r"\W+".join(re.escape(w).replace("'", "['\u2019]") + plain_c(w) for w in words) + r"\W*$"
 
 
 def _with_school_status(q: FormQuestion, ctx: AnswerContext, gpa: str) -> str:

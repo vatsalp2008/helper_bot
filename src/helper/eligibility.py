@@ -302,6 +302,20 @@ _VISA_INCLUDED_RE = re.compile(rf"(?i)\b(?:authori[sz]ed|eligible|permitted) to 
 # considered" (Keysight, 2026-12-09)
 _GRAD_EXCLUDED_RE = re.compile(r"(?i)\b(?:will not|won't|would not|cannot|can't|are not|aren't|is not|isn't)\s+(?:be\s+)?"
                                r"(?:considered|eligible|accepted)\b|\bineligible\b")
+# who should take another posting, not who may take this one: "Graduating in December 2026 instead? Please apply to our
+# ... (December 2026 Graduates) posting rather than this one" on Wolverine's posting for Spring 2027 graduates (2027-01-01)
+_OTHER_POSTING_RE = re.compile(r"(?i)\binstead\s*\?|\brather than (?:to )?this (?:one|posting|role|position|job)\b"
+                               r"|\bapply (?:to|for) (?:our|the) [^\n]{0,140}\b(?:posting|role|position|job|requisition)s?\b"
+                               r"[^\n]{0,20}\binstead\b")
+# the role's own start, never a graduation: "graduating in Spring 2027 (April to June), with an anticipated start date in
+# Summer 2027" read as June 2027 alone (Wolverine, 2027-01-01)
+_ROLE_START_RE = re.compile(rf"(?i)\bstart(?:ing)?\s+dates?\s*(?:of|is|in|on|by|:)?\s*(?:early |mid[- ]|late )?{_WHEN}"
+                            rf"|\b(?:start|begin)(?:ing|ning)?(?:\s+(?:full[- ]time|work(?:ing)?|employment))*\s+(?:in|on)\s+"
+                            rf"(?:early |mid[- ]|late )?{_WHEN}")
+# the school year he'd be in, never a graduation: "entering your senior year in Fall 2027 (expected graduation in 2028)"
+# read as Sep 2027 to Dec 2028, so a December 2027 graduate fit a posting for 2028 graduates (Ralliant, 2027-01-01)
+_SCHOOL_YEAR_RE = re.compile(rf"(?i)\b(?:enter|start|begin(?:n)?|return)(?:ing|s)?\s+(?:(?:to|for)\s+)?(?:(?:your|their|his|her|the|an?)"
+                             rf"\s+)?(?:\w+\s+){{0,2}}year\b[^.;,()\n]{{0,40}}?\b(?:in|by|during)\s+(?:the\s+)?{_WHEN}")
 _CPT_OPT_RE = re.compile(rf"\b{_CPT_OPT}\b|(?i:\b(?:curricular|optional) practical training\b)")
 # CPT is also healthcare's code set, Current Procedural Terminology: "Familiarity with HL7, FHIR, ICD-10, or CPT is a
 # plus." (NationsBenefits, 2026-12-17) read as an unclear CPT/OPT mention, and its warning would hold auto-submit
@@ -365,6 +379,8 @@ _US_PERSON_RE = re.compile(
     r"|\bU\.?S\.? citizen(?:ship)? or (?:lawful )?permanent resident(?:cy| status)?\b[^.\n]{0,20}?\b(?:is |are )?"
     r"required\b"
     r"|^(?:are|be|must be) an? U\.?S\.? citizen or (?:a )?(?:lawful )?permanent resident\b"
+    # a line of its own under the posting's place: "U.S. Citizen or Permanent Resident" (Ralliant, 2027-01-01)
+    r"|^U\.?S\.? citizens? or (?:lawful |U\.?S\.? )?permanent residents?(?:\s*\([^)]*\))?(?:\s+only)?\s*\.?$"
     # "employment ... is contingent upon the candidate's ability to access all applicable export-controlled information
     # without additional export licensing being required" (Planet, 2026-12-17): only a U.S. person needs no license, so
     # it was only an export-control warning and four Planet internships were listed as eligible
@@ -678,7 +694,10 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
     # graduation" (Teleflex, 2026-12-19): an offer after graduation says nothing about when the degree ends, and the
     # internship's own dates were read as a graduation window (May 2027 instead of December 2027)
     after_graduation = re.compile(r"(?i)\b(?:upon|after|following|post-?|at)\s+(?:your\s+)?graduation\b")
-    for s in sentences:
+    for sentence in sentences:
+        if _OTHER_POSTING_RE.search(sentence):
+            continue
+        s = _SCHOOL_YEAR_RE.sub(" ", _ROLE_START_RE.sub(" ", sentence))
         if not grad.search(after_graduation.sub(" ", s)):
             continue
         found = False
@@ -838,7 +857,7 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
                 if high:
                     upper = min(upper, high) if upper else high
         if found:
-            evidence.append(_quote(s))
+            evidence.append(_quote(sentence))
     return lower, upper, evidence
 
 
@@ -1379,6 +1398,13 @@ def _choose_grad_date(cfg: Config, sentences: list[str], employment: Employment,
     flags: list[Flag] = []
 
     lower, upper, evidence = _grad_window(sentences, today)
+    if lower and upper and lower > upper:
+        # sentences whose dates can't all hold say nothing helper can read, so they never rule him out: four postings
+        # were skipped over "graduation between Jan 2028 to Dec 2027" and the like (2027-01-01)
+        flags.append(Flag(id="grad_window_unclear", level="warning", message="Its graduation dates contradict each other "
+                          f"as helper reads them ({_fmt(lower)} to {_fmt(upper)}); check them in the posting.",
+                          evidence=evidence))
+        lower = upper = None
     if lower or upper:
         fits = [d for d in allowed if (not lower or (options[d].year, options[d].month) >= lower)  # type: ignore[union-attr]
                 and (not upper or (options[d].year, options[d].month) <= upper)]  # type: ignore[union-attr]

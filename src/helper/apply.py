@@ -1541,8 +1541,22 @@ _GENERIC_LABEL_RE = re.compile(r"(?i)^\W*(make (a |your )?selection( here)?|(ple
                                r"|^\s*[A-Za-z]*[_\d][\w.:-]*\s*$")
 
 
+# a list named by its section or the value it shows, not by a question: Spectrum Brands' state list was headed "United
+# States", so "United States" = Washington was saved and almost went into Pinpoint's Country box (Wolverine, 2027-01-01)
+def _names_only_a_country(label: str) -> bool:
+    from .answers import _OTHER_COUNTRIES
+
+    words = " ".join(re.findall(r"[a-z]+", label.lower()))
+    return bool(re.fullmatch(r"(the )?(united states( of america)?|u ?s( ?a)?)", words)) or words in _OTHER_COUNTRIES
+
+
 _PLACE_BOUND_RE = re.compile(r"(?i)\bcommutable\b|\bwithin\s+(a\s+)?\d+\s*(-|\s)?miles?\b|\b(do|does) you (currently )?live "
                              r"(in|near|within|around)\b|\b(local|nearby) to\b")
+
+
+# an answer true for one city: "I do not live in Chicago but am willing to relocate" (Wolverine, 2027-01-01) would also
+# fit the next form's "I do not live in <its city> but..."
+_PLACE_ANSWER_RE = re.compile(r"(?i)\b(live|living|reside|located|based)\s+(in|near|within|outside)\b")
 
 
 _ONE_ROW_RE = re.compile(r"(?i)^\W*(school|college|university|education|degree|employer|job|employment|work experience)"
@@ -1564,20 +1578,23 @@ def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
     is answered the same way on later postings (Vatsal, 2026-11-15). Returns how many were added or changed."""
     import yaml
 
-    from .answers import CHOICE_TYPES, NEVER_REMEMBERED, label_pattern
+    from .answers import CHOICE_TYPES, label_pattern, never_remembered
     from .models import ApprovedAnswer
 
     path = paths.answers
     current = AnswersFile.model_validate(load_yaml(path) or {}) if path.is_file() else AnswersFile()
     changed = 0
     for a in answers:
-        if a.type not in CHOICE_TYPES or not a.value or a.key in NEVER_REMEMBERED or _GENERIC_LABEL_RE.search(a.label):
+        if a.type not in CHOICE_TYPES or not a.value or never_remembered(a.key, a.value) or \
+                _GENERIC_LABEL_RE.search(a.label):
+            continue
+        if _names_only_a_country(a.label):
             continue
         if _ONE_ROW_RE.search(a.label) or _row_title(a):
             # one school's or job's box: NYPA's "School - Did you graduate?" No is true of his master's, not of the
             # Bachelor's a later form's row may ask about (2026-12-26)
             continue
-        if _PLACE_BOUND_RE.search(a.label):
+        if _PLACE_BOUND_RE.search(a.label) or _PLACE_ANSWER_RE.search(a.value):
             # "Do you live within a commutable distance (50 miles or less) from the required location?" is true for one
             # posting's office, not the next: a "No" saved from Tactile's Minneapolis form would answer a Seattle one
             # (2026-12-23)

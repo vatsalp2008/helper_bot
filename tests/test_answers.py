@@ -492,6 +492,9 @@ def test_choice_answers_are_remembered_for_later_postings(repo: Path) -> None:
         group = PlannedAnswer(field=field, label="Yes", type="radio", required=True, kind="auto", value=value,
                               options=["Yes", "No"])
         assert remember(paths, [group]) == 0  # a radio group read by its own first choice
+    headed = PlannedAnswer(field="st", label="United States", type="select", required=True, kind="auto",
+                           value="Washington", options=["Oregon", "Washington"])
+    assert remember(paths, [headed]) == 0  # a state list headed by its country (Spectrum Brands, found 2027-01-01)
     essay = PlannedAnswer(field="q2", label="Why us?", type="textarea", required=True, kind="auto", value="Because.")
     assert remember(paths, [essay]) == 0  # written answers are saved only when Vatsal asks
     approved = AnswersFile.model_validate(load_yaml(paths.answers))
@@ -2647,6 +2650,85 @@ def test_a_birth_date_question_gets_the_profiles_birth_date_or_its_part() -> Non
     # no birth date in the profile: his to answer
     blank = one(q("Date of Birth", "date"))
     assert blank.key == "birth_date" and blank.kind == "unknown"
+
+
+def test_a_date_asked_in_three_boxes_gets_each_part() -> None:
+    # Wolverine's Pinpoint form, 2027-01-01: the Day box of a May 2027 graduation got "5", May's number
+    asked = "Please indicate your most recent or expected graduation year/date (for your bachelor's or master's). - "
+    days, years = ["Day", *map(str, range(1, 32))], ["Year", *map(str, range(2049, 1970, -1))]
+    months = ["Month", "January", "February", "March", "April", "May", "June", "July", "August", "September",
+              "October", "November", "December"]
+    parts = [one(q(asked + part, "select", options)) for part, options in
+             (("Day", days), ("Month", months), ("Year", years))]
+    assert [(a.key, a.kind, a.value) for a in parts] == [("graduation_date", "auto", "1"),
+                                                         ("graduation_date", "auto", "May"),
+                                                         ("graduation_date", "auto", "2027")]
+    assert one(q("Expected graduation date")).value == "May 2027"  # one box: the whole date
+    start = [one(q("When can you start? - " + part)).value for part in ("Month", "Day", "Year")]
+    whole = one(q("When can you start?")).value
+    assert start == [whole.split()[0], whole.split()[1].rstrip(","), whole.split()[2]]
+
+
+def test_a_box_that_allows_processing_his_data_is_ticked() -> None:  # Wolverine on Pinpoint, 2027-01-01
+    box = one(q("(Required) Allow us to process your personal information.", "boolean",
+                ["(Required) Allow us to process your personal information. *"]))
+    assert (box.key, box.kind, box.value) == ("terms_consent", "auto", "Yes")
+
+
+def test_a_why_question_never_gets_a_bare_yes() -> None:
+    # Wolverine's follow-up, 2027-01-01: the relocation rule's "Yes" went into "Why are you willing to relocate...?"
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier1.willing_to_relocate = "Yes"
+    why = one(q("Why are you willing to relocate to Chicago? Please share what interests you about our office.",
+                "textarea"), profile=profile)
+    assert (why.kind, why.value) == ("free_text", None)
+    assert one(q("Are you willing to relocate to Chicago?", "radio", ["Yes", "No"]), profile=profile).value == "Yes"
+
+
+def test_dated_and_one_city_answers_are_never_remembered(repo: Path) -> None:  # Wolverine, 2027-01-01
+    from helper.answers import PlannedAnswer
+    from helper.apply import remember
+    from helper.config import Paths, load_yaml
+
+    paths = Paths(repo)
+
+    def pick(label: str, value: str, key: Optional[str] = None, options: Optional[list[str]] = None) -> PlannedAnswer:
+        return PlannedAnswer(field="f", label=label, type="select", required=True, kind="auto", value=value, key=key,
+                             options=options or [value, "Another choice"])
+
+    assert remember(paths, [pick("How soon would you be able to start?", "4-6 Months", "start_date")]) == 0
+    assert remember(paths, [pick("When do you graduate?", "May - Aug 2027", "graduation_date")]) == 0
+    assert remember(paths, [pick("Are you seeking full-time employment upon graduation?", "Yes", "graduation_date")]) == 1
+    assert remember(paths, [pick("Which best describes your current living situation?",
+                                 "I do not live in Chicago but am willing to relocate")]) == 0
+    # a dated answer saved before this is no longer reused
+    saved = AnswersFile(answers=[ApprovedAnswer(id="old", question_patterns=[r"^How soon can you start"],
+                                                answer="4-6 Months", approved_on="2027-01-01")])
+    soon = one(q("How soon can you start?", "select", ["Immediately", "1-3 Months", "4-6 Months"]), approved=saved,
+               employment="full_time")
+    assert soon.key == "start_date" and soon.value is None
+    # an answer about C++ isn't reused for C#
+    assert remember(paths, [pick("How much experience do you have with C++?", "Coursework")]) == 1
+    approved = AnswersFile.model_validate(load_yaml(paths.answers))
+    asked = lambda tool: one(q(f"How much experience do you have with {tool}?", "select",  # noqa: E731
+                               ["None", "Coursework", "Work"]), approved=approved).value
+    assert (asked("C++"), asked("C#")) == ("Coursework", None)
+
+
+def test_zipcode_in_one_word_is_his_zip() -> None:  # Wolverine on Pinpoint, 2027-01-01
+    assert all(key_for(q(label))[0] == "address_zip" for label in ("Zipcode", "ZIP Code", "Home Address Zipcode"))
+
+
+def test_a_pay_question_that_wants_base_and_bonus_gets_both() -> None:  # Wolverine, 2027-01-01: a bare 100000
+    job = FIGMA.model_copy(update={"description_text": "The base compensation range for this role is approximately "
+                                   "$80,000-$120,000, plus an annual discretionary bonus."})
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier2.salary_from_posting = True
+    asked = ("What is your total compensation expectation? Please break down base and discretionary bonus expectations "
+             "if applicable.")
+    assert one(q(asked), job=job, profile=profile).value == "Base salary: $100,000. Bonus: negotiable."
+    assert one(q("What are your salary expectations?"), job=job, profile=profile).value == "100000"
+    assert one(q(asked, "number"), job=job, profile=profile).value == "100000"  # a number box takes the number alone
 
 
 def test_a_search_list_that_shows_no_results_until_typed_takes_an_answer() -> None:

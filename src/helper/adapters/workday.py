@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from html import unescape
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -171,7 +172,8 @@ _TENANT_BRANDS = {"ghr": "Bank of America", "globalhr": "RTX", "ngc": "Northrop 
 
 def _posting_text(data: dict[str, Any]) -> str:
     raw = (data.get("jobPostingInfo") or {}).get("jobDescription") or ""
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw))
+    # decoded, or "Accenture&#39;s Analyst Development Programs" names the company "Accenture&" (2026-12-31)
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", raw)))
 
 
 def _brand_in_text(text: str, tenant: str, legal_name: str) -> str:
@@ -214,8 +216,9 @@ def company_name(data: dict[str, Any], ref: WorkdayRef) -> str:
     name = re.sub(r"(?i)^company\s+\d+\s*[-_:]\s*", "", name)  # "Company 19 - John Hancock..." (2026-11-17)
     name = re.sub(r"^USA\s+(?=\S+\s+\S)", "", name)  # a country code in front: "USA Thornton Tomasetti, Inc." (2026-11-30)
     name = _strip_code_word(name)  # "GAIC Great American...", "LAB Labcorp...", "C01 Carrier", "LS3002 GE Vernova"
-    # "LexisNexis Risk Solutions Inc. Company" (2026-11-30): "Company" after a legal suffix is part of the entity name
-    name = re.sub(r"(?i)[,\s]+(?:Inc|LLC|Corp)\.?\s+Company$", "", name)
+    # "LexisNexis Risk Solutions Inc. Company" (2026-11-30), "1000 Accenture LLP Company" (2026-12-31): "Company" after a
+    # legal suffix is part of the entity name
+    name = re.sub(r"(?i)[,\s]+(?:Inc|LLC|LLP|Corp)\.?\s+Company$", "", name)
     for _ in range(3):
         # "Piper Sandler & Co." loses "& Co." whole, never leaving "Piper Sandler &" (2026-12-02)
         name = re.sub(r"[,\s]+(?:&\s*)?(Inc|LLC|L\.L\.C|Ltd|Limited Partnership|Limited|Corp|Corporation|Co|N\.V|B\.V|GmbH|plc|S\.A|AG"

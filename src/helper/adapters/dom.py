@@ -404,7 +404,17 @@ def _choose_from_menu(root: Any, block: Any, wanted: str) -> tuple[bool, Optiona
 _COMBOBOX = "[role=combobox]"
 # a dropdown's choices: options, or the cells of the grid Oracle's cx-select opens (Vertiv, 2026-11-19)
 # Select2 4.0.x lists its results as role=treeitem (IBM's Avature school country, 2026-12-26: nothing was found to pick)
-_OPTIONS = "[role=option]:visible, [role=gridcell]:visible, [role=treeitem]:visible"
+# React-Select 5's choices have no role at all, only ids such as react-select-2-option-0 (Pinpoint's forms: Wolverine,
+# 2027-01-01)
+_CHOICE_KINDS = ("[role=option]", "[role=gridcell]", "[role=treeitem]", "[id^=react-select-][id*=-option-]")
+
+
+def _choices_in(scope: str = "") -> str:
+    """The selector for a dropdown's visible choices, anywhere on the page or inside its own list."""
+    return ", ".join(f"{scope} {kind}:visible".strip() for kind in _CHOICE_KINDS)
+
+
+_OPTIONS = _choices_in()
 # a multi-select's box keeps its hidden input empty and shows the picks in its own label: PrimeVue's MultiSelect
 # (Disney's "Which of these potential reasons...", 2026-12-18 and 2026-12-22: "still shows nothing after picking")
 _SHOWN_JS = r"""e => {
@@ -420,9 +430,10 @@ _SHOWN_JS = r"""e => {
   const label = multi && multi.querySelector('.p-multiselect-label');
   if (label && !label.matches('.p-placeholder, .p-multiselect-label-empty'))
     return (label.innerText || '').replace(/\s+/g, ' ').trim();
-  // React-Select 1 shows the pick beside its search box, which stays empty (eGourmet's PrismHR form, 2026-12-31)
-  const react = own ? null : e.closest('.Select-control');
-  const shown = react && react.querySelector('.Select-value-label, .Select-value');
+  // React-Select shows the pick beside its search box, which stays empty: version 1 (eGourmet's PrismHR form,
+  // 2026-12-31) and version 5 (Pinpoint's forms: Wolverine, 2027-01-01)
+  const react = own ? null : e.closest('.Select-control, [class*="select__control"]');
+  const shown = react && react.querySelector('.Select-value-label, .Select-value, [class*="__single-value"]');
   if (shown) return (shown.innerText || '').replace(/\s+/g, ' ').trim();
   return own;
 }"""
@@ -466,7 +477,7 @@ def _open_options(root: Any, combo: Any, timeout_ms: int) -> tuple[Any, list[str
         # moment after Escape, and every dropdown after the first Yes/No question read "Yes, No" (Boston
         # Scientific, 2026-12-08)
         mine = f"[id={json.dumps(ref, ensure_ascii=False)}]"
-        own = root.locator(f"{mine} [role=option]:visible, {mine} [role=gridcell]:visible, {mine} [role=treeitem]:visible")
+        own = root.locator(_choices_in(mine))
         try:
             own.first.wait_for(state="visible", timeout=timeout_ms)
             items = own
@@ -565,8 +576,7 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
             ref = combo.get_attribute("aria-controls") or combo.get_attribute("aria-owns")
             if ref and root.locator(f"[id={json.dumps(ref, ensure_ascii=False)}]").count():
                 own = f"[id={json.dumps(ref, ensure_ascii=False)}]"
-                items = root.locator(f"{own} [role=option]:visible, {own} [role=gridcell]:visible, "
-                                     f"{own} [role=treeitem]:visible")
+                items = root.locator(_choices_in(own))
             texts = [" ".join(t.split()) for t in items.all_inner_texts()]
         except Exception:
             break
@@ -583,8 +593,7 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
         # 2026-12-22). Its own list is read again until the answer shows, or it has changed and settled.
         ref = combo.get_attribute("aria-controls") or combo.get_attribute("aria-owns")
         own = f"[id={json.dumps(ref, ensure_ascii=False)}]" if ref else ""
-        items = root.locator(f"{own} [role=option]:visible, {own} [role=gridcell]:visible, {own} [role=treeitem]:visible"
-                             if own and root.locator(own).count() else _OPTIONS)
+        items = root.locator(_choices_in(own) if own and root.locator(own).count() else _OPTIONS)
         texts, last, steady, deadline = [], None, 0, time.time() + 5
         hard_stop = time.time() + 15
         while True:
@@ -649,7 +658,7 @@ def _choose_from_listbox(root: Any, combo: Any, wanted: str) -> tuple[bool, Opti
             combo.fill("")
             combo.type(label[:30], delay=30)
             ref = combo.get_attribute("aria-controls")
-            narrowed = root.locator(f"[id={json.dumps(ref, ensure_ascii=False)}] [role=option]:visible" if ref else _OPTIONS)
+            narrowed = root.locator(_choices_in(f"[id={json.dumps(ref, ensure_ascii=False)}]") if ref else _OPTIONS)
             narrowed.first.wait_for(state="visible", timeout=4000)
             again = _pick(label, [" ".join(t.split()) for t in narrowed.all_inner_texts()])
             if again is not None:
@@ -875,6 +884,16 @@ def _fill_address_search(root: Any, field: Any, a: Any) -> tuple[bool, Optional[
     return False, a.value, " / ".join(seen)
 
 
+def phone_twin(block: Any) -> Optional[Any]:
+    """The visible search box of a dropdown whose native <select> is only its hidden phone-sized copy: Pinpoint gives
+    both the same id, and picking in the hidden one timed out (Wolverine, 2027-01-01). None for any other dropdown."""
+    select, combo = block.locator("select"), _inside(block, _COMBOBOX)
+    if not select.count() or not combo.count() or select.first.is_visible():
+        return None
+    own = select.first.get_attribute("id")
+    return combo if own and own == combo.first.get_attribute("id") else None
+
+
 def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
               date_text: Callable[[str], str]) -> tuple[bool, Optional[str], str]:
     if a.type == "file":
@@ -899,6 +918,8 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         if box.count() and _is_search_box(box):
             return _fill_address_search(root, box, a)
     if a.type == "select":
+        if (twin := phone_twin(block)) is not None:
+            return _choose_from_listbox(root, twin, a.value)
         select = _inside(block, "select")
         if not select.count():
             combo = _inside(block, _COMBOBOX)

@@ -132,6 +132,7 @@ def test_hyphen_host_reads_the_underscore_tenant() -> None:  # 2026-11-30: Salli
     ("NADQ Nasdaq, Inc.", "Nasdaq"),  # the code abbreviates the next word (2026-11-24)
     ("5674085 Merrill Lynch, Pierce, Fenner & Smith", "Merrill Lynch, Pierce, Fenner & Smith"),  # a 7-digit code
     ("LexisNexis Risk Solutions Inc. Company", "LexisNexis Risk Solutions"),  # 2026-11-30
+    ("1000 Accenture LLP Company", "Accenture"),  # 2026-12-31
     ("Fifth Third Bank, National Association", "Fifth Third Bank"), ("Ford Motor Company", "Ford Motor Company"),
     ("USA Thornton Tomasetti, Inc.", "Thornton Tomasetti"), ("USA Truck", "USA Truck"),  # 2026-11-30
     ("06F Federal Reserve Bank of Atlanta", "Federal Reserve Bank of Atlanta"),  # a code with a letter (2026-12-01)
@@ -153,6 +154,15 @@ def test_the_tenants_brand_beats_an_entity_the_posting_never_names() -> None:  #
     named = {"hiringOrganization": {"name": "Zale Delaware, Inc."},
              "jobPostingInfo": {"jobDescription": "<p>Zale Delaware and Signet Jewelers...</p>"}}
     assert wd.company_name(named, ref) == "Zale Delaware"  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("apostrophe", ["&#39;", "&#8217;", "&rsquo;", "'"])
+def test_a_company_name_before_an_apostrophe_code_loses_nothing(apostrophe: str) -> None:
+    # "Accenture&#39;s Analyst Development Programs" gave the company "Accenture&" (2026-12-31)
+    ref = wd.parse_ref("https://accenture.wd103.myworkdayjobs.com/accenturecareers/job/IL---Chicago/AI-Native-Analyst_R00372691")
+    data = {"hiringOrganization": {"name": "1000 Accenture Services Company"},
+            "jobPostingInfo": {"jobDescription": f"<p>Join one of Accenture{apostrophe}s Analyst Development Programs.</p>"}}
+    assert wd.company_name(data, ref) == "Accenture"  # type: ignore[arg-type]
 
 
 def test_bank_of_americas_tenant_is_bank_of_america() -> None:  # 2026-11-25: read as "5674085 Merrill Lynch..."

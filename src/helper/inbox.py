@@ -394,6 +394,27 @@ def job_ids_in(text: str, index: dict[str, list[sqlite3.Row]]) -> list[sqlite3.R
     return [row for job in index if job in tokens for row in index[job]]
 
 
+# acme.wd5.myworkdayjobs.com/..., wd1.myworkdaysite.com/recruiting/acme/...
+_WORKDAY_LINK = re.compile(r"(?i)^https?://(?:([\w-]+)\.wd\d+\.myworkdayjobs\.com/"
+                           r"|wd\d+\.myworkdaysite\.com/(?:[a-z]{2}-[a-z]{2}/)?recruiting/([\w-]+)/)")
+
+
+def tenant_index(apps: list[sqlite3.Row]) -> dict[str, list[sqlite3.Row]]:
+    """Applications by the Workday tenant in their link. A company's Workday mail comes from that same name, whatever it
+    calls itself: draftkings@myworkday.com for "DK Crown Holdings", spgi@ for Kensho, bbinsurance@ for Brown & Brown,
+    thinkbrg@ for Berkeley Research Group. Matched by name alone, such mail finds no application (2026-12-31)."""
+    index: dict[str, list[sqlite3.Row]] = {}
+    for row in apps:
+        if link := _WORKDAY_LINK.match(row["job_url"] or ""):
+            index.setdefault((link.group(1) or link.group(2)).lower(), []).append(row)
+    return index
+
+
+def from_tenant(mail: Mail, tenants: dict[str, list[sqlite3.Row]]) -> list[sqlite3.Row]:
+    name, _, domain = mail.sender_addr.lower().partition("@")
+    return tenants.get(name, []) if domain == "myworkday.com" else []
+
+
 def relevant(mail: Mail, index: dict[str, list[sqlite3.Row]]) -> tuple[str, set[str]]:
     """('keep' | 'code' | 'alert' | 'no', companies named in the sender or subject). Mail from a company Vatsal applied
     to counts only from its recruiting side, so an Amazon order or a Google security notice stays out."""
@@ -426,6 +447,7 @@ def collect(conn: sqlite3.Connection, source: MailSource, since: date, own: Opti
                         "ORDER BY COALESCE(date_applied, substr(created_at, 1, 10)) DESC, id DESC").fetchall()
     index = company_index(apps)
     jobs = job_index(apps)
+    tenants = tenant_index(apps)
     counts: Counter = Counter()
     kept: list[Mail] = []
     for uid, head in source.headers(since):
@@ -449,7 +471,10 @@ def collect(conn: sqlite3.Connection, source: MailSource, since: date, own: Opti
         if not keys:
             keys = companies_in(mail.body[:1500], index, sender_labels(mail, from_ats(mail)))
         named = job_ids_in(f"{mail.subject}\n{mail.body}", jobs)
-        rows = named + [r for key in sorted(keys, key=len, reverse=True) for r in index[key]]
+        text = _norm(f"{mail.subject}\n{mail.body}")
+        rows = [r for key in sorted(keys, key=len, reverse=True) for r in index[key]] + from_tenant(mail, tenants)
+        # the role the email names comes first, so a company with more applications than MAX_CANDIDATES keeps it
+        rows = named + sorted(rows, key=lambda r: _norm(r["role_title"] or "") not in text)
         unique = list({r["id"]: r for r in rows}.values())[:MAX_CANDIDATES]
         by_job = {r["id"] for r in named}
         mail.candidates = [_candidate(conn, r, r["id"] in by_job) for r in unique]

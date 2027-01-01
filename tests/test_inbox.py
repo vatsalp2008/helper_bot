@@ -413,6 +413,42 @@ def test_a_requisition_number_in_the_email_finds_an_application_under_its_legal_
     assert [(c["application_id"], c.get("job_id_in_email")) for c in email["candidates"]] == [(pwc, "768636WD")]
 
 
+def test_a_company_s_workday_mail_finds_its_applications_under_any_name(repo: Path) -> None:
+    # mail from draftkings@myworkday.com matched nothing: the application is under "DK Crown Holdings" (2026-12-31)
+    paths, cfg, _ = _setup(repo)
+    conn = open_db(paths, cfg)
+    dk = apps.insert(conn, company="DK Crown Holdings", role_title="Data Engineer Intern (Summer 2027)", status="applied",
+                     job_url="https://draftkings.wd1.myworkdayjobs.com/Campus_Career_Portal/job/Boston-MA/Data-Engineer-Intern_JR15464")
+    snap = apps.insert(conn, company="Camera Co", role_title="Software Engineer Intern", status="applied",
+                       job_url="https://wd1.myworkdaysite.com/en-US/recruiting/snapchat/snap/job/Los-Angeles/Software-Engineer_R1")
+    conn.commit()
+    conn.close()
+    mails = [_mail("draftkings@myworkday.com", "Update on your Data Engineer Intern (Summer 2027) Application at DraftKings",
+                   "We are moving forward with other candidates.", mid="<dk>"),
+             _mail("snapchat@myworkday.com", "Thank you for applying", "We received your application.", mid="<snap>"),
+             _mail("draftkings@example.com", "Your application", "Hello.", mid="<not-workday>")]
+    run_id = _start(paths, cfg, FakeSource(mails))
+    found = {e["message_id"]: [c["application_id"] for c in e["candidates"]]
+             for e in read_json(run_dir(paths, run_id) / inbox.INPUT)["emails"]}
+    assert found == {"<dk>": [dk], "<snap>": [snap], "<not-workday>": []}
+
+
+def test_the_role_an_email_names_is_handed_over_however_many_applications_the_company_has(repo: Path) -> None:
+    paths, cfg, _ = _setup(repo)
+    conn = open_db(paths, cfg)
+    old = apps.insert(conn, company="Umbrella", role_title="Math Libraries Intern", status="applied", date_applied="2026-09-01")
+    for day in range(1, inbox.MAX_CANDIDATES + 3):
+        apps.insert(conn, company="Umbrella", role_title=f"Software Engineer {day}", status="applied",
+                    date_applied=f"2026-11-{day:02d}")
+    conn.commit()
+    conn.close()
+    mails = [_mail("umbrella@myworkday.com", "Thank you for your interest in Umbrella",
+                   "We won't be moving forward with your application for Math Libraries Intern.", mid="<old>")]
+    run_id = _start(paths, cfg, FakeSource(mails))
+    (email,) = read_json(run_dir(paths, run_id) / inbox.INPUT)["emails"]
+    assert len(email["candidates"]) == inbox.MAX_CANDIDATES and email["candidates"][0]["application_id"] == old
+
+
 def test_marking_an_application_rejected_closes_its_to_dos(repo: Path) -> None:
     paths, cfg, ids = _setup(repo)
     conn = open_db(paths, cfg)

@@ -1157,6 +1157,48 @@ def test_graduation_years_given_as_choices_are_joined() -> None:  # Smartsheet, 
     assert _grad_window(["Graduating in 2027, no later than June 2027"])[:2] == ((2027, 1), (2027, 6))
 
 
+def test_graduates_sent_to_another_posting_and_the_start_date_set_no_window() -> None:  # Wolverine, 2027-01-01
+    from helper.eligibility import _grad_window
+
+    title = "Entry Level C++ Software Engineer (Spring 2027 Graduates)"
+    text = ("This posting is specifically for candidates graduating in Spring 2027 (April to June), with an anticipated start "
+            "date in Summer 2027.\nGraduating in December 2026 instead? Please apply to our Entry Level C++ Software Engineer "
+            "(December 2026 Graduates) posting rather than this one.\nBachelor's or Master's Degree in Computer Science, "
+            "graduating in Spring 2027 (April to June 2027).\nAvailable to begin full-time employment in summer 2027.")
+    result = check(text, title=title)  # read as Jun 2027 to Dec 2026, which blocked it
+    assert "grad_window" not in levels(result) and result.grad_date == "May 2027"
+    assert _grad_window(["Graduating in May 2027 and starting full-time in August 2027"])[:2] == ((2027, 5), (2027, 5))
+    assert _grad_window(["Graduating in December 2026? Apply to our New Grad 2026 role instead."])[:2] == (None, None)
+    # the posting's own requirement still counts
+    assert _grad_window(["You must graduate by June 2027 and start in July 2027"])[:2] == (None, (2027, 6))
+
+
+def test_the_school_year_he_would_enter_is_no_graduation_date() -> None:  # Ralliant, 2027-01-01
+    from helper.eligibility import _grad_window
+
+    line = ("Currently pursuing a Bachelor's degree in Computer Science, entering your senior year in Fall 2027 (expected "
+            "graduation in 2028).")
+    assert _grad_window([line])[:2] == ((2028, 1), (2028, 12))  # read as Sep 2027 to Dec 2028
+    assert levels(check(line))["grad_window"] == "blocker"
+    codal = "Currently enrolled in a degree program in Computer Science and entering your final academic year in fall 2027"
+    assert _grad_window([codal])[:2] == (None, None)
+
+
+def test_a_line_that_only_says_citizen_or_permanent_resident_is_a_requirement() -> None:  # Ralliant, 2027-01-01
+    text = "Location: Tektronix, Beaverton, OR (On-site)\n\nU.S. Citizen or Permanent Resident\n\nRole Summary\n"
+    assert levels(check(text))["us_person_required"] == "blocker"
+    # a question or a mention isn't
+    assert "us_person_required" not in levels(check("Are you a U.S. citizen or permanent resident? Either way, apply."))
+
+
+def test_graduation_dates_that_contradict_each_other_are_a_warning_never_a_blocker() -> None:  # 2027-01-01
+    result = check("Graduating in 2028.\nExpected graduation date of May 2027.")
+    assert levels(result).get("grad_window_unclear") == "warning" and "grad_window" not in levels(result)
+    assert result.recommendation == "build" and result.grad_date == "December 2027"
+    # one clear window he doesn't fit still blocks
+    assert levels(check("Expected graduation date of May 2028.")).get("grad_window") == "blocker"
+
+
 def test_a_month_or_seasons_list_runs_to_the_last_term() -> None:  # Voya, 2026-11-30: read as December 2026 only
     from helper.eligibility import _grad_window
 

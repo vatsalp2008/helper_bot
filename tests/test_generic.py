@@ -220,6 +220,15 @@ def test_a_page_that_says_the_job_closed_is_a_closed_posting(browser: Any) -> No
     page.close()
 
 
+def test_a_page_about_a_job_thats_gone_is_no_description() -> None:  # Amazon, 2027-01-01
+    links = "Jobs\nFind jobs\nMy applications\n" + "Learn about working at Amazon, and read the stories of our pioneers. " * 12
+    assert not generic.readable("Sorry, the job you're looking for is not available", links)
+    assert not generic.readable("Software Engineer Intern", "This job has expired. Sorry, this job has expired. " + links)
+    assert not generic.readable("", "This opportunity is currently not available. Still curious? " + links)
+    # benefits wording isn't about the job
+    assert generic.readable("Data Intern", "Relocation and housing assistance are not available for this role. " + links)
+
+
 def test_a_footer_get_updates_box_is_not_the_application(browser: Any) -> None:
     # Ventrilo on rippling-ats.com (HiringThing, 2026-12-25): the footer's one email box ("Get Updates") passed for the
     # form, so helper never clicked "Apply for this position" and found none of the application's fields
@@ -566,6 +575,25 @@ def test_a_robot_check_page_is_recognized(browser: Any) -> None:
     assert generic.robot_check(page)
     page.set_content("<body><p>We build robots for warehouses.</p></body>")
     assert not generic.robot_check(page)
+    page.close()
+
+
+def test_a_robot_box_on_a_successfactors_sign_in_doesnt_hide_the_posting(browser: Any) -> None:
+    # Moody's and BMW (2026-12-23): the posting was read, and the sign-in its Apply leads to asks "Confirm you are not
+    # a robot". helper stopped there, and nine postings got no resume
+    posting = ("<title>Career Opportunities: Software Engineering Summer Intern (14597)</title>"
+               "<h1>Career Opportunities: Software Engineering Summer Intern (14597)</h1><p>" + "Build backend services. " * 40
+               + "</p><button id='applyButton_top' onclick=\"location.href='/career?_s.crb=abc'\">Apply</button>")
+    sign_in = ("<title>Career Opportunities: Sign In</title><h1>Career Opportunities: Sign In</h1><p>Already have an account?</p>"
+               "<label for=username>Email Address:</label><input id=username><label for=password>Password:</label>"
+               "<input id=password type=password><p>Confirm you are not a robot:*</p><button>Sign In</button>")
+    page = browser.new_page()
+    page.route("https://career8.successfactors.com/**", lambda r: r.fulfill(
+        body=sign_in if "_s.crb" in r.request.url else posting, content_type="text/html"))
+    page.goto("https://career8.successfactors.com/career?career_job_req_id=14597&career_ns=job_listing&company=MockProd")
+    scan = generic.scan_page(page)
+    assert scan.robot_check is None and scan.apply_url == "https://career8.successfactors.com/career?_s.crb=abc"
+    assert "Software Engineering Summer Intern" in scan.title and "backend services" in scan.description
     page.close()
 
 
@@ -1432,6 +1460,102 @@ input.addEventListener('mousedown', open); input.addEventListener('input', open)
 input.addEventListener('blur', () => { input.value = ''; close(); });
 input.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 </script>"""
+
+
+_REACT_SELECT_5 = """<form><div class="frow"><div id="address-country"><label class="req">Country</label>
+<div class="react-select" data-at="2"><div class="react-select__control"><div class="react-select__value-container">
+<div class="react-select__single-value" style="position:absolute">United States</div>
+<div class="react-select__input-container"><input id="f[country]" type="text" role="combobox" aria-autocomplete="list"
+ aria-expanded="false" aria-haspopup="true" value=""></div></div></div><input type="hidden" name="f[country]" value="US"></div>
+<select class="phone" id="f[country]"><option>Canada</option><option selected>United States</option></select></div>
+<div><label class="req">State</label><div class="react-select" data-at="3"><div class="react-select__control">
+<div class="react-select__value-container"><div class="react-select__placeholder" style="position:absolute">State</div>
+<div class="react-select__input-container"><input id="f[town]" type="text" role="combobox" aria-autocomplete="list"
+ aria-expanded="false" aria-haspopup="true" value=""></div></div></div><input type="hidden" name="f[town]" value=""></div>
+<select class="phone" id="f[town]"><option>blank</option><option>Oregon</option><option>Washington</option></select></div>
+<div><label for="zip">Zipcode</label><input id="zip" type="text" required></div></div>
+<button type="submit">Submit</button></form><style>.phone {display: none} .req::after {content: "*"}</style>
+<script>
+const LISTS = {2: ['Canada', 'United States', 'Mexico'], 3: ['Oregon', 'Washington', 'West Virginia']};
+for (const box of document.querySelectorAll('.react-select')) {
+  const input = box.querySelector('input[role=combobox]'), at = box.dataset.at, control = box.firstElementChild;
+  const close = () => { const m = box.querySelector('.react-select__menu'); if (m) m.remove();
+    input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-controls'); };
+  const open = () => { close(); const m = document.createElement('div');
+    m.className = 'react-select__menu'; m.id = 'react-select-' + at + '-listbox';
+    LISTS[at].filter(s => s.toLowerCase().includes(input.value.toLowerCase())).forEach((s, i) => {
+      const o = document.createElement('div'); o.className = 'react-select__option'; o.textContent = s;
+      o.id = 'react-select-' + at + '-option-' + i;
+      o.addEventListener('click', () => { input.value = ''; close();
+        const shown = box.querySelector('.react-select__single-value, .react-select__placeholder');
+        shown.className = 'react-select__single-value'; shown.textContent = s;
+        box.querySelector('input[type=hidden]').value = s; });
+      m.append(o); });
+    box.append(m); input.setAttribute('aria-expanded', 'true'); input.setAttribute('aria-controls', m.id); };
+  control.addEventListener('mousedown', () => { input.focus(); box.querySelector('.react-select__menu') ? close() : open(); });
+  input.addEventListener('input', open);
+  input.addEventListener('keydown', e => { if (e.key === 'Escape') close(); if (e.key === 'ArrowDown') open(); });
+}
+</script>"""
+
+
+def test_pinpoints_react_dropdowns_are_read_by_their_label_and_picked(browser: Any, tmp_path: Path) -> None:
+    # Wolverine's Pinpoint form, 2027-01-01: every React-Select 5 dropdown read as a text box, and Country was named by
+    # the value it shows, "United States", whose remembered answer was "Washington"
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content(_REACT_SELECT_5)
+    root = page.main_frame
+    country, state, zipcode = generic.discover(root)
+    assert (country.label, country.type, country.options) == ("Country", "select", ["Canada", "United States", "Mexico"])
+    assert (state.label, state.type, state.options) == ("State", "select", ["Oregon", "Washington", "West Virginia"])
+    assert (zipcode.label, zipcode.type, zipcode.required) == ("Zipcode", "text", True)
+    assert generic.empty_required(root) == ["State", "Zipcode"]  # Country already shows one
+    answers = [PlannedAnswer(field=f.field_name, label=f.label, type=f.type, required=False, options=f.options,
+                             kind="auto", value=v, confidence=1.0)
+               for f, v in ((country, "United States"), (state, "Washington"))]
+    results = generic.fill_form(root, answers, tmp_path / "resume.pdf", country="United States", city="Seattle",
+                                pause=lambda: None)
+    assert [(r.ok, r.value) for r in results] == [(True, "United States"), (True, "Washington")]
+    assert page.locator("input[type=hidden][name='f[town]']").input_value() == "Washington"
+    assert generic.empty_required(root) == ["Zipcode"]
+
+
+def test_yes_no_questions_sharing_one_sections_fieldset_keep_their_own_marks(browser: Any, tmp_path: Path) -> None:
+    # Wolverine's Pinpoint form, 2027-01-01: every question sits in one <fieldset>, and four of its five Yes/No
+    # questions were "not found on the page" when helper came to fill them
+    from helper.answers import PlannedAnswer
+
+    def question(n: int, words: str) -> str:
+        return (f'<div class="q"><label for="a_{n}"><span>{words}</span></label><div>' + "".join(
+            f'<div><div><div id="l{n}{v}" style="display:none">{words} {v}</div><input type="radio" id="a_{n}_{v}" '
+            f'name="a[{n}]" aria-labelledby="l{n}{v}" value="{v}" required><label for="a_{n}_{v}">{text}</label></div></div>'
+            for v, text in (("true", "Yes"), ("false", "No"))) + "</div></div>")
+
+    page = browser.new_page()
+    page.set_content('<form><fieldset id="questions"><legend>2. Questions</legend>'
+                     + question(9, "Are you willing to work in our office 5 days a week?")
+                     + question(22, "Are you legally authorized to work in the United States?")
+                     + question(23, "Will you now require visa sponsorship?")
+                     + '<div><label for="why">Why us?</label><textarea id="why"></textarea></div></fieldset>'
+                     # a question's own fieldset, with the box that explains its Yes
+                     '<fieldset id="own"><legend>Do you have a relative here?</legend><label><input type="radio" name="r" '
+                     'value="1">Yes</label><label><input type="radio" name="r" value="0">No</label>'
+                     '<label for="who">If yes, who?</label><input type="text" id="who"></fieldset></form>')
+    root = page.main_frame
+    found = {f.label: f for f in generic.discover(root)}
+    office, allowed, sponsor, relative = (found[label] for label in (
+        "Are you willing to work in our office 5 days a week?", "Are you legally authorized to work in the United States?",
+        "Will you now require visa sponsorship?", "Do you have a relative here?"))
+    answers = [PlannedAnswer(field=f.field_name, label=f.label, type="radio", required=True, options=f.options, kind="auto",
+                             value=v, confidence=1.0)
+               for f, v in ((office, "Yes"), (allowed, "Yes"), (sponsor, "No"), (relative, "No"))]
+    results = generic.fill_form(root, answers, tmp_path / "resume.pdf", country="United States", city="Seattle",
+                                pause=lambda: None)
+    assert [(r.ok, r.value) for r in results] == [(True, "Yes"), (True, "Yes"), (True, "No"), (True, "No")]
+    assert page.locator("input:checked").evaluate_all("all => all.map(e => e.name + e.value)") == [
+        "a[9]true", "a[22]true", "a[23]false", "r0"]
 
 
 def test_an_old_react_dropdown_and_radios_in_empty_labels_are_filled(browser: Any, tmp_path: Path) -> None:
@@ -2608,6 +2732,16 @@ def test_a_classic_successfactors_posting_names_its_company_and_role() -> None: 
     # a production site's "P1" after the name (Freeman, 2026-12-23: read as "Career8")
     url = "https://career8.successfactors.com/career?career_ns=job_listing&company=freemanP1&career_job_req_id=94685"
     assert sf_classic_title(url, "Strategic Analytics", "Career8", "The Freeman Company is a global leader")[1] == "Freeman"
+    # Moody's and BMW (2027-01-01): a production site's "Prod", the apostrophe a link can't have, the German "ag", and
+    # the site's own words before the role
+    url = "https://career8.successfactors.com/career?career_job_req_id=14597&career_ns=job_listing&company=MoodysProd"
+    assert sf_classic_title(url, "Let's begin! Software Engineering Summer Intern (14597)", "Career8", "At Moody\u2019s, we "
+                            "unite the brightest minds. Email accommodations@moodys.com or see www.moodys.com/careers.") == (
+                                "Software Engineering Summer Intern", "Moody's")
+    url = "https://career5.successfactors.eu/career?career_job_req_id=199510&career_ns=job_listing&company=bmwag"
+    assert sf_classic_title(url, "Career Opportunities: Digitalization Intern (199510)", "Career5", "Battery specialists at "
+                            "the BMW Group are in their element. BMW Manufacturing Company ...")[1] == "BMW"
+    assert sf_classic_title(url.replace("bmwag", "bmwag1"), "Intern", "Career5", "")[1] == "Career5"
     # OpenBots (2026-12-26): the page title and the list say "Careers | OpenBots Inc."; the role is the posting's line
     assert paycor_role_line("Home\nJob Description: Junior AI Engineer – Voice AI & Generative AI\nJob Location: "
                             "Sunrise, FL") == "Junior AI Engineer – Voice AI & Generative AI"
