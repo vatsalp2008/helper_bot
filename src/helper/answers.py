@@ -132,6 +132,11 @@ def match_option(value: str, options: list[str], aliases: tuple[str, ...] | list
 
 # --------------------------------------------------------------------------- what a question asks
 
+# a Yes/No question that asks whether he has, or will share, a LinkedIn, GitHub or website of his own
+_HAS_A_LINK_RE = re.compile(r"(?i)\b(?:do|have|would|will|can) you\b[^.?!]{0,40}?\b(?:have|own|maintain|keep|includ\w*|"
+                            r"shar\w*|provid\w*|submit\w*|attach\w*)\b[^.?!]{0,60}?"
+                            r"\b(?:linked ?in|git ?hub|portfolio|web ?site|site|blog)\b")
+
 # (key, pattern, confidence that the label means this). First match wins, so order matters.
 # a label naming one part of an address ("Permanent Address City") asks for that part, not the whole address
 _ADDRESS_PART = r"(?!\s*(line\b|\d|country\b|state\b|province\b|city\b|town\b|county\b|zip(?:code)?\b|postal\b))"
@@ -332,11 +337,39 @@ LABEL_RULES: list[tuple[str, str, float]] = [
               r"|\bcell(?: ?phone)?\b)", 0.9),  # "Cellphone:" as one word (Fiery, 2026-12-31)
     ("linkedin_url", r"\blinked ?in\b", 0.95),
     ("github_url", r"\bgit ?hub\b", 0.95),
-    ("portfolio_url", r"\bportfolio\b|\bpersonal (web)?site\b|\bwebsite\b|\bweb ?site\b|\bblog\b", 0.88),
+    # a fund's "portfolio companies" and "portfolio management" aren't his portfolio
+    ("portfolio_url", r"\bportfolio\b(?!\s+(?:compan|manag|analy|theor|optimi[sz]|construct|risk|monitor|invest|strateg))"
+                      r"|\bpersonal (web)?site\b|\bwebsite\b|\bweb ?site\b|\bblog\b", 0.88),
+    # "Are you eligible to work in the US without restrictions?" (adidas, 2027-01-01) and "Are you legally authorized to
+    # work in the United States without restrictions?" (Sharp, 2026-12-29) got the plain authorization Yes: a visa's right
+    # to work has limits. Before the sponsorship wordings: "without restriction or sponsorship" is the same question
+    ("permanent_work", r"\b(authori[sz]\w+|eligib\w+|permitted|entitled|right)\b.{0,25}?\bto (legally |lawfully )?work\b"
+                       r"(?!.{0,60}\b(shifts?|hours|overtime|weekends?|schedules?)\b).{0,90}?\bwithout (any |other )?"
+                       r"((legal|visa|immigration|time|employer) )?restrictions?\b"
+                       # "Do you currently possess unrestricted lawful authorization to work in the U.S.? (If you begin
+                       # employment, you will be required to provide proof of your ... eligibility to work ...)" (Freddie
+                       # Mac, 2026-12-14: Yes, by the proof wording below). "...unrestricted work authorization ..., or
+                       # would you require sponsorship?" (Lifetime, 2026-12-30) is an either-or question, for Claude
+                       r"|\bunrestricted (legal |lawful )?(right|authori[sz]ation|permission|eligibility) to (legally )?work\b"
+                       r"|\bunrestricted (work|employment) authori[sz]ation\b(?!.{0,80}\bor (would|do|will) you\b)"
+                       # "authorized to work permanently in the U.S. without a sponsor visa" (The Clearing House), "...for an
+                       # unlimited time without sponsorship" (EXL), "...on a full-time unlimited basis" (Teradyne), "...on a
+                       # fulltime and indefinite basis" (Analog Devices), "Candidates must be permanently authorized to
+                       # work": all got the plain authorization Yes (found 2027-01-01)
+                       r"|\b(authori[sz]\w+|eligib\w+|permitted|entitled|allowed|right)\b[^?]{0,40}?\bwork\b[^?]{0,80}?"
+                       r"\b(permanently|indefinitely|for an? (unlimited|indefinite) (time|period|duration|amount of time)"
+                       r"|(unlimited|indefinite|permanent) basis)\b"
+                       r"|\bpermanently (legally |lawfully )?(authori[sz]ed|eligible|permitted|allowed) to (legally |lawfully )?"
+                       r"work\b", 0.95),
     # "authorized to work without sponsorship?" asks about authorization (Yes); any other mention of sponsorship asks
     # whether you need it (No), even when it also says "work authorization" (Fanatics, 2026-11-15)
     ("work_authorization", r"\b((authori[sz]ed|eligible|permitted) to work|legally work|work legally|legal(ly)? "
                            r"(able|allowed|authori[sz]ed) to work)\b.{0,80}\bwithout\b.{0,40}\bsponsor"
+                           # "Can you work in the U.S. without sponsorship?" got the sponsorship rule's No (2027-01-01)
+                           # and so did "Are you authorized (or eligible) to work lawfully ..., without requiring sponsorship"
+                           r"|\b(able to|can you|could you|right to|ability to|allowed to|authori[sz]ation to|"
+                           r"(authori[sz]ed|eligible) \(or (eligible|authori[sz]ed)\) to)\b.{0,40}"
+                           r"\bwork\b.{0,80}\bwithout\b.{0,40}\bsponsor"
                            # "If hired, can you produce proof that you are eligible to work in the U.S.? (Ally will not
                            # seek to sponsor you...)" got the sponsorship rule's No (Ally, 2026-12-07)
                            r"|\b(produce|provide|show|present|submit)\b.{0,30}\b(proof|documentation|documents|evidence)\b"
@@ -370,6 +403,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "Will you now, or in the future require SDI Presence to file a petition or application for employment-based visa
     # status on your behalf...?" (SDI Presence, 2026-12-16: it came to Claude)
     ("sponsorship", r"\b(file|submit)\b.{0,20}\bpetition\b.{0,60}\bvisa\b", 0.95),
+    # "Will you require Immigration Support to maintain work authorization" got the authorization Yes (Cadence, 2026-11-19)
+    ("sponsorship", r"\b(require|need)\b.{0,40}\b(immigration|visa)[- ](related )?(support|assistance|help)\b", 0.95),
     # "Are you currently on OPT ... or STEM OPT ... under an F-1 student Visa?" (JB Harris, 2026-12-30) asks whether he
     # works on OPT now, not whether he's a student: No, since he's enrolled and not employed (Vatsal, 2026-12-02). A
     # question that also asks about applying for CPT or OPT later still goes to f1_student
@@ -531,7 +566,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                           # "I am a CURRENT or PREVIOUS Employee of Ingersoll Rand or Gardner Denver" (Ingersoll Rand,
                           # 2026-12-28); "employee", never "employer" ("your current or previous employer's name")
                           r"|\b(current|previous|former|past) or (current|previous|former|past) (employee|contractor|"
-                          r"associate)\b", 0.9),
+                          r"associate)\b"
+                          # "In the last 5 years, have you been an employee of a U.S. federal, state, or local government...?"
+                          # (Salesforce, 2026-12-09)
+                          r"|\bhave you (ever )?been an employee of\b"
+                          r"|\bnever (been employed|worked)\b.{0,20}\b(by|for|at|with)\b", 0.9),
     # "Have you ever applied for a position at a Ryan entity?", "Have you previously applied for a position at Cboe
     # and/or Bats Global Markets?" (2026-11-24): the tracker knows
     ("applied_before", r"\b(ever|previously|before|already)\b.{0,20}\b(applied|submitted an application)\b"
@@ -642,14 +681,19 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "Source", "Lead source", "Referral source"; not "open source", "data source", "source code" or "source control":
     # Quora's 200-word project question "(coursework, internship, personal, or open source)" got "Career site"
     # (2026-12-16)
-    ("how_did_you_hear", r"(?<!open )(?<!open-)(?<!data )\bsource\b(?![ -](code|control)\b)", 0.85),
+    # nor "a report and its source data" (a Yes/No data question, 2027-01-01)
+    ("how_did_you_hear", r"(?<!open )(?<!open-)(?<!data )\bsource\b"
+                         r"(?![ -](code|control|data|systems?|materials?|files?|documents?|of (truth|income|funds))\b)", 0.85),
     ("referral", r"\b(referred|referral)\b", 0.9),
     # "Please indicate your day and month of birth" (IBM's pre-employment check, with Month and Day boxes; Vatsal,
     # 2026-12-26: from the profile). Not a country or place of birth
     # never an "18th birthday" ("Have you since your 18th birthday ever been convicted...", Chartway, 2026-12-26)
     ("birth_date", r"\b(date|day|month|year)s?\b[^.?]{0,25}\bof birth\b|(?<!th )(?<!st )(?<!nd )(?<!rd )\bbirth ?(date|day)\b"
                    r"|\bd\.?o\.?b\.?(?!\w)", 0.95),
-    ("age_18", r"\b18\b|\beighteen\b|\blegal age\b", 0.9),
+    # never "18 U.S.C. §202" (Salesforce's government-employment question, answered Yes on two applications), "$18.00 an
+    # hour" or "18 months" (found 2027-01-01)
+    ("age_18", r"(?<![$.,\d-])\b18\b(?![.,]\d)(?!\s*(u\.?\s?s\.?\s?c\b|%|percent\b|(-\s?)?(months?|weeks?|days?|hours?|"
+               r"minutes?|credits?|units?|miles?)\b))|\beighteen\b(?![ -]months?\b)|\blegal age\b", 0.9),
     # Vatsal, 2026-11-30 ("the answers were easy"): his record is clean, so convictions, bonding, pretrial diversion,
     # bans from financial institutions or federal health programs, terminations and other names are all No. Before the
     # background-check consent rule; "Do not disclose convictions where the date..." (a date box) isn't one of these
@@ -682,7 +726,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                      # etc.) ... the subject of investigation ... suspended or revoked?"
                      r"|\bsanctioned\b.{0,80}\b(fraud|medicare|medicaid|health ?care programs?)\b|\bexclusion list\b"
                      r"|\bpending (action|proceeding)\b.{0,60}\b(fraud|abuse)\b"
-                     r"|\blicen[cs]e\b.{0,120}\b(investigation|surrendered|suspended|revoked)\b", 0.95),
+                     r"|\blicen[cs]e\b.{0,120}\b(investigation|surrendered|suspended|revoked)\b"
+                     # "Have you ever received a conditional offer from Dominion Energy that was subsequently denied due to
+                     # not passing a background check...?" got the background-check consent's Yes (2026-12-18)
+                     r"|\b(have you|has an?y?)\b.{0,40}\boffer\b.{0,80}\b(denied|rescinded|withdrawn|revoked)\b"
+                     r"|\b(failed|refused|tested positive)\b.{0,60}\b(background|drug|alcohol)\b", 0.95),
     ("background_check", r"\bbackground (check|screen)", 0.9),
     ("clearance", r"\bclearance\b", 0.9),
     # military service, his or a spouse's or partner's: always No (Vatsal, 2026-11-16). Before the veteran rule.
@@ -873,6 +921,110 @@ _ACKNOWLEDGE_ONLY_RE = re.compile(
     r"(?:\s+above)?)?\W*")
 
 
+# Which way a question asks. A rule knows its topic, not its direction: SetPoint's "Is there anything that prevents you from
+# working in person...?" got the on-site rule's "Yes" (2027-01-01), and a check of every sent application found some forty
+# with an answer the wrong way round.
+_HINDERS = (r"(?:prevent|preclud|prohibit|hinder|imped|interfer|conflict|limit|restrict)\w*|keep you from|stop you|"
+            r"(?:would|could|might|may|will)(?: not|n['\u2019]t)|not be able|unable|cannot|can['\u2019]t")
+_OBSTACLE_RE = re.compile(
+    rf"(?i)\b(?:is|are) there\b[^.?!]{{0,40}}?\b(?:any(?:thing)?|an? (?:reason|issue|problem|concern))\b(?! else\b)"
+    rf"[^?!]{{0,200}}?\b(?:{_HINDERS})\b"
+    rf"|\b(?:would|will|could|might|does) anything\b[^?!]{{0,60}}?\b(?:{_HINDERS})\b"
+    rf"|\b(?:aware|know) of any(?:thing)?\b[^?!]{{0,160}}?\b(?:{_HINDERS})\b"
+    r"|\bdo you have any\b[^.?!]{0,30}?\b(?:concerns?|issues?|problems?|objections?|reservations?|hesitations?|"
+    r"restrictions?|limitations?)\b"
+    r"|\bdo you object\b|^\W*(?:\d+\W+)?(?:are|will|would) you (?:be )?unable to\b")
+# what never stands in his way: on-site work, moving and the hours (Vatsal, 2026-11-15 to 2026-11-17), a background check
+_NO_OBSTACLE_RE = re.compile(
+    r"(?i)\b(?:on-?site|in[- ]person|in[- ]office|offices?|hybrid|commut\w*|headquarters|locations?|relocat\w*|schedules?|"
+    r"shifts?|hours|days|overtime|weekends?|background|drug|references?|pre-?employment|essential functions|"
+    r"(?:job|position|role)(?:['\u2019]?s)? (?:duties|responsibilities|functions|requirements))\b")
+# and what may, or needs its own answer: his right to work, a clearance, his health, a start date, an agreement
+_OBSTACLE_UNSURE_RE = re.compile(
+    r"(?i)\b(?:clearances?|visas?|sponsor\w*|immigration|citizen\w*|authori[sz]\w*|legal\w*|export|licen[cs]\w*|"
+    r"disabilit\w*|medical\w*|physical\w*|mental\w*|accommodat\w*|start\w*|begin\w*|travel\w*|agreements?|"
+    r"covenants?|contract\w*|obligations?|(?:current|previous|prior|former|past) employers?|conflicts? of interest)\b"
+    r"|\bnon[- ]?(?:compet|solicit|disclos)\w*")
+# rules that answer No: what one of them says to "I agree that I will not disclose..." is a refusal
+_NO_RULES = {"previous_employee", "relatives_at_company", "relatives_officials", "employment_restrictions",
+             "conflict_interest", "clean_record"}
+_AGREES_RE = re.compile(r"(?i)(?:^|[.;:!,\n]\s*|\b(?:and|that)\s+)\W*I (?:(?:hereby|further|also|fully) )?"
+                        r"(?:agree|acknowledge|understand|accept)\b")
+_CONFIRMS_NOT_RE = re.compile(
+    # "I certify that I have not been convicted of a felony.", "I attest/confirm that I have no post-government employment
+    # restrictions...", "Please confirm you have not previously worked here", "Are you free of any non-compete?"
+    r"(?i)\b(?:I|you|please)(?: hereby)? (?:attest|certify|confirm|affirm|declare|verify|acknowledge)(?:/\w+)?\b"
+    r"[^.?]{0,40}?\b(?:I|you)(?: (?:have|are|am|do|did|will|were)(?: (?:not|no|never|neither)\b|n['\u2019]t\b)"
+    r"|['\u2019]?(?:m|ve|re) (?:not|no|never)\b)"
+    r"|\bdo you agree (?:not )?to\b|^\W*(?:\d+\W+)?are you (?:currently )?free (?:of|from|to)\b")
+# a question about needing sponsorship, whatever else it mentions ("...for work authorization", "...to work legally")
+_NEEDS_SPONSOR_RE = re.compile(
+    r"(?i)\b(?:do|does|will|would|may|might|are) you\b(?:(?!\bwithout\b)[^.?!]){0,80}?\b(?:require|need|request|seek)\w*\b"
+    r"(?:(?!\bwithout\b)[^.?!]){0,80}?\b(?:sponsor\w*|(?:immigration|visa)[- ](?:related )?(?:support|assistance|help))\b")
+_ASKS_IF_AUTHORIZED_RE = re.compile(
+    r"(?i)^\W*(?:\d+\W+)?are you (?:currently |presently )?(?:legally |lawfully )?(?:authori[sz]ed|eligible|permitted) to "
+    r"(?:legally |lawfully )?work (?:legally |lawfully )?in (?:the )?(?:u\.?\s?s\.?(?:\s?a\.?)?|united states(?: of america)?)\s*\?")
+_PLAINLY_ASKS_RE = re.compile(  # asks about authorization, with no word of sponsorship before its question mark
+    r"(?i)^\W*(?:\d+\W+)?are you (?:currently |presently )?(?:legally |lawfully )?(?:authori[sz]ed|eligible|permitted)\b"
+    r"(?![^?]*\bsponsor)[^?]{0,30}\bto (?:legally |lawfully )?work\b[^?]*\?")
+_PAST_EMPLOYER_ABROAD_RE = re.compile(
+    r"(?i)\b(?:have you|ever|previously)\b[^?]{0,60}\b(?:employed|worked|employee)\b[^?]{0,40}\b(?:non-?\s?u\.?s\.?a?\.?|foreign|"
+    r"overseas)[ -]+(?:based |owned )?(?:entit\w+|compan\w+|employers?|organi[sz]ations?|business\w*|corporations?|firms?)\b")
+
+
+def asks_for_an_obstacle(text: str) -> bool:
+    """Whether the question asks what stands in the way ("Is there anything that prevents you from...?"), so that a rule's
+    Yes would say the opposite of what it means."""
+    return bool(_OBSTACLE_RE.search(text))
+
+
+def _agrees_to(text: str) -> bool:
+    """Whether the label is a statement to agree with, or asks him to confirm something isn't so, where Yes is the answer a
+    "No" rule means: GE Vernova's "I agree that I will not disclose..." was answered "No, I do not agree", which withdrew
+    him from three applications (2026-11-24, 2026-12-10)."""
+    return bool(("?" not in text and _AGREES_RE.search(text)) or _CONFIRMS_NOT_RE.search(text))
+
+
+def _asked_differently(text: str) -> Optional[tuple[Optional[str], float]]:
+    """The rule for a question whose words belong to one rule while it asks something else. (None, 0.0) leaves it to Claude;
+    None means nothing special, and the rules below decide."""
+    if re.match(r"(?i)^\W*(?:\d+\W+)?did you (?:answer|respond|select|choose)\b", text):
+        return None, 0.0  # "Did you answer "No" to Question 1...?" (Snap, 2026-12-14): about the form's other answers
+    if re.match(r"(?i)^\W*if (?:no|not)\b\W*have you (?:applied|filed)\b", text):
+        return None, 0.0  # "If no, have you applied for work authorization...? If yes, what is the status" (Celestica)
+    if asks_for_an_obstacle(text) and _NO_OBSTACLE_RE.search(text) and not _OBSTACLE_UNSURE_RE.search(text):
+        return "no_obstacle", 0.9
+    if re.search(r"(?i)\b(?:would you like|do you (?:want|wish|choose|prefer)|I (?:want|wish|choose|prefer|would like)) to "
+                 r"opt[- ]?out\b", text):
+        return "stays_opted_in", 0.9
+    if re.search(r"(?i)\b(?:do|will|would) you (?:also |currently |now )?(?:need|require|request|expect)\b[^.?]{0,40}"
+                 r"\brelocation (?:assistance|support|help|package|benefits?)\b", text):
+        return "relocation_help", 0.9  # not whether he'd move: "Will you need relocation assistance?" got that rule's Yes
+    if _PAST_EMPLOYER_ABROAD_RE.search(text):
+        return "employer_abroad", 0.9
+    if re.search(r"(?i)\bauthori[sz]ation\b[^?]{0,60}\b(?:based on|through|as)\b[^?]{0,40}\bspouse\b|\bspousal (?:visa )?"
+                 r"status\b", text):
+        return "spouse_visa", 0.95  # "Is your current U.S. work authorization based on your status as a spouse...?" (Snap)
+    if re.match(r"(?i)^\W*(?:\d+\W+)?are you (?:currently |presently |now )?working\b[^?]{0,40}\b(?:pursuant to|under|on)\b"
+                r"[^?]{0,80}\b(?:OPT|CPT|H-?1-?B|EAD)\b", text):
+        return "currently_on_opt", 0.95  # "Are you currently working in the US pursuant to an H1B, ..., F1 OPT/CPT" (UOP)
+    if re.search(r"(?i)\bwilling to (?:provide|supply|give|share)\b[^?]{0,20}\b(?:further|additional|more)\b[^?]{0,20}"
+                 r"\binformation\b[^?]{0,120}\b(?:immigration|visa|sponsor)", text):
+        return "more_information", 0.9  # "...as requested by our immigration counsel" (Sallie Mae, 2026-11-26)
+    # a citizen or permanent resident, asked as "work authorization" (Stantec, 2026-11-23), and "authorized to work ... as a
+    # (i) U.S. citizen or national; (ii) permanent resident; ..." with no visa on the list
+    # ("...of Iran, Syria, North Korea, Cuba...?" is another question)
+    if re.search(r"(?i)\bare you (?:currently )?(?:an? )?(?:u\.?\s?s\.? )?citizen,? or (?:an? )?(?:lawful |legal )?permanent "
+                 r"resident\b(?![^?]{0,120}\b(?:authori[sz]ed|eligible|visa|able to work)\b)"
+                 r"(?!\s+(?:of|in)\s+(?!(?:the\s+)?(?:country|u\.?\s?s\b|usa|united states)))", text):
+        return "us_citizen", 0.95
+    listed = re.search(r"(?i)\bauthori[sz]ed to work\b[^?]{0,80}?\bas an?\b\W*(?:\w{1,3}\)\W*)?(?:an? )?(?:u\.?\s?s\.? )?"
+                       r"citizen\b([^?]*)", text)
+    if listed and not re.search(r"(?i)\b(?:visas?|F-?1|OPT|CPT|H-?1-?B|EAD|non-?immigrant|permit|alien|other)\b", listed.group(1)):
+        return "us_citizen", 0.95
+    return None
+
+
 def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
     if q.field_name in FIELD_KEYS:
         return FIELD_KEYS[q.field_name], 1.0
@@ -911,22 +1063,22 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
         # "Would you require an export license under the circumstances described below?" with the countries only in
         # its description (Waymo, 2026-12-08)
         return "export_license_listed", 0.95
-    if q.type == "boolean" and q.options and len(q.options) == 1 and _ACKNOWLEDGE_ONLY_RE.fullmatch(q.options[0]) and \
-            _ACKNOWLEDGE_ONLY_RE.fullmatch(text):
+    # the one choice without the form's own mark: Paylocity's "I have read and accept the above acknowledgement (required)"
+    # came to Claude (SetPoint, 2027-01-01)
+    choice = re.sub(r"(?i)\s*(?:\(\s*required\s*\)|\*)\s*$", "", q.options[0]) if q.options and len(q.options) == 1 else ""
+    if q.type == "boolean" and choice and _ACKNOWLEDGE_ONLY_RE.fullmatch(choice) and _ACKNOWLEDGE_ONLY_RE.fullmatch(text):
         # an optional box that only says "I have read and understand this statement." is an acknowledgment too: helper
         # ticks those itself (Vatsal, 2026-11-28; KIPP DC's was left empty, 2026-12-23)
         return "terms_consent", 0.9
     if q.required and q.type == "boolean" and not q.options and _ACKNOWLEDGE_ONLY_RE.fullmatch(text):
         return "terms_consent", 0.9  # a required box whose whole label acknowledges, with no choices of its own
-    if q.required and q.options and len(q.options) == 1 and q.type not in ("text", "textarea") and \
-            _ACKNOWLEDGE_ONLY_RE.fullmatch(q.options[0]):
+    if q.required and choice and q.type not in ("text", "textarea") and _ACKNOWLEDGE_ONLY_RE.fullmatch(choice):
         # EXL's Oracle form (2026-12-17): four required statements (restricted work locations, background and I-9
         # screening, identity validation, an in-person final interview), each with the one choice "I agree" or "I
         # acknowledge", came to Claude. A required question whose only answer acknowledges is one of the
         # acknowledgments helper ticks itself (Vatsal, 2026-11-28: "tick those urself")
         return "terms_consent", 0.9
-    if q.options and len(q.options) == 1 and _ACKNOWLEDGE_ONLY_RE.fullmatch(q.options[0]) and \
-            re.search(r"(?i)\b(consent|privacy)\b", text) and \
+    if choice and _ACKNOWLEDGE_ONLY_RE.fullmatch(choice) and re.search(r"(?i)\b(consent|privacy)\b", text) and \
             re.search(r"(?i)\bprivacy\b.{0,40}\b(policy|notice|statement)\b|/privacy\b", q.description or ""):
         # "Application consent for X" with the one choice "I Accept", its privacy-policy consent only in the
         # description (Tapestry at X, Google's Greenhouse board, 2026-12-22): an application privacy consent he
@@ -939,8 +1091,14 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
     # a "how did you hear" question can name examples ("e.g Investure website, Handshake, ...") that earlier rules take:
     # Investure's got the portfolio link, then "Northeastern University" from the school rule (2026-12-18)
     if re.search(r"(?i)\bhow (?:did )?you (?:\w+ )?(?:hear|heard|learn(?:ed)?|f(?:ou|i)nd)\b[^?]{0,30}?\babout\b", text) \
-            and not re.search(r"(?i)\brefer", text):
+            and not re.search(r"(?i)\brefer", text.split("?")[0] if q.options else text):
+        # (University of Phoenix's label repeats its choices, "A current UOPX employee referred me" and "Previous UOPX
+        # Employee" among them, which the past-employer rule then took: 2026-12-17)
         return "how_did_you_hear", 0.95
+    if q.type != "file" and (special := _asked_differently(text)) is not None:
+        return special
+    obstacle = asks_for_an_obstacle(text)
+    needs_sponsor = _NEEDS_SPONSOR_RE.search(text)
     for key, pattern, confidence in LABEL_RULES:
         if q.type == "file" and key not in _FILE_KEYS:  # an upload takes a document, never a zip code (Riot: ".zip")
             continue
@@ -1001,6 +1159,22 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             # "Please tell us how you specifically heard about this position? (e.g Investure website, Handshake, ...)"
             # got the portfolio link from "website" in its examples, on a form that auto-submits (2026-12-18)
             continue
+        if key in ("linkedin_url", "github_url", "portfolio_url") and (q.options or q.type == "boolean") and \
+                not _HAS_A_LINK_RE.search(text):
+            # a choice that only mentions a website: "Have you ever worked ... for any Berkshire Hathaway company or any
+            # of its affiliates? For a list ... visit ..." was answered Yes, "he has one", on four MiTek applications
+            # that sent themselves (2026-12-27)
+            continue
+        if key == "portfolio_url" and not re.search(r"(?i)\bportfolio\b", text) and (
+                re.search(r"(?i)\b(company|employer|organi[sz]ation|business|school|university)('s)? (web ?site|site|url)\b",
+                          text)
+                or re.search(r"(?i)work[-_. ]?history|employment[-_. ]?history|job[-_. ]?history|employer|company[-_. ]?url",
+                             q.field_name or "")
+                or (len(re.findall(r"\w+", text)) > 12 and not re.search(
+                    r"(?i)\b(your|personal|professional)\b[^.?!]{0,40}\b(web ?site|site|blog)\b", text))):
+            # a past job's "Company Website" got his portfolio link (SetPoint's Paylocity form, 2027-01-01), and a long
+            # question can mention the employer's site without asking for his
+            continue
         if q.type == "boolean" and key == "school":
             # a single checkbox is ticked or left, never a school's name: University of Phoenix's at-will box
             # ("... University of Phoenix retains the same right") got "Northeastern University" (2026-12-17)
@@ -1025,7 +1199,24 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             # "Upload a file" under Additional Attachments isn't the resume box (Camping World, 2026-11-16); under a
             # "Resume/CV/additional documents section" it is (MIPS's Workday, 2026-11-24: left to Vatsal)
             continue
-        if re.search(pattern, text, re.IGNORECASE):
+        if found := re.search(pattern, text, re.IGNORECASE):
+            if key in ("permanent_work", "work_authorization") and needs_sponsor and needs_sponsor.start() < found.start():
+                # "Do you now ... require immigration sponsorship for work authorization? Examples of statuses that do not
+                # have permanent work authorization..." (BCBST) and "Will you at any time need TI to sponsor you for a visa
+                # to work legally in the U.S.?" (Texas Instruments) ask about sponsorship
+                continue
+            if key == "sponsorship" and not needs_sponsor and _PLAINLY_ASKS_RE.match(text):
+                # "Are you legally authorized to work in the country where this job is located? ... Invesco does not offer any
+                # type of immigration sponsorship": the question is the first one, and a No there says he may not work
+                continue
+            if key == "work_authorization" and re.search(
+                    r"(?i)\b(?:do|will|would) you (?:currently |now )?(?:require|need)\b[^?]{0,30}\bwork authori[sz]ation\b", text):
+                continue  # "Do you require work authorization?" (Waymo) isn't "Are you authorized to work?"
+            if key == "us_citizen" and _ASKS_IF_AUTHORIZED_RE.match(text) and re.search(
+                    r"(?i)\b(?:proof|verif\w*|evidence|documentation)\b", text):
+                # "Are you currently legally authorized to work in the United States? Proof of citizenship or immigration
+                # status will be required upon employment" got the citizen rule's No
+                continue
             if key == "address_street" and re.search(r"\b[A-Z][a-z]+ Street\b", text) and not re.search(
                     r"(?i)\bstreet address\b|\baddress line\b|\bmailing address\b|\bhome address\b|^\W*address\W*$|"
                     r"^\W*street\W*$", text):
@@ -1055,6 +1246,13 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
                 key, confidence = "degree_in_progress", 0.9
             if key.startswith("eeo_") and q.section in ("eeoc", "demographic"):
                 confidence = max(confidence, 0.95)  # a question in the EEO survey means what it says
+            if key in _NO_RULES and _agrees_to(text):
+                return "terms_consent", 0.9
+            if obstacle and key not in _NO_RULES and not key.startswith("eeo_") and key != "terms_consent":
+                # asks what stands in the way of something this rule says yes to, or of a clearance ("Are you aware of
+                # anything that may prevent you from obtaining a government security clearance?" got No: L3Harris,
+                # 2026-12-29, while he isn't a U.S. citizen): Claude answers
+                return None, 0.0
             return key, confidence
     return None, 0.0
 
@@ -1080,6 +1278,7 @@ class AnswerContext:
     today: Optional[date] = None  # tests pin it; otherwise the real date
     applied_at_company: Optional[int] = None  # sent applications at this company in the tracker; None = not looked up
     applied_dates_at_company: Optional[list[str]] = None  # their dates (YYYY-MM-DD, "" unknown); None = not looked up
+    worked_abroad: Optional[bool] = None  # a job on the resume was outside the U.S.; None = not looked up
 
 
 @dataclass
@@ -1715,7 +1914,42 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         citizen = _OTHER_COUNTRIES.get(t1.citizenship.strip().lower(), t1.citizenship.strip()) == country
         yes = citizen if key == "work_authorization" else not citizen
         return Value("Yes" if yes else "No", f"profile citizenship (the question is about working in {country})")
+    if key == "no_obstacle":
+        why = "rule: nothing stands in the way of on-site work, moving, the hours or a background check (Vatsal, 2026-11-15)"
+        if q.options:
+            no = [o for o in q.options if re.search(r"(?i)^\W*(no|none|n/?a)\b", o)]
+            return Value(no[0], why) if len(no) == 1 else Value(None, why, note="no single 'No' choice to pick")
+        return Value("No." if q.type == "textarea" else "No", why)
+    if key == "stays_opted_in":  # "Would you like to opt out of AI screening?" (Vatsal, 2026-11-14: always the opted-in choice)
+        return Value("No", "rule: he stays opted in (Vatsal, 2026-11-14)")
+    if key == "relocation_help":
+        return Value(None, "", note="he'd move at his own cost: No, or Yes only when the posting offers relocation help "
+                                    "(Claude answers)")
+    if key == "employer_abroad":  # Kalini, in India ("Have you ever been employed by a non-U.S. entity?", INL: answered No)
+        if ctx.worked_abroad is None:
+            return Value(None, "master list", note="whether a past employer was outside the U.S.: Claude answers")
+        return Value("Yes" if ctx.worked_abroad else "No", "master list: where his past jobs were")
+    if key == "spouse_visa":
+        f1 = (tier2(t2.f1_student, "f1_student").text or "").strip().lower()
+        return Value("No" if f1 in ("yes", "true") else None, "profile f1_student (his own status, not a spouse's)")
+    if key == "more_information":
+        return Value("Yes", "rule: willing to give more information when asked")
     if key == "work_authorization":
+        # "Yes, without restrictions" / "Yes, with company sponsorship" / "No" (Invesco, 2026-12-05): which Yes is his call
+        # ("Yes", "No" and "Yes, but will require sponsorship" has a plain one)
+        yeses = [o for o in q.options if re.match(r"(?i)\W*yes\b", o)]
+        if len(yeses) > 1 and not any(re.fullmatch(r"(?i)\W*yes\W*", o) for o in yeses):
+            # "Yes, on an unrestricted and indefinite basis" went out on six Trimble applications beside "Yes, with
+            # restrictions and/or for a fixed time" (2026-12-01 to 12-17): a visa's right to work has limits
+            limited = [o for o in yeses if re.search(r"(?i)\b(with restrictions?|restricted|fixed|temporar\w*|limited)\b", o)
+                       and not re.search(r"(?i)\b(without|unrestricted|not restricted|unlimited)\b", o)]
+            if len(limited) == 1:
+                return Value(limited[0], "rule: a visa's right to work has limits (Vatsal, 2026-11-17)")
+            return Value(None, "profile tier2.work_authorization", note="more than one kind of Yes: which one fits isn't a rule")
+        if re.search(r"(?i)\b(?:does not|do not|doesn['\u2019]t|not) includ\w*\b[^.?]{0,40}\b(?:practical training|OPT|CPT|F-?1|"
+                     r"student)\b", text):
+            # "Are you authorized to work in the United States? This does not include practical training." (Viavi)
+            return Value("No", "rule: authorized through CPT/OPT, which the question leaves out")
         if re.search(r"(?i)\bwithout\b.{0,60}\bsponsor", text) and re.search(
                 r"(?i)\b(OPT|CPT|optional practical training|curricular practical training|temporary (work )?"
                 r"authori[sz]ation)\b", text):
@@ -1750,6 +1984,12 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                 r"(?i)\b(?:which|what)\s+(?:type|kind|category|form)s?\b|\btypes? of (?:visa|sponsorship)\b", text):
             return Value(None, "rule: which kind of sponsorship",
                          note="asks which kind of sponsorship you'd need, which only you can say")
+        # "Your answer should be "No" to this question if you are: (1) a U.S. Citizen, or (2) a Lawful Permanent Resident..."
+        # (Caterpillar, 2026-12-09): by its own words his would be Yes, by his rule No
+        if re.search(r"(?i)\b(?:answer|respond|select|choose)\b[^?]{0,30}\W+no\W[^?]{0,40}\bif you are\b[^?]{0,40}\bcitizen\b", text):
+            return Value(None, "rule: sponsorship", note="tells citizens and permanent residents to answer No: yours to answer")
+        text = re.sub(r"(?i)\bF-?1\s+to\s+H-?1-?B\b", "H-1B", text)  # a change to H-1B, not F-1 itself as sponsorship
+        text = re.sub(r"(?i)\bSTEM\s+extensions?\b", "STEM OPT extension", text)  # Walmart, 2026-12-10
         # "support such as a I-983 training form" (WM, 2026-12-01): the I-983 is STEM OPT's training plan
         mentions = re.search(r"\b(CPT|OPT|F-?1|I-?983)\b", f"{text} {' '.join(q.options)}")
         # "employer or school sponsorship" (GE Appliances, 2026-12-03): an F-1 student's CPT comes through the school
@@ -1785,6 +2025,13 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             return Value(None, "rule: sponsorship and CPT/OPT",
                          note="names CPT/OPT/F-1 (in the question or its choices) without saying they count")
         given = tier2(t2.sponsorship, "sponsorship")
+        if not q.options or _yes_no(q.options):
+            # "I will not require sponsorship now or in the future.", "Do you confirm you do not need sponsorship?"
+            says_not = re.search(r"(?i)(?<!\bif )\b(?:you|I) (?:do|will|would) not\b[^.?]{0,60}?\b(?:require|need)\b[^.?]{0,60}?"
+                                 r"\bsponsor", text)
+            if says_not and not _NEEDS_SPONSOR_RE.search(text[:says_not.start()]):
+                turned = {"no": "Yes", "yes": "No"}.get((given.text or "").strip().lower())
+                return Value(turned, given.source, confidence=given.confidence)
         if (given.text or "").strip().lower() == "no":
             # "I do not need any sponsorship" / "I do need sponsorship" (Arkansas Blue Cross, 2026-12-02)
             given.aliases = tuple(given.aliases) + ("do not need", "don't need", "do not require", "will not require")
@@ -1888,6 +2135,12 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         places = [o for o in q.options if not _NOT_A_PLACE.search(o)]
         if places:
             return Value("; ".join(places), "profile work_location_preferences (open to all)", confidence=0.95)
+    if key == "relocate" and re.search(r"(?i)\b(?:would|will|do) you (?:need|have) to relocate\b", text) and (
+            not q.options or _yes_no(q.options)):  # whether the job is somewhere else, not whether he'd go
+        home, office = (t1.address.city or "").strip().lower(), (ctx.job.location or "").lower() if ctx.job is not None else ""
+        if not home or not office or "remote" in office:
+            return Value(None, "", note="whether this job's office is away from home: Claude answers")
+        return Value("No" if re.search(rf"\b{re.escape(home)}\b", office) else "Yes", "rule: the office's city against his own")
     if key == "relocate":
         # "Are you open to relocation?" listing offices ("San Francisco, CA", "Seattle, WA", ...) takes the posting's own
         # city: Twitch's San Francisco role got "Seattle, WA", remembered from its Seattle role (2026-12-17)
@@ -2186,6 +2439,10 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             na = [o for o in q.options if re.search(r"(?i)^\W*(n/?a|not applicable)\b", o)]
             if na or not q.options:
                 return Value(na[0] if na else "N/A", "rule: he is over 18, so an under-18 question doesn't apply")
+        # "Are you under 18 years of age?" with Yes and No got "Yes" (Piper Sandler, 2026-12-02)
+        if re.match(r"(?i)^\W*(\d+\W+)?are you (currently )?(under|younger than|less than|below)\b", text):
+            turned = {"yes": "No", "no": "Yes"}.get((tier2(t2.age_18_or_older, "age_18_or_older").text or "").strip().lower())
+            return Value(turned, "profile age_18_or_older (the question asks if he's under 18)")
         return tier2(t2.age_18_or_older, "age_18_or_older")
     if key == "background_check":
         return tier2(t2.background_check_consent, "background_check_consent")
@@ -2306,8 +2563,11 @@ def _approved_answer(q: FormQuestion, approved: AnswersFile) -> Optional[str]:
     return None
 
 
-_ASKS_FOR_WORDS_RE = re.compile(r"(?i)^\W*(?:\(\w+\)\W*)?(?:why|how (?:do|does|did|would|will|have|has|are|can|could)|what|describe"
-                                r"|explain|tell us|(?:please )?(?:share|describe|explain|tell))\b")
+# "If willing to relocate, please list preferred states", "If yes, which states/country would you open to relocating?" and
+# "Where would you relocate to?" got "Yes" too (found 2027-01-01)
+_ASKS_FOR_WORDS_RE = re.compile(r"(?i)^\W*(?:\(\w+\)\W*)?(?:if\b[^,?]{0,60},\s*)?(?:why|where|which|how (?:do|does|did|would|will|have|has|"
+                                r"are|can|could)|what|describe|explain|tell us|(?:please )?(?:share|describe|explain|tell|list|name|"
+                                r"specify|provide|indicate (?:which|where|what)))\b")
 
 
 def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPlan:
@@ -2387,6 +2647,7 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
         answers.append(PlannedAnswer(**base, **planned))
     _autofill_uploads(answers)
     _generic_uploads(answers, questions, ctx)
+    _posting_transcript(answers, ctx)
     _split_street(answers, ctx)
     _lone_address(answers, ctx)
     _address_hint(answers, ctx)
@@ -2438,6 +2699,24 @@ _GENERIC_UPLOAD = re.compile(r"(?i)^\W*(file|upload( a)?( file)?|attach(ment)?( 
                              r"|^\W*(my )?documents?\W+upload\b(?!.*\b(additional|other|supporting|cover|transcript)\b)")
 
 
+OTHER_DOCS_RE = re.compile(r"(?i)\b(?:additional|other|supporting|miscellaneous|supplement\w*)\b.{0,20}"
+                           r"\b(?:documents?|documentation|files?|attachments?|materials?)\b")
+
+
+def _posting_transcript(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
+    """The posting wants a transcript and the form has no box named for one: it goes in the form's box for other
+    documents ("Additional Documents"), which stays empty otherwise."""
+    asked = transcripts_asked(ctx.job.description_text)
+    path = ctx.documents.get(asked[0]) if asked else None
+    if not path or any(a.key == "transcript" for a in answers):
+        return
+    box = next((a for a in answers if a.type == "file" and a.key is None and a.kind in ("skip", "unknown")
+                and OTHER_DOCS_RE.search(a.label or "")), None)
+    if box is not None:
+        box.key, box.kind, box.value, box.confidence, box.note = "transcript", "file", path, 1.0, None
+        box.source = "your transcript: the posting asks for one"
+
+
 def _generic_uploads(answers: list[PlannedAnswer], questions: list[FormQuestion], ctx: AnswerContext) -> None:
     """A form whose upload boxes are only labelled "File" (Laborie on Jobvite, 2026-11-16: both were skipped and the
     resume never went in): with no box named for the resume, the first gets the resume, the second the cover letter."""
@@ -2463,7 +2742,11 @@ def _generic_uploads(answers: list[PlannedAnswer], questions: list[FormQuestion]
 CHOICE_TYPES = ("select", "radio", "multi_select", "yesno", "boolean", "prompt")
 NEVER_REMEMBERED = ("gpa", "resume", "cover_letter", "transcript", "file",
                     # the posting's job type decides these: "90 days" of notice was a full-time role's answer (Fiery)
-                    "applying_for", "notice_period")
+                    "applying_for", "notice_period",
+                    # his pay follows each posting's range: Advantive's "f. $80-$90k" was saved for the next list (2027-01-01)
+                    "salary",
+                    # as does whether it offers help with the move
+                    "relocation_help")
 # these follow the run and today's date: "4-6 Months" until he can start was saved on January 1, right for a few weeks
 # (Wolverine, 2027-01-01). A plain yes or no ("Are you seeking full-time employment upon graduation?") stays true
 _DATED_KEYS = ("start_date", "full_time_start", "graduation_date")
@@ -2597,16 +2880,55 @@ def _cover_letter(q: FormQuestion, base: dict[str, object], ctx: AnswerContext) 
     return PlannedAnswer(**base, kind="unknown" if q.required else "skip", note="this run has no cover letter yet")
 
 
+# A transcript the posting wants with the application: "Must attach a copy of unofficial transcript" (BMW), "Please
+# upload ALL transcripts as part of the application process" (GEICO), "3.3 GPA or above (transcript required)" (ION).
+# Until 2027-01-01 only a box the form itself marks required got one: GEICO's and Nissan's optional boxes stayed empty,
+# and BMW's "Additional Documents" was never used. Not a call's or an AI chat's transcript, and not one for later.
+_TRANSCRIPT_RE = re.compile(
+    r"(?i)(?<!call )(?<!calls )(?<!ai )(?<!chat )(?<!interview )(?<!meeting )(?<!video )(?<!audio )(?<!conversation )"
+    r"(?<!session )(?<!customer )(?<!earnings )\btranscripts?\b(?! of (?:the |our |all )?(?:calls?|meetings?|interviews?|"
+    r"conversations?|sessions?)\b)")
+_TRANSCRIPT_ASKED_RE = re.compile(r"(?i)\b(?:attach|submit|submitted|send|provide|upload|include|enclose|required?|"
+                                  r"requires|must)\b"
+                                  # a line of a list of what to bring: "Unofficial Transcripts"
+                                  r"|^\W*(?:a )?(?:copy of )?(?:your )?(?:(?:un)?official |academic |college |university |"
+                                  r"current |most recent |latest )*transcripts?\b.{0,60}$")
+_TRANSCRIPT_LATER_RE = re.compile(
+    r"(?i)\b(?:up)?on request\b|\bif (?:requested|asked|selected|hired|offered|chosen)\b"
+    r"|\bmay be (?:required|requested|asked)\b|\bonce (?:hired|selected)\b"
+    r"|\b(?:after|upon|before|prior to|at the time of)\b.{0,25}\b(?:offer|hire|hiring|start(?:ing)?|employment|"
+    r"onboarding|interviews?)\b")
+
+
+def transcripts_asked(text: Optional[str]) -> list[str]:
+    """The transcripts a posting wants with the application, as the profile's document names: the current program's, the
+    undergraduate one, or both ("ALL transcripts"). [] when it wants none, or only later ("upon request")."""
+    for piece in re.split(r"[\n\r\u2022;]|(?<=[.!?])\s+", text or ""):
+        if not _TRANSCRIPT_RE.search(piece) or not _TRANSCRIPT_ASKED_RE.search(piece) or _TRANSCRIPT_LATER_RE.search(piece):
+            continue
+        if re.search(r"(?i)\ball\b.{0,30}\btranscripts\b|\bcompleted degree|\b(?:each|every|all) (?:college|universit|"
+                     r"institution|school)|\b(?:under)?graduate and (?:under)?graduate\b", piece):
+            return ["transcript", "undergrad_transcript"]
+        return ["undergrad_transcript" if _UNDERGRAD_TRANSCRIPT_RE.search(piece) else "transcript"]
+    return []
+
+
+# "Undergraduate students must submit a transcript" wants the current one; "your undergraduate transcript" doesn't
+_UNDERGRAD_TRANSCRIPT_RE = re.compile(r"(?i)\b(?:under-?\s?grad(?:uate)?|bachelor'?\u2019?s?)(?: degree)? transcripts?\b"
+                                      r"|\btranscripts? (?:from|for|of) (?:your |the )?(?:under-?\s?grad|bachelor)")
+
+
 def _transcript(q: FormQuestion, base: dict[str, object], ctx: AnswerContext) -> PlannedAnswer:
-    """A required transcript upload gets the current program's transcript, or the undergraduate one when the question
-    asks for that. Optional transcript uploads stay empty (Vatsal: "if needed")."""
+    """A transcript upload the form or the posting requires gets the current program's transcript, or the undergraduate
+    one when the question asks for that. Other optional transcript uploads stay empty (Vatsal: "if needed")."""
     undergrad = re.search(r"(?i)under ?grad|bachelor", f"{q.label} {q.description or ''}")
     which = "undergrad_transcript" if undergrad else "transcript"
-    if not q.required:
+    if not q.required and not transcripts_asked(ctx.job.description_text):
         return PlannedAnswer(**base, kind="skip", note="optional transcript upload: left empty")
     path = ctx.documents.get(which)
     if not path:
-        return PlannedAnswer(**base, kind="unknown", note=f"asks for a transcript: set documents.{which} in data/profile.yaml")
+        return PlannedAnswer(**base, kind="unknown" if q.required else "skip",
+                             note=f"asks for a transcript: set documents.{which} in data/profile.yaml")
     return PlannedAnswer(**base, kind="file", value=path, confidence=1.0,
                          source="your undergraduate transcript" if undergrad else "your transcript")
 

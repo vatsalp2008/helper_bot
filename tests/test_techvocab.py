@@ -98,6 +98,8 @@ def test_comparisons_are_masked(vocab) -> None:  # type: ignore[no-untyped-def]
         ("Gemini API (Gemma 4)", ["Gemini API", "Gemma 4", "Gemma"]),
         ("DataFusion (Apache Arrow query engine)", ["DataFusion"]),
         ("**C# (new)**", ["C#"]),
+        # a survey in two years: "2024" became a technology of every project dated 2024 (2027-01-01)
+        ("CES 2022/2024 (Cooperative Election Study)", ["CES 2022", "Cooperative Election Study", "CES"]),
     ],
 )
 def test_split_tech_item(item: str, expected: list[str]) -> None:

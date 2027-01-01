@@ -117,6 +117,15 @@ def test_business_intelligence_roles_are_searched() -> None:  # Lifeway, 2026-11
     assert not wanted("Business Development Intern", "Austin, TX")
 
 
+def test_technical_program_internships_are_searched() -> None:  # NVIDIA, 2027-01-01
+    from helper.find import dropped_by, wanted
+    for title in ("Technical Program Management Intern", "Technical Program Manager Intern - Summer 2027", "TPM Intern",
+                  "Technology Summer 2027 Intern (Undergraduate)", "Technology Internship"):
+        assert wanted(title, "Santa Clara, CA") and dropped_by(title) == "", title
+    for title in ("Technical Program Manager", "Technology Sales Intern", "Veterinary Technology Intern"):
+        assert not wanted(title, "Santa Clara, CA"), title
+
+
 def test_platform_engineering_internships_are_searched() -> None:  # Illumio, 2026-11-23
     assert wanted("Engineering Intern, Architecture Platform", "Sunnyvale, CA")
     assert wanted("Engineering Intern, Security Platforms", "Sunnyvale, CA")
@@ -585,6 +594,38 @@ def test_postings_only_a_title_rule_left_out_are_recorded(repo) -> None:  # type
     assert "Left out by their titles only: 3 early-career postings" in find.summary(found, src, 24, "x")
     assert "Left out" not in find.summary(found, find.Sources(), 24, "x")
     assert find.dropped_by("Software Engineer Intern, Master's/PhD") == ""  # open to master's students, so wanted
+
+
+def test_an_adp_job_is_known_under_either_of_its_numbers() -> None:  # ASTM, 2027-01-01
+    """One list linked the job by ADP's item id, another by its shorter number, so it came back as new five hours later."""
+    from helper.find import Found, adp_numbers, drop_adp_twins
+
+    page = "https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=aa-1"
+    jobs = {"9202099531856_92": "674120", "9202099531856_1": "674111", "9202099523990_42": "674118"}
+    asked: list[str] = []
+
+    def get(url: str) -> Any:
+        asked.append(url)
+        number = url.split("/job-requisitions/")[1].split("?")[0]
+        item = next((i for i, short in jobs.items() if number in (i, short)), None)
+        return {"itemID": item, "customFieldGroup": {"stringFields": [
+            {"nameCode": {"codeValue": "CareerCenterRefId"}},
+            {"nameCode": {"codeValue": "ExternalJobID"}, "stringValue": jobs[item]}]}} if item else None
+
+    def found(*links: str) -> list[Found]:
+        return [Found(url=u, company="Acme", title="Data Intern", location="Austin, TX", ats="adp", source="list: x",
+                      posted_at="2027-01-01") for u in links]
+
+    assert adp_numbers(f"{page}&jobId=674120", get) == {"674120", "9202099531856_92"}
+    known = {f"{page}&jobId=9202099531856_92&requisitionId=9202099531856_92", "https://example.com/jobs/674111"}
+    kept = drop_adp_twins(found(f"{page}&jobId=674120", f"{page}&jobId=674111",
+                                f"{page}&jobId=9202099531856_1&requisitionId=9202099531856_1"), known, get)
+    assert [f.url for f in kept] == [f"{page}&jobId=674111"]  # 674120 is known; _1 is 674111 again
+    # ADP doesn't answer: the posting stays, and another site's posting is never asked about
+    asked.clear()
+    gone = found(f"{page}&jobId=999999", "https://example.com/jobs/1")
+    assert drop_adp_twins(gone, known, lambda url: None) == gone
+    assert drop_adp_twins(gone[1:], known, get) == gone[1:] and asked == []
 
 
 def test_a_feed_no_list_has_linked_for_a_year_is_forgotten() -> None:

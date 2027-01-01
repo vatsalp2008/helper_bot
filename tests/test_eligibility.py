@@ -630,6 +630,20 @@ def test_the_same_title_with_another_id_link_or_location_is_a_different_posting(
     assert "possible_duplicate" not in levels(no_location)  # can't confirm, so no flag
 
 
+def test_an_adp_job_under_its_other_number_is_a_possible_duplicate() -> None:  # ASTM, 2027-01-01
+    page = "https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=aa-1"
+    item = f"{page}&jobId=9202099531856_92&requisitionId=9202099531856_92"
+    old = CompanyApplication(id=4, company="Acme International", role_title="Intern, Materials Data", status="drafted",
+                             job_url=item, location="Springfield, PA, US")
+    same = find_duplicates(f"{page}&jobId=674120", "Acme International", "Intern, Materials Data", [old],
+                           location="Springfield, PA")
+    assert [d.kind for d in same] == ["possible"] and "two numbers" in same[0].reason
+    # another title, or another number of the same kind, is another job
+    assert find_duplicates(f"{page}&jobId=674120", "Acme International", "Intern, Product", [old]) == []
+    assert find_duplicates(f"{page}&jobId=9202099523990_42", "Acme International", "Intern, Materials Data", [old],
+                           location="Springfield, PA") == []
+
+
 def test_without_a_link_only_company_title_and_location_together_suggest_a_duplicate() -> None:
     e = check_url(None, [dup(8, url=GH, location="Seattle, WA")], location="Seattle, WA")
     assert levels(e)["possible_duplicate"] == "note" and not e.blocked
@@ -1226,6 +1240,29 @@ def test_a_summer_start_named_only_by_its_date_is_summer() -> None:  # Illumio a
     assert _season("College Intern - Product Management Student Lending", sallie) == ("summer", 2027)
     assert check(sallie, title="College Intern - Product Management Student Lending").grad_date == "December 2027"
     assert _season("Data Analyst", "Starting 6/07/27. A full-time role.") == (None, None)
+
+
+def test_a_student_named_by_the_graduation_month_is_a_window() -> None:  # Dollar Tree, 2027-01-01: listed as eligible
+    from helper.eligibility import _grad_window
+
+    words = ["May 2028 student pursuing a degree in Computer Science, Data Analytics or a related technical field."]
+    assert _grad_window(words)[:2] == ((2028, 5), (2028, 5))
+    assert _grad_window(["May 2028 graduation required."])[:2] == ((2028, 5), (2028, 5))
+    # the co-op after the internship, not the internship
+    assert _grad_window(["May 2028 graduation required for co-op eligibility."])[:2] == (None, None)
+    assert _grad_window(["June 2027 students start with a week of training."])[:2] == (None, None)
+    posting = "Dollar Tree internship, Summer 2027.\n- " + words[0]
+    assert "grad_window" in levels(check(posting, title="Merchandising Intern, Summer 2027"))
+
+
+def test_an_internship_that_names_only_its_months_is_a_summer_one() -> None:  # ASTM, 2027-01-01
+    from helper.eligibility import _season
+
+    astm = "Time Requirements & Compensation: 35 hours per week, June through August. Compensation: $20.00/Hour"
+    assert _season("Intern, Additive Manufacturing Data Analyst", astm, date(2027, 1, 1)) == ("summer", 2027)
+    assert _season("Data Intern", "Full-time, May - mid August, on site.", date(2026, 12, 1)) == ("summer", 2027)
+    assert _season("Data Analyst", astm, date(2027, 1, 1)) == (None, None)  # not an internship
+    assert _season("Data Intern", "You may work until August.", date(2027, 1, 1)) == (None, None)
 
 
 @pytest.mark.parametrize("title", [

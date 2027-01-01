@@ -46,6 +46,11 @@ def test_a_listed_posting_moves_along_and_leaves_once_sent(repo: Path) -> None:
     row = _row(paths, cfg)
     assert row["status"] == "needs_you" and "CAPTCHA" in row["reason"]
     # Wurl (2026-11-20): the question under the heading is what's waiting
+    # an assessment step (Dollar Tree, 2027-01-01): the message's second line, the page's text, stays off the list
+    hunt.on_fill_message(paths, cfg, "r1", "Mockco wants its own assessment test before the application goes on, and the "
+                         "test is yours: take it in the window.\nThe page says: \"Alex Example\"")
+    row = _row(paths, cfg)
+    assert row["status"] == "needs_you" and "assessment test" in row["reason"] and "Alex" not in row["reason"]
     hunt.on_fill_message(paths, cfg, "r1", "Only you can answer these; fill them in the window:\n"
                                            "  How many hours per week would you be available?")
     assert _row(paths, cfg)["reason"] == ("Only you can answer these; fill them in the window: How many hours per "
@@ -140,6 +145,31 @@ def test_a_link_without_the_job_id_query_takes_its_runs_details(repo: Path) -> N
     row = _row(paths, cfg, link)
     assert (row["company"], row["title"], row["location"], row["run_id"], row["status"]) == (
         "Asana", "Software Engineer Intern", "Vancouver, BC", "r8", "skipped")
+
+
+def test_a_posting_listed_under_another_link_is_not_queued_twice(repo: Path) -> None:  # Toll Brothers, 2027-01-01
+    paths, cfg = _setup(repo)
+    built = "https://jobs-acme.icims.com/jobs/26870/job?mobile=true&needsRedirect=false"
+    other = "https://jobs-acme.icims.com/jobs/26870/2027-internship-program%3a-software-engineering-intern/job"
+    hunt.add(paths, cfg, [built], fetch=lambda url: {"company": "Acme Homes", "title": "SWE Intern", "ats": "icims"})
+
+    def no_fetch(url: str) -> dict:
+        raise AssertionError("it's on the list already")
+
+    [line] = hunt.add(paths, cfg, [other], fetch=no_fetch)
+    assert line.startswith("already listed: Acme Homes | SWE Intern (the same posting as #")
+    assert "queued, under another link" in line and built in line
+    conn = open_db(paths, cfg)
+    try:
+        assert queue.find(conn, other) is None
+    finally:
+        conn.close()
+    # another job on that site, and the same number on another company's, are postings of their own
+    for link in ("https://jobs-acme.icims.com/jobs/26871/job", "https://jobs-other.icims.com/jobs/26870/job"):
+        assert hunt.add(paths, cfg, [link], fetch=lambda url: {})[0].startswith("added")
+    # --skip still records the link it's given, and leaves the built one alone
+    hunt.add(paths, cfg, [other], status="skipped", reason="the same job", fetch=lambda url: {})
+    assert (_row(paths, cfg, other)["status"], _row(paths, cfg, built)["status"]) == ("skipped", "queued")
 
 
 def test_same_posting_needs_the_same_id() -> None:

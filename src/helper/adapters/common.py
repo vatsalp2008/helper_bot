@@ -176,6 +176,21 @@ def visible_errors(form: Any) -> list[str]:
         return ["helper couldn't read the form to check it for errors"]
 
 
+def errors_after_leaving(form: Any, wait_ms: int = 800) -> list[str]:
+    """visible_errors once the box filled last is left. Some forms check a box only then: Paylocity still said "Please
+    accept the acknowledgement" under the one helper had just ticked, and the finished form waited for him (SetPoint,
+    2027-01-01)."""
+    errors = visible_errors(form)
+    if not errors:
+        return errors
+    try:
+        form.evaluate("() => { const e = document.activeElement; if (e && e !== document.body && e.blur) e.blur(); }")
+        form.wait_for_timeout(wait_ms)
+    except Exception:
+        return errors
+    return visible_errors(form)
+
+
 def is_confirmation(page: Any, form: Optional[Any] = None, hosts: tuple[str, ...] = ()) -> bool:
     """The page, the frame that held the form, or an embedded ATS frame shows a confirmation."""
     frames = [page.main_frame] + ([form] if form is not None and form is not page.main_frame else [])

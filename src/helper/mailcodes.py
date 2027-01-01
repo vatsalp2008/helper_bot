@@ -127,7 +127,8 @@ def _initials(company: str, sender: str) -> bool:
     return "".join(re.findall(r"[A-Z]", sender or "")).startswith(short)
 
 
-_MAIL_WORDS = ("careers", "career", "jobs", "job", "recruiting", "recruitment", "talent", "hiring", "hr")
+# "group": BMW's code came from BMW Group Recruiting at bmwgroup.com, and the window waited for it (2027-01-01)
+_MAIL_WORDS = ("careers", "career", "jobs", "job", "recruiting", "recruitment", "talent", "hiring", "hr", "group")
 
 
 def _own_domain(company: str, domain: str) -> bool:

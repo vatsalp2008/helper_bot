@@ -176,6 +176,8 @@ case_sensitive: [Go, R, C, Ray, Swift, Rust, Ruby, Express, Flask, Combine, Room
                  Mistral, Tableau, Kivy,
                  # master-list names that are also everyday words or abbreviations
                  Async Processing, DataStore, CLIP, RAG, DiD, SMOTE, Angular, Bash, Shell,
+                 # "fewer words" in a letter read as Microsoft Word (adidas, 2027-01-01)
+                 Word, Outlook,
                  # common names that are also everyday words
                  Rails, Impala, Dagger, Retrofit, Capacitor, Bootstrap, Parcel, Rollup, Leaflet, Packer, Vagrant,
                  Rancher, Cypress, Puppeteer, Espresso, Prettier, Yarn, Windsurf, SAP, Pillow, Flax, Gazebo,
@@ -198,7 +200,11 @@ ignore: ["R&D", "Q&A", "C-suite", "C-level", "go-to-market", "A/B", "R squared",
          # PNWER's "Experience Expo" (Northeastern's program) isn't the Expo framework, and "C$5M" (Canadian dollars)
          # isn't the C language: both landed in PNWER's allowed tech (2026-12-23)
          "Experience Expo", "C$", "B.C.",  # and "B.C." (British Columbia)
-         "Hong Kong"]  # Pega's footer lists its Hong Kong office: not the Kong API gateway (2026-12-24)
+         "Hong Kong",  # Pega's footer lists its Hong Kong office: not the Kong API gateway (2026-12-24)
+         # "Go to the floor before the office" (Advantive), "Go back to the job list" (Paycor's footer), "Go deep in your
+         # craft" (Appodeal) aren't the Go language (2027-01-01). "Go to" alone stays: "we use Go to build services"
+         "Go to the", "Go back to", "Go deep in", "Go deeper", "Go further", "Go beyond", "Go above and beyond",
+         "Go the extra mile"]
 
 implies:
   Supabase: [PostgreSQL]  # Supabase's database is PostgreSQL

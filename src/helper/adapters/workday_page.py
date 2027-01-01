@@ -197,6 +197,8 @@ def step_kind(step: Optional[str]) -> str:
         return "self_identify"
     if re.search(r"voluntary|disclosure", s):
         return "disclosures"
+    if re.search(r"\bassessments?\b", s) and "self" not in s:  # "Take Assessment": the employer's own test (Copart)
+        return "assessment"
     return "questions"
 
 
@@ -533,6 +535,21 @@ def upload(page: Any, where: Any, pdf: Path, *, replace: bool = True) -> tuple[b
     except Exception:
         return False, pdf.name, "the upload didn't finish"
     return True, pdf.name, ""
+
+
+def add_file(page: Any, where: Any, path: Path) -> bool:
+    """Put one more file in an upload box that takes several, next to the ones already there."""
+    box = where.locator("input[type=file][multiple]")
+    if not box.count():
+        return False
+    done = where.locator("[data-automation-id=file-upload-successful]")
+    before = done.count()
+    box.first.set_input_files(str(path))
+    for _ in range(60):
+        if done.count() > before:
+            return True
+        page.wait_for_timeout(500)
+    return False
 
 
 # --------------------------------------------------------------------------- My Experience

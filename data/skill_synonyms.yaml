@@ -2629,3 +2629,12 @@ synonyms:
       - "already approved: Microsoft SQL Server, MS-SQL, MSSQL"
     approved: true
     note: Added 2026-12-31 for Berkeley Research Group's Associate, JR101336 ("experience with MS SQL Server, R, Python, Stata, SAS, Tableau, Snowflake, Alteryx, Databricks, or Teradata is highly desirable"). The posting's name for SQL Server, which the master Skills section lists without a project tie; no T-SQL, stored procedures or SQL Server DBA work is claimed.
+
+  - term: Design of Experiments
+    evidence:
+      - "experimentiq: end-to-end A/B testing and causal inference platform with an experiment builder, power analysis, consistent-hashing variant assignment, CUPED variance reduction and sequential testing (O'Brien-Fleming)"
+      - "forum: a pre-registered blind test on 152 ballot measures, with four designs declared in advance, a seeded lottery splitting development and sealed test measures, and everything frozen before any test run"
+      - "echocoach: compared two system prompt variants on a 25-30 case labeled test set across 5 difficulty tiers, with a 4-axis rubric and t-tests with p-values"
+      - "already approved: Experimental Design, Experiment Design, Hypothesis Testing"
+    approved: true
+    note: Added 2027-01-01 for ASTM International's Intern, Additive Manufacturing Materials Data, requisition 1653 ("Basic statistics; exposure to design of experiments is a plus"). The posting's name for the approved Experimental Design, planning controlled comparisons in his own projects; no factorial, Taguchi or response-surface designs and no physical build or mechanical test experiments are claimed.

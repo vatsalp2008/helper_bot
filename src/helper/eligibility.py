@@ -20,7 +20,8 @@ from urllib.parse import urlparse
 
 from pydantic import Field
 
-from .ats import detect_ats, job_id_from_url, job_id_key, normalize_url, oracle_job_key, text_job_id
+from .ats import (adp_other_number, detect_ats, job_id_from_url, job_id_key, normalize_url, oracle_job_key,
+                  text_job_id)
 from .companies import contains_word, norm_title, same_company
 from .dates import parse_month_year
 from .htmltext import plain_spaces
@@ -93,13 +94,15 @@ def find_duplicates(url: Optional[str], company: str, role_title: str, applicati
         if ids & a_ids and other_site and same_company(a.company, company):
             found.append(Duplicate(application=a, kind="exact", reason="same job id on another of the company's sites"))
             continue
-        if job_id and a_id and ats == a_ats and ats != "unknown":
+        # ADP's two numbers for one job can't be compared (ASTM's 674120 is 9202099531856_92, 2027-01-01)
+        two_numbers = ats == a_ats == "adp" and adp_other_number(job_id, a_id)
+        if job_id and a_id and ats == a_ats and ats != "unknown" and not two_numbers:
             if job_id_key(job_id) == job_id_key(a_id):
                 found.append(Duplicate(application=a, kind="exact", reason="same job id"))
             continue  # both have ids: different ids are different postings
         a_norm = normalize_url(a.job_url)
         two_sites = False
-        if norm and a_norm:
+        if norm and a_norm and not two_numbers:
             if norm == a_norm:
                 found.append(Duplicate(application=a, kind="exact", reason="same link"))
                 continue
@@ -114,7 +117,10 @@ def find_duplicates(url: Optional[str], company: str, role_title: str, applicati
         if not (title and same_company(a.company, company) and norm_title(a.role_title) == title):
             continue
         a_place = _norm_location(a.location)
-        if place and a_place == place:
+        if two_numbers and (place in a_place or a_place in place):  # "Springfield, PA" and "Springfield, PA, US"
+            found.append(Duplicate(application=a, kind="possible", reason="same company and title; ADP gives one job two "
+                                                                          "numbers, so the links can't be compared"))
+        elif place and a_place == place:
             found.append(Duplicate(application=a, kind="possible", reason=(
                 "same company, title and location on another of its sites (SuccessFactors)" if two_sites
                 else "same company, title and location; no link to compare")))
@@ -675,6 +681,13 @@ def _when_range(text: str) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
 _SEASON_LIST = rf"(?:{_SEASONS})(?:\s*/\s*(?:{_SEASONS}))*\s+\d{{4}}"
 
 
+# "May 2028 student pursuing a degree in Computer Science" (Dollar Tree, 2027-01-01) names the month they graduate. Its "May
+# 2028 graduation required for co-op eligibility" is about a later co-op, not the internship
+_DATED_STUDENT_RE = re.compile(rf"(?i)\b((?:{_MONTHS})\.?\s+(?:of\s+)?\d{{4}})\s+"
+                               r"(?:students?\s+(?:pursuing|enrolled|majoring|studying)\b"
+                               r"|graduation(?:\s+date)?\s+(?:is\s+)?required\b(?!\s+for\s+(?:the\s+)?co-?op\b))")
+
+
 def _grad_window(sentences: list[str], today: Optional[date] = None
                  ) -> tuple[Optional[tuple[int, int]], Optional[tuple[int, int]], list[str]]:
     """Lower and upper bounds on the graduation date the posting asks for, with the sentences that say so. A window
@@ -698,7 +711,7 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
         if _OTHER_POSTING_RE.search(sentence):
             continue
         s = _SCHOOL_YEAR_RE.sub(" ", _ROLE_START_RE.sub(" ", sentence))
-        if not grad.search(after_graduation.sub(" ", s)):
+        if not grad.search(after_graduation.sub(" ", s)) and not _DATED_STUDENT_RE.search(s):
             continue
         found = False
         for m in re.finditer(rf"(?i)\b(?:between|from)\s+({_WHEN})\s+(?:and|to|through|-|–)\s+({_WHEN})"
@@ -742,6 +755,13 @@ def _grad_window(sentences: list[str], today: Optional[date] = None
             # its hires graduate; find listed it as eligible for a May 2027 graduate
             m = re.search(rf"(?i)\b((?:{_MONTHS})\.?\s+(?:of\s+)?\d{{4}}|(?:{_SEASONS})\s+(?:of\s+)?\d{{4}})"
                           rf"\s+(?:grads?|graduates)\b", s)
+            r = _when_range(m.group(1).replace(".", "")) if m else None
+            if r:
+                lower = max(lower, r[0]) if lower else r[0]
+                upper = min(upper, r[1]) if upper else r[1]
+                found = True
+        if not found:
+            m = _DATED_STUDENT_RE.search(s)
             r = _when_range(m.group(1).replace(".", "")) if m else None
             if r:
                 lower = max(lower, r[0]) if lower else r[0]
@@ -1051,6 +1071,13 @@ def _season_named(title: str, text: str, today: Optional[date] = None) -> tuple[
             rf"(?i)(?:\b(?:from|between)\s+(?:{edge})?|\b{edge})(?:may|june)\b(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?\s*"
             rf"(?:to|through|until|and|-)\s*{edge}?(?:july|august|september)\b"
             rf"(?!\s*\d{{1,2}}(?:st|nd|rd|th)?,?\s*20\d\d)", text[:6000]):
+        return "summer", today.year + 1 if today.month >= 8 else today.year
+    # an internship that names its months alone: "35 hours per week, June through August" (ASTM, 2027-01-01: read as no
+    # season, so May 2027 instead of December)
+    if today is not None and re.search(r"(?i)\bintern", title) and re.search(
+            r"(?i)\b(?:may|june?)\b(?:\s+\d{1,2}(?:st|nd|rd|th)?)?\s*(?:to|through|thru|until|-|\u2013)\s*"
+            r"(?:(?:early|mid|late)[- ]|(?:the )?(?:end|middle) of )?(?:july?|aug(?:ust)?|sept?(?:ember)?)\b"
+            r"(?!\s*\d{1,2}(?:st|nd|rd|th)?,?\s*20\d\d)", text[:6000]):
         return "summer", today.year + 1 if today.month >= 8 else today.year
     # a table of start dates with no year: "Start Date | End Date 12 Weeks ... 10-May, 24-May, 7-Jun, 21-Jun"
     # (TerraPower, 2026-12-04)

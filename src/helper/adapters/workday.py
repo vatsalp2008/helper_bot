@@ -35,6 +35,7 @@ from .common import FieldResult
 
 HOSTS = ("myworkdayjobs.com", "myworkdaysite.com", "workday.com")
 ACCOUNT_FORM_WAIT = 30  # seconds for the sign-in form before helper says so (it keeps watching after)
+ASSESSMENT_NEXT_WAIT = 20  # seconds for Next to leave an assessment step that's already done
 LOST_LIMIT = 15  # one-second looks for a Workday step before a blank page is refreshed, then handed over
 _JOBS_RE = re.compile(r"^https?://(?P<tenant>[\w-]+)\.(?P<dc>wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?"
                       r"(?P<site>[^/?#]+)/(?P<path>job/[^?#]+?)/?(?:/apply(?:/[^?#]*)?)?(?:[?#].*)?$")
@@ -306,6 +307,9 @@ class FlowContext:
     # True once the employer's thank-you email for this posting is in Gmail (mailcodes.applied_checker): the proof when
     # the page after Apply isn't one helper knows (L3Harris' SuccessFactors candidate portal, 2026-12-29)
     confirm_email: Optional[Callable[[], bool]] = None
+    # the transcripts this posting wants with the application (answers.transcripts_asked), for a form whose own boxes don't
+    # ask for one: BMW's "Must attach a copy of unofficial transcript" (2027-01-01). Empty for every other posting
+    transcripts: list[Path] = field(default_factory=list)
 
 
 @dataclass
@@ -456,6 +460,22 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
             wp.install_submit_watch(page)
             out.reached_review = True
             return out
+        if kind == "assessment":
+            # the employer's own test as a step of the form (Fifth Third, 2026-12-15; Copart, 2026-12-30; Dollar Tree,
+            # 2027-01-01): "You must complete the assessment test to continue with your job application." Tests are
+            # Vatsal's. Next goes on when he already took it, so helper tries it once
+            try:
+                wp.click_next(page)
+            except Exception:
+                pass
+            if _wait_for_new_step(page, ctx, step, quiet=True, seconds=ASSESSMENT_NEXT_WAIT):
+                continue
+            ctx.say(f"{ctx.company} wants its own assessment test before the application goes on, and the test is yours: "
+                    f"take it from the '{step}' page in the window, then click Save and Continue. helper fills the rest."
+                    + _page_says(page))
+            if not _wait_for_new_step(page, ctx, step):
+                return out
+            continue
         filled_steps[step] = filled_steps.get(step, 0) + 1
         if filled_steps[step] > 2:  # back on a page helper already filled twice: leave it to Vatsal
             ctx.say(f"Workday keeps returning to '{step}'. Finish this page in the window and click Next; helper "
@@ -711,6 +731,12 @@ def _upload_resume(page: Any, ctx: FlowContext) -> list[FieldResult]:
     if not where.count():
         return []
     ok, shown, detail = wp.upload(page, where, ctx.resume_pdf)
+    # the posting asks for a transcript ("please submit your cover letter, resume and an unofficial copy of your academic
+    # transcript", Bank of Montreal) and Workday has no box for one here: it goes next to the resume. Never a reason to
+    # stop: a later page may have its own box for it
+    for path in ctx.transcripts if ok else []:
+        ctx.say(f"The posting asks for a transcript: {path.name} "
+                + ("is next to the resume." if wp.add_file(page, where, path) else "didn't go in next to the resume."))
     return [FieldResult("workday:resume", "Resume/CV", ok, shown, detail)]
 
 

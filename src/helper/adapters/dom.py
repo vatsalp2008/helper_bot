@@ -901,6 +901,10 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         box = _inside(block, "input[type=file]")
         if _choose_through_trigger(root, box, upload):
             return True, upload.name, ""
+        if not box.count() and wait_for_upload(root, upload.name, 1500):
+            # the page's other upload box took it: once Paylocity's "Apply with resume" has the file, its name and Remove
+            # stand where "Select Resume to Upload" was (SetPoint, 2027-01-01)
+            return True, upload.name, "already on the form"
         box.set_input_files(str(upload))
         if not wait_for_upload(root, upload.name) and not _holds_file(box):
             # the page never showed the file and its box let it go: Netflix's resume box ignored it, and helper
@@ -948,13 +952,22 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
                 select.focus(timeout=3000)
             except Exception:
                 pass
+        from ..answers import us_state_name
+
+        words = [a.value]
+        if a.key == "address_state" and (name := us_state_name(a.value)):
+            words.append(name)  # a list of names drawn only once the country is picked, after "WA" was planned (Advantive)
+
+        def choice() -> Optional[int]:
+            return next((i for w in words if (i := _pick(w, options)) is not None), None)
+
         for _ in range(3):
-            index = _pick(a.value, options)
+            index = choice()
             while index is None and not [o for o in options if o and not _PLACEHOLDER.match(o)] \
                     and time.monotonic() < end:
                 time.sleep(0.3)
                 options = [o.strip() for o in select.locator("option").all_inner_texts()]
-                index = _pick(a.value, options)
+                index = choice()
             if index is None:
                 return False, a.value, f"no option matches '{a.value}'"
             # focused first and left after, as a click does: a page may start listening to a box only once it has
@@ -963,7 +976,10 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
                 select.focus(timeout=3000)
             except Exception:
                 pass
+            sends_back = _sends_page_back(select)
             select.select_option(index=index)
+            if sends_back and _page_came_back(root, select):
+                return True, options[index], ""  # fill_form looks again, once the boxes are marked anew
             try:
                 select.evaluate("s => s.blur()")
             except Exception:
@@ -1049,7 +1065,49 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
         return True, number.group(0), ""
     typed = _masked_date(field.get_attribute("placeholder") or "", a.value)
     field.fill(typed)
+    if typed.strip() and _shows_nothing(field):
+        # Paylocity's "Available to Start" turns into a date box once it has focus and throws away a date written any
+        # other way. helper counted it as filled, and the form refused Next (SetPoint, 2027-01-01)
+        if (field.get_attribute("type") or "").lower() in ("date", "month"):
+            typed = _date_for(field, date_text(a.value))
+            field.fill(typed)
+        else:
+            field.press_sequentially(typed, delay=30)
+        if _shows_nothing(field):
+            return False, a.value, "the box didn't keep what helper typed"
     return True, typed, ""
+
+
+def _shows_nothing(field: Any) -> bool:
+    """Whether a box is still empty a moment after helper typed into it. A box that's gone can't say."""
+    time.sleep(0.15)
+    try:
+        return not (field.input_value(timeout=2000) or "").strip()
+    except Exception:
+        return False
+
+
+def _sends_page_back(select: Any) -> bool:
+    """An ASP.NET dropdown that sends the page to its server with each pick, which then draws it again."""
+    try:
+        return "__doPostBack" in (select.get_attribute("onchange", timeout=2000) or "")
+    except Exception:
+        return False
+
+
+def _page_came_back(root: Any, select: Any) -> bool:
+    """Wait for the page such a pick draws again, where the marks reading put on the boxes are gone: looking for the old
+    Country box took a minute and read as a failure, though its pick had held (Advantive's Hirebridge form, 2027-01-01)."""
+    try:
+        select.wait_for(state="detached", timeout=5000)
+    except Exception:
+        return False
+    for state, timeout in (("domcontentloaded", 15000), ("networkidle", 5000)):
+        try:
+            root.wait_for_load_state(state, timeout=timeout)
+        except Exception:
+            pass
+    return True
 
 
 def _masked_date(placeholder: str, value: str) -> str:

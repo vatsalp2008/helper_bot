@@ -118,6 +118,27 @@ def oracle_job_key(url: Optional[str]) -> str:
     return f"oracle:{host}#{m.group(1)}" if host and m else ""
 
 
+# ADP gives one job two numbers: its item id, and the shorter one its career page's links carry. ASTM's Data Analyst
+# internship, built that morning as 9202099531856_92, came back from another list as 674120 (2027-01-01); the Milwaukee
+# Bucks' two and Illinois Housing's did the same in December
+_ADP_ITEM_RE = re.compile(r"^\d{10,}_\d+$")
+
+
+def adp_job(url: Optional[str]) -> Optional[tuple[str, str]]:
+    """(client id, job number) for a posting on workforcenow.adp.com, else None."""
+    parsed = urlparse(url or "")
+    if (parsed.hostname or "").lower() != "workforcenow.adp.com":
+        return None
+    query = {k.lower(): v for k, v in parse_qsl(parsed.query)}
+    job = query.get("jobid") or query.get("requisitionid") or ""
+    return (query.get("cid", ""), job.lower()) if job else None
+
+
+def adp_other_number(a: Optional[str], b: Optional[str]) -> bool:
+    """Whether two ADP job numbers are of its two kinds, so that they can differ and still name one job."""
+    return bool(a and b) and bool(_ADP_ITEM_RE.match(a or "")) != bool(_ADP_ITEM_RE.match(b or ""))
+
+
 # The posting's own labelled id in its text: "Req ID: 531443" on jobs.sw.siemens.com, whose links carry a GUID, and
 # "Job ID\n531443" on siemens.avature.net/.../JobDetail/531443. One Siemens job on its two sites read as two postings,
 # and three were built again five days after he'd applied (2026-12-25)
@@ -146,14 +167,23 @@ def job_id_key(job_id: Optional[str]) -> str:
 # only in the query: without these keys every posting on one site read as one link (Chicago Transit's four, 2026-12-20).
 # UKG's OpportunityDetail?opportunityId=<uuid> too: CoServ's Business Systems Analyst read as its Software Engineering
 # posting (2026-12-23). And Avature's ApplicationMethods?folderId=<n>: once one Siemens posting was sent, the others read
-# as already applied (2026-12-23)
+# as already applied (2026-12-23). And Kronos's ta/<company number>.careers?ShowJob=<n> (2027-01-01)
 _ID_QUERY_KEYS = {"token", "gh_jid", "jobid", "job_id", "jid", "id", "req", "reqid", "requisitionid", "job",
-                  "career_job_req_id", "company", "opportunityid", "folderid"}
+                  "career_job_req_id", "company", "opportunityid", "folderid", "showjob"}
+# These name the job only when the path doesn't: Point72's CSJobDetail?jobCode=CSS-0011537 (15 jobs on one page address),
+# Taleo Business Edition's requisition.jsp?org=MGE&rid=2158 (every employer on phf01 shares it), Eightfold's
+# careers/job?pid=, a company page's ?ashby_jid=, Indeed's viewjob?jk= and PageUp's lJobID. With one of its jobs known,
+# each of these pages hid all its others from the search (2027-01-01). On a link whose path has its own job number they
+# can be anything, a partner's id say, so there they don't count
+_BARE_PATH_ID_KEYS = {"jobcode", "ashby_jid", "pid", "jk", "rid", "org", "ljobid"}
+_PATH_JOB_RE = re.compile(r"(?i)\d{5,}|[0-9a-f]{8}-[0-9a-f]{4}-")
+# RippleHire's candidate/?token=...#detail/job/56559 and JobDiva's portal/?a=...#/jobs/32957599: the job is in the fragment
+_FRAGMENT_JOB_RE = re.compile(r"(?i)(?:^|/)jobs?/(\d{4,})(?:/|$)")
 
 
 def normalize_url(url: Optional[str]) -> Optional[str]:
-    """Host, path and job-id query keys only: no scheme, www, tracking query, fragment, trailing slash, or
-    apply/application suffix."""
+    """Host, path and the parts that name the job (query keys, a fragment's job number) only: no scheme, www, tracking
+    query, trailing slash, or apply/application suffix."""
     if not url:
         return None
     parsed = urlparse(url.strip())
@@ -161,10 +191,14 @@ def normalize_url(url: Optional[str]) -> Optional[str]:
     # "%2C" and "," are one link: careers.yazaki.com/job/Canton-Intern%2C-Software-... came back as new (2026-12-26)
     path = re.sub(r"/(?:apply|application)(?:/(?:applyManually|autofillWithResume|useMyLastApplication))?/?$", "",
                   unquote(parsed.path).rstrip("/"), flags=re.I)
+    names_job = bool(_PATH_JOB_RE.search(path))
+    wanted = _ID_QUERY_KEYS if names_job else _ID_QUERY_KEYS | _BARE_PATH_ID_KEYS
     keep: list[str] = []
-    for key, value in sorted((k.lower(), v) for k, v in parse_qsl(parsed.query) if k.lower() in _ID_QUERY_KEYS):
+    for key, value in sorted((k.lower(), v) for k, v in parse_qsl(parsed.query) if k.lower() in wanted):
         if not any(k.endswith(f"={value}") for k in keep):  # ADP's jobId=<n>&requisitionId=<n> names one job twice
             keep.append(f"{key}={value}")
+    if not names_job and (m := _FRAGMENT_JOB_RE.search(parsed.fragment)):
+        keep.append(f"#job={m.group(1)}")
     return (f"{host}{path}".lower() + (f"?{'&'.join(keep)}" if keep else "")) or None
 
 

@@ -19,7 +19,7 @@ from .tracker import queue
 
 QUEUE_MD = "postings_queue.md"
 _STUCK_WORDS = ("yourself", "didn't accept", "CAPTCHA", "Paused", "verification", "ran out", "Only you can answer",
-                "Fix it in the window", "can't find", "keeps returning", "helper stopped before")
+                "Fix it in the window", "can't find", "keeps returning", "helper stopped before", "the test is yours")
 
 
 def _open(paths: Paths, cfg: Any):  # type: ignore[no-untyped-def]
@@ -189,10 +189,25 @@ def _run_for(paths: Paths, url: str) -> Optional[tuple[str, dict[str, Any], Opti
     return None
 
 
+def _listed_as(conn: sqlite3.Connection, url: str) -> Optional[sqlite3.Row]:
+    """The row that already has this posting under another link, by what the search itself compares: the same link once
+    tracking is gone, or one iCIMS or Oracle job number on one site. Toll Brothers' job 26870 and Philadelphia Gas
+    Works' 2226, both built, were queued again from a sheet of links while iCIMS couldn't be read (2026-12-23)."""
+    from .ats import normalize_url, oracle_job_key
+    from .find import _icims_key
+
+    def keys(link: str) -> set[str]:
+        return {normalize_url(link) or "", _icims_key(link), oracle_job_key(link)} - {""}
+
+    mine = keys(url)
+    return next((r for r in conn.execute("SELECT * FROM postings WHERE url != ?", (url,)) if mine & keys(r["url"])),
+                None)
+
+
 def add(paths: Paths, cfg: Any, urls: list[str], *, status: str = "queued", reason: Optional[str] = None,
         fetch: Callable[[str], dict[str, Any]] = _fetched) -> list[str]:
     """Put postings on the list, with their details from the latest `helper find`, else from the posting's run, else
-    from the posting's own site."""
+    from the posting's own site. One already listed under another link isn't queued a second time."""
     from .ats import clean_url
 
     meta: dict[str, dict[str, Any]] = {}
@@ -206,6 +221,10 @@ def add(paths: Paths, cfg: Any, urls: list[str], *, status: str = "queued", reas
             c = meta.get(url, {})
             run = None if c else _run_for(paths, url)
             listed = queue.find(conn, url)
+            if listed is None and status == "queued" and (same := _listed_as(conn, url)) is not None:
+                out.append(f"already listed: {same['company']} | {same['title']} (the same posting as #{same['id']}, "
+                           f"{same['status']}, under another link: {same['url']})")
+                continue
             if not c and run is None and (listed is None or "?" in (listed["company"], listed["title"])):
                 c = fetch(url)
             new = queue.add(conn, url=url, company=c.get("company") or "?", title=c.get("title") or "?",

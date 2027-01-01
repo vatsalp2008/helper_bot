@@ -217,10 +217,10 @@ def test_a_question_in_the_eeo_survey_is_trusted() -> None:
 def test_transcripts_are_uploaded_only_when_a_form_requires_one() -> None:
     from helper.answers import format_plan
 
-    docs = {"transcript": "/docs/Transcript NEU.pdf", "undergrad_transcript": "/docs/Transcript.pdf"}
+    docs = {"transcript": "/docs/Masters_Record.pdf", "undergrad_transcript": "/docs/Transcript.pdf"}
     required = one(q("Unofficial Transcript", "file", name="transcript_upload"), documents=docs)
-    assert (required.kind, required.key, required.value) == ("file", "transcript", "/docs/Transcript NEU.pdf")
-    assert "(Transcript NEU.pdf)" in format_plan(plan_answers([q("Unofficial Transcript", "file", name="t")],
+    assert (required.kind, required.key, required.value) == ("file", "transcript", "/docs/Masters_Record.pdf")
+    assert "(Masters_Record.pdf)" in format_plan(plan_answers([q("Unofficial Transcript", "file", name="t")],
                                                                ctx(documents=docs)))
     undergrad = one(q("Undergraduate transcript", "file", name="t2"), documents=docs)
     assert undergrad.value == "/docs/Transcript.pdf"
@@ -229,6 +229,48 @@ def test_transcripts_are_uploaded_only_when_a_form_requires_one() -> None:
     assert missing.kind == "unknown" and "documents.transcript" in (missing.note or "")
     resume = one(q("Resume/CV", "file", name="resume"), documents=docs)
     assert (resume.kind, resume.key, resume.value) == ("file", "resume", None)  # the resume is unchanged
+
+
+@pytest.mark.parametrize("words, want", [
+    ("Transfer students must have a GPA from current university. Must attach a copy of unofficial transcript.", ["transcript"]),
+    ("Cumulative GPA of 3.0 or higher (Please upload ALL transcripts as part of the application process).",
+     ["transcript", "undergrad_transcript"]),
+    ("- Current Resume or CV\n- Unofficial Transcripts (include current and completed degree programs)",
+     ["transcript", "undergrad_transcript"]),
+    ("- 3.3 GPA or above (transcript required)\n- STEM degrees", ["transcript"]),
+    ("Candidates will be required to provide an official or unofficial transcript during the application process.", ["transcript"]),
+    ("How to apply\n- Resume\n- Unofficial transcript", ["transcript"]),
+    ("Undergraduate students must submit a transcript.", ["transcript"]),  # the program he's in now
+    ("Please include your undergraduate transcript.", ["undergrad_transcript"]),
+    ("Enrolled at an accredited college, and able to provide transcripts upon request.", []),
+    ("Official transcripts will be required prior to your start date.", []),
+    ("Evaluate AI assistant quality using call transcripts; you must include session data.", []),
+    ("Apply with your resume, plus links to your deployed app, repo, AI transcript, and a short video.", []),
+    ("Experience with spatial transcriptomics is required. We submit recordings for transcription.", []),
+    ("", []),
+])
+def test_a_posting_that_asks_for_a_transcript_is_recognized(words: str, want: list[str]) -> None:
+    from helper.answers import transcripts_asked
+
+    assert transcripts_asked(words) == want
+
+
+def test_a_posting_that_asks_for_a_transcript_gets_it_in_an_optional_box() -> None:
+    """GEICO and Nissan (December 2026): the posting asked for it, the form's box was optional, and helper left it empty."""
+    docs = {"transcript": "/docs/Masters_Record.pdf", "undergrad_transcript": "/docs/Transcript.pdf"}
+    asks = FIGMA.model_copy(update={"description_text": "Must attach a copy of unofficial transcript."})
+    label = "Please upload your official or unofficial transcript here."
+    own = one(q(label, "file", required=False, name="t1"), documents=docs, job=asks)
+    assert (own.kind, own.key, own.value) == ("file", "transcript", "/docs/Masters_Record.pdf")
+    assert one(q(label, "file", required=False, name="t1"), job=asks).kind == "skip"  # the profile has none
+    # a form with no box named for it: the one for other documents (ETC: 'transcripts (under "additional files")')
+    form = [q("Resume/CV", "file", name="r"), q("Additional Files", "file", required=False, name="more"),
+            q("Portfolio", "file", required=False, name="p")]
+    by_name = {a.field: a for a in plan_answers(form, ctx(documents=docs, job=asks)).answers}
+    assert (by_name["more"].kind, by_name["more"].key, by_name["more"].value) == ("file", "transcript", docs["transcript"])
+    assert by_name["r"].key == "resume" and by_name["p"].kind != "file"
+    # one that asks for none leaves both alone
+    assert {a.field: a.kind for a in plan_answers(form, ctx(documents=docs)).answers}["more"] == "skip"
 
 
 def test_a_numbers_only_salary_box_goes_to_vatsal() -> None:
@@ -1022,6 +1064,13 @@ def test_an_employer_follow_up_isnt_the_school_and_a_read_box_is_ticked() -> Non
     read = one(q("I have read and understand this statement.", "boolean", ["I have read and understand this statement."],
                  required=False))
     assert (read.key, read.value) == ("terms_consent", "Yes")
+    # the choice carries the form's own mark (SetPoint's Paylocity form, 2027-01-01: it came to Claude)
+    marked = "I have read and accept the above acknowledgement"
+    for mark in (" (required)", " *", ""):
+        a = one(q(marked, "boolean", [marked + mark], required=True))
+        assert (a.key, a.kind, a.value) == ("terms_consent", "auto", "Yes"), mark
+    licensed = "I have a valid driver's license"
+    assert one(q(licensed, "boolean", [licensed + " (required)"], required=True)).key != "terms_consent"
 
 
 def test_an_i_agree_to_a_named_privacy_policy_box_is_ticked() -> None:  # BE&K's ApplicantPro, 2026-12-23
@@ -1118,6 +1167,27 @@ def test_an_unrestricted_right_to_work_is_permanent_work() -> None:  # Salesforc
     # the plain questions keep the work-authorization Yes
     assert one(q("Are you legally authorized to work in the United States?", "select", ["Yes", "No"])).key \
         == "work_authorization"
+
+
+def test_work_without_restrictions_is_permanent_work() -> None:  # adidas, 2027-01-01; Sharp and Freddie Mac got Yes
+    for label in ("Are you eligible to work in the US without restrictions?",
+                  "Are you legally authorized to work in the United States without restrictions?",
+                  "Are you authorized to work in the U.S. without restriction or sponsorship?",
+                  "I have the legal right to work in the United States without restriction or sponsorship.",
+                  "Do you currently possess unrestricted lawful authorization to work in the U.S.? (If you begin "
+                  "employment, you will be required to provide proof of your identity and eligibility to work in the "
+                  "United States as a condition of employment.)",
+                  "Do you have unrestricted work authorization in the United States?",
+                  "Do you have unlimited and unrestricted authorization to work in the United States?"):
+        answer = one(q(label, "select", ["Yes", "No"]))
+        assert (answer.key, answer.value) == ("permanent_work", "No"), label
+    # sponsorship alone, and hours, are other questions
+    answer = one(q("Are you authorized to work in the United States without sponsorship?", "select", ["Yes", "No"]))
+    assert (answer.key, answer.value) == ("work_authorization", "Yes")
+    for label in ("Are you eligible to work all shifts without restrictions?",
+                  "Do you currently have unrestricted work authorization for the United States, or would you require "
+                  "sponsorship for a working visa?"):
+        assert one(q(label, "select", ["Yes", "No"])).key != "permanent_work", label
 
 
 def test_permit_ai_processing_questions_opt_in() -> None:  # Labcorp, 2026-11-17: "answer yes always"
@@ -2393,6 +2463,38 @@ def test_how_you_specifically_heard_is_not_the_portfolio_link() -> None:  # Inve
     assert key_for(q("Personal website or blog", "text"))[0] == "portfolio_url"
 
 
+def test_a_question_that_only_mentions_a_website_is_not_about_his_portfolio() -> None:  # MiTek, 2026-12-27
+    """Four MiTek applications said Yes, "he has one", to having worked for a Berkshire Hathaway company: the question
+    ends with where to find the list of them. They sent themselves."""
+    berkshire = one(q("Have you ever worked (or currently work) for any Berkshire Hathaway company or any of its "
+                      "affiliates? For a list of all Berkshire Hathaway subsidiaries, visit: www.berkshirehathaway.com/"
+                      "subs/sublinks.html. Please see our website for the retirement plan rules.", "select",
+                      ["Yes", "No"]))
+    assert (berkshire.key, berkshire.kind, berkshire.value) == ("previous_employee", "auto", "No")
+    brands = one(q("Have you ever been employed by one of the brands that are currently in our portfolio?", "radio",
+                   ["Yes", "No"]))
+    assert (brands.key, brands.value) == ("previous_employee", "No")
+    # DC Water's rates and dates, on its program's website: not the portfolio's to answer
+    rates = q("Please review the applicable rates on the DC Water Summer Internship Program website. Do you accept the "
+              "hourly rate associated with your classification?", "radio", ["Yes", "No"])
+    assert key_for(rates)[0] != "portfolio_url"
+    # a question about having or sharing one still gets Yes, and a box for the link gets the link
+    for label in ("Do you have a LinkedIn profile?", "Do you have a personal website or portfolio?",
+                  "Would you like to share your GitHub?"):
+        assert one(q(label, "select", ["Yes", "No"])).value == "Yes", label
+    for label in ("Website", "Other website", "Website, Blog or Portfolio",
+                  "Please provide a link to your personal or professional website (optional)."):
+        assert one(q(label)).value == PROFILE.tier1.portfolio_url, label
+
+
+def test_a_past_job_s_company_website_is_not_his_portfolio() -> None:  # SetPoint's Paylocity form, 2027-01-01
+    site = q("Company Website", required=False, name="generic:workHistory.companyUrl.0")
+    assert key_for(site)[0] != "portfolio_url" and one(site).value is None
+    assert one(q("Website", required=False, name="generic:workHistory.companyUrl.1")).value is None
+    assert one(q("Employer's website", required=False)).value is None
+    assert key_for(q("Describe your experience with portfolio management", "textarea"))[0] != "portfolio_url"
+
+
 def test_where_he_lives_and_how_many_onsite_days_get_real_answers() -> None:  # Anyware Robotics, 2026-12-18 and 12-24
     """Both text boxes got "Yes": "Which city and state do you live in now? If outside the SF Bay Area, are you willing
     to relocate to Fremont before starting, and by when?" and "How many days per week can you work onsite?"."""
@@ -2701,6 +2803,9 @@ def test_dated_and_one_city_answers_are_never_remembered(repo: Path) -> None:  #
     assert remember(paths, [pick("Are you seeking full-time employment upon graduation?", "Yes", "graduation_date")]) == 1
     assert remember(paths, [pick("Which best describes your current living situation?",
                                  "I do not live in Chicago but am willing to relocate")]) == 0
+    # what's attached to this form says nothing of the next one (adidas, 2027-01-01)
+    assert remember(paths, [pick("Did you attach your application task/adidas 1-pager PDF as requested in the Job "
+                                 "Description?", "Yes"), pick("Have you uploaded an unofficial transcript?", "Yes")]) == 0
     # a dated answer saved before this is no longer reused
     saved = AnswersFile(answers=[ApprovedAnswer(id="old", question_patterns=[r"^How soon can you start"],
                                                 answer="4-6 Months", approved_on="2027-01-01")])
@@ -2859,3 +2964,222 @@ def test_overwatch_s_date_box_and_education_question() -> None:  # BambooHR, 202
                    "goals.", "textarea", required=True))
     assert (open_q.kind, open_q.value) == ("free_text", None)
     assert one(q("What is your major?", "text")).value == "Computer Science"
+
+
+# --------------------------------------------------------------------------- questions that ask the other way round
+
+# A rule knows its topic, not which way the question asks. SetPoint's "Is there anything that prevents you from working in
+# person...?" got the on-site rule's "Yes" (2027-01-01); the others were found in applications already sent.
+
+YN = ["Yes", "No"]
+
+
+def asked(label: str, options: Optional[list[str]] = None, type_: Optional[str] = None, **kw: object):  # type: ignore[no-untyped-def]
+    """The answer to one question, with an F-1 student's profile; None when it's left to Claude or him."""
+    profile = PROFILE.model_copy(deep=True)
+    for name, value in {"work_authorization": "Yes", "sponsorship": "No", "us_citizen_or_permanent_resident": "No",
+                        "f1_student": "Yes", "age_18_or_older": "Yes", "background_check_consent": "Yes",
+                        "security_clearance": "No", "employment_restrictions": "No", "relatives_at_company": "No",
+                        "ai_screening_consent": "Yes", "keep_for_other_roles": "Yes"}.items():
+        item = getattr(profile.tier2, name)
+        item.value, item.auto_answer = value, True
+    profile.tier1.willing_to_relocate = "Yes"
+    options = YN if options is None else options
+    a = one(q(label, type_ or ("select" if options else "text"), options), **{"profile": profile, "worked_abroad": True, **kw})
+    return a.value if a.kind == "auto" else None
+
+
+@pytest.mark.parametrize("label,expected", [
+    ("Is there any reason you would not be able to work on-site five days a week?", "No"),
+    ("Is there anything, other than religious reasons, that would prevent you from working the schedule, as outlined in the "
+     "job description?", "No"),
+    ("Are there any restrictions on the hours or days of the week that you are available to work?", "No"),
+    ("Do you have any issues with relocating to Austin, TX for the summer?", "No"),
+    ("Do you have any restrictions as to work location?", "No"),
+    ("Are you unable to work on-site five days a week?", "No"),
+    ("Is there anything that would prevent you from performing the essential functions of this job?", "No"),
+    # what stands in the way of a clearance, a start date or his right to work is asked of Claude
+    ("Are you aware of anything that may prevent you from obtaining a government security clearance?", None),
+    ("Would anything prevent you from starting in June 2027?", None),
+    ("Do you have any physical restrictions that would prevent you from working on-site?", None),
+    ("Is there any reason we should not hire you?", None),
+    # an agreement with another employer keeps its own rule
+    ("Is there any provision of a contract (such as non-compete, non-solicit or conflict of interest provision) or other "
+     "obligation that would interfere with your ability to accept or perform this role)", "No"),
+    ("Are you subject to any restriction that could prevent or limit your ability to work for Scout Motors (e.g., non-compete "
+     "agreement with your former employer)?", "No"),
+    # and these ask it straight
+    ("This position requires employees to work onsite at the office at least four days per week. Other than for reasons "
+     "related to your religion, a disability, or a medical condition, are you able to meet this requirement?", "Yes"),
+    ("Are you willing to submit a background check during the hiring process?", "Yes"),
+])
+def test_what_stands_in_the_way_is_answered_no(label: str, expected: Optional[str]) -> None:
+    assert asked(label) == expected
+
+
+def test_what_prevents_him_in_a_text_box_and_with_worded_choices() -> None:
+    label = ("Is there anything that prevents you from working in person, Monday - Friday, from 8 am-5 pm, at company "
+             "headquarters located in Valencia, CA during your internship term? Relocation is not provided.")
+    assert asked(label, [], "textarea") == "No."
+    assert asked("This position requires the successful completion of a criminal background check, professional references, and "
+                 "a Drug and Alcohol test. Do you have any concerns passing these pre-employment checks?",
+                 ["Yes, I have concerns.", "No, I do not have any concerns."]) == "No, I do not have any concerns."
+
+
+@pytest.mark.parametrize("label,options,expected", [
+    # GE Vernova: the past-employer rule's "No" was "I do not agree and ... withdraws me from consideration"
+    ("I agree that I will not disclose or use, while interviewing with or employed with GE Vernova, any confidential or "
+     "proprietary information of others, including any former employer.",
+     ["Yes, I agree.", "No, I do not agree and I understand that not agreeing to this requirement withdraws me from "
+      "consideration for this role."], "Yes, I agree."),
+    ("I attest/confirm that I have no post-government employment restrictions currently applicable to me that have not already "
+     "been addressed, OR that if I am aware of any applicable restrictions, I will disclose them to the recruiter.", YN, "Yes"),
+    ("By applying for a position with Intermountain, I acknowledge that I will comply with all applicable Intermountain policies "
+     "and expectations. This includes remote work expectations related to confidentiality, information security, work schedules, "
+     "and use of company equipment. I further acknowledge that outside employment may not interfere with job responsibilities.",
+     YN, "Yes"),
+    ("I confirm that I have never been employed by the company.", YN, "Yes"),
+    ("I certify that I have not been convicted of a felony.", YN, "Yes"),
+    ("Do you certify that you have never been convicted of a felony?", YN, "Yes"),
+    ("Please confirm you have not previously worked for Acme.", YN, "Yes"),
+    ("Do you confirm that you are not subject to a non-compete agreement?", YN, "Yes"),
+    ("Are you free of any non-compete agreements?", YN, "Yes"),
+    # a statement about him that isn't so, and plain questions
+    ("I have been convicted of a criminal offense related to Medicaid, Medicare or social services programs under Title XX of "
+     "the Social Security Act.", YN, "No"),
+    ("Please confirm whether you have previously worked for Acme.", YN, "No"),
+    ("Have you ever worked for Elevance Health?", YN, "No"),
+    ("Do you have any relatives who currently work for the company?", YN, "No"),
+])
+def test_a_statement_to_agree_with_is_agreed_to(label: str, options: list[str], expected: str) -> None:
+    assert asked(label, options) == expected
+
+
+@pytest.mark.parametrize("label,expected", [
+    ("Government Employment: In the last 5 years, have you been an employee of a U.S. federal, state, or local government, "
+     "including a \"special Government employee\" (defined under 18 U.S.C. §202), or a member of the U.S. Armed Services?", "No"),
+    ("The starting rate for this position is $18.00 an hour. Would you consider this position at this pay rate?", None),
+    ("Are you under 18 years of age?", "No"),
+    ("Are you 18 or older?", "Yes"),
+    ("Are you at least 18 years of age; or if under age 18, can you provide work permits?", "Yes"),
+    ("You receive a report and its source data for the first time. Is that enough to confirm the totals match for each day?",
+     None),
+    ("Have you ever received a conditional offer from Dominion Energy that was subsequently denied due to not passing a "
+     "background check or drug screening?", "No"),
+    ("Have you ever failed a background check or drug test?", "No"),
+    ("Would you like to opt out of the use of AI in reviewing your application?", "No"),
+    ("Have you ever been employed by a non-U.S. entity?", "Yes"),
+    ("Have you ever been employed by a foreign government entity?", "No"),
+    ("Will you need relocation assistance?", None),  # not whether he'd move; Claude looks at what the posting offers
+    ("Are you able to spend the summer of 2027 in Waltham, Massachusetts, without relocation assistance?", "Yes"),
+])
+def test_words_that_belong_to_another_question(label: str, expected: Optional[str]) -> None:
+    assert asked(label) == expected
+
+
+def test_where_his_past_jobs_were_is_looked_up_not_assumed() -> None:
+    label = "Have you ever been employed by a non-U.S. entity?"
+    assert asked(label, worked_abroad=False) == "No"
+    assert asked(label, worked_abroad=None) is None
+
+
+@pytest.mark.parametrize("label,expected", [
+    ("Work Authorization - Are you a citizen or a permanent resident of the country in which you are applying?", "No"),
+    ("Are you currently lawfully authorized to work in the U.S. for any employer, as a (i) U.S. citizen or national; (ii) "
+     "permanent resident; (iii) lawful temporary resident; (iv) foreign national admitted as a refugee; or (v) foreign national "
+     "for whom asylum has been granted?", "No"),
+    ("Is your current U.S. work authorization based on your status as a spouse of an H-1B, L-1, or E-1/E-2/E-3 visa holder?",
+     "No"),
+    ("Are you authorized to work permanently in the U.S. without a sponsor visa?", "No"),
+    ("Are you authorized to work in the U.S. for an unlimited time without sponsorship?", "No"),
+    ("Do you have authorization to work on a full-time unlimited basis in the country for which you are applying for?", "No"),
+    ("Are you authorized to work in the United States on a fulltime and indefinite basis? If you are hired, you will be required "
+     "to present proof of your identity and authorization to work on your first day of work.", "No"),
+    ("Are you authorized to work in the United States? This does not include practical training.", "No"),
+    ("Are you currently working in the US pursuant to an H1B, L1, TN, O1, E3, F1 OPT/CPT work authorization, or do you have an "
+     "EAD work authorization that is tied to a nonimmigrant visa or an I485 applicant", "No"),
+    ("Do you require work authorization?", None),  # Waymo: not "are you authorized?"
+    # he is authorized, whatever is said about proof or about the company's sponsoring
+    ("Are you currently legally authorized to work in the United States? Proof of citizenship or immigration status will be "
+     "required upon employment", "Yes"),
+    ("Are you authorized to work in the United States? NOTE: If hired, proof of US persons and/or US citizenship will be "
+     "required.", "Yes"),
+    ("Are you legally authorized to work in the United States? We are unable to sponsor visas for this role.", "Yes"),
+    ("Are you a U.S. citizen, permanent resident, or otherwise authorized to work in the United States?", "Yes"),
+    ("Are you legally authorized to work in the United States?", "Yes"),
+    ("Can you work in the U.S. without sponsorship now and in the future?", "Yes"),
+    ("Are you authorized (or eligible) to work lawfully in the country where this position is based, without requiring "
+     "sponsorship or other immigration-related legal support from your employer, now and in the future?", "Yes"),
+])
+def test_the_right_to_work_is_read_the_way_it_is_asked(label: str, expected: Optional[str]) -> None:
+    assert asked(label) == expected
+
+
+@pytest.mark.parametrize("options,expected", [
+    (["Yes, on an unrestricted and indefinite basis (regardless of extensions/renewals)",
+      "Yes, with restrictions and/or for a fixed time", "No"], "Yes, with restrictions and/or for a fixed time"),  # Trimble
+    (["Yes, without restrictions", "Yes, with company sponsorship", "No"], None),  # Invesco: neither is a rule's to pick
+    (["Yes", "No", "Yes, but will require sponsorship in the future"], "Yes"),  # Visa
+])
+def test_two_kinds_of_yes_to_the_right_to_work(options: list[str], expected: Optional[str]) -> None:
+    assert asked("Are you legally eligible to work in the country in which this job is located?", options) == expected
+
+
+@pytest.mark.parametrize("label,expected", [
+    ("U.S. Immigration Form: Will you at any time need TI to sponsor you for a visa to work legally in the U.S.? Answer 'no' "
+     "below if you can renew employment authorization without TI sponsorship", "No"),
+    ("Will you require Immigration Support to maintain work authorization", "No"),
+    ("Will you now or in the future require sponsorship for employment visa status (e.g. H-1B cap registration, F-1 to H-1B, "
+     "H-1B change of employer, E-3, O-1, TN, J-1)?", "No"),
+    ("Do you now, or may you in the future, require immigration sponsorship for work authorization? Examples of statuses that do "
+     "not have permanent work authorization and therefore may require sponsorship in the future include H4-EAD holders, STEM/OPT "
+     "holders, DACA recipients, etc.", "Yes"),
+    ("Will you now or in the future require \"sponsorship for an immigration-related employment benefit\"? It means: an H-1B, "
+     "TN, L-1 or STEM Extension.", "Yes"),
+    ("Will you now or in the future require sponsorship to work for the company in the United States? Your answer should be "
+     "\"No\" to this question if you are: (1) a U.S. Citizen, or (2) a Lawful Permanent Resident.", None),
+    ("I will not require sponsorship now or in the future.", "Yes"),
+    ("Would you be willing to provide further information as requested by our immigration counsel to help assess our ability to "
+     "accommodate your request for sponsorship?", "Yes"),
+    ("3. Did you answer \"No\" to Question 1 (you are not legally authorized to work in the United States) or \"Yes\" to "
+     "Question 2 (you will need Snap to sponsor you for a visa)?", None),
+    ("Will you now or in the future require sponsorship for employment visa status (e.g. CPT/OPT, TN-1, or H1-B visa status)?",
+     "Yes"),
+    ("Do you now or will you in the future require sponsorship for a work visa?", "No"),
+])
+def test_sponsorship_is_read_the_way_it_is_asked(label: str, expected: Optional[str]) -> None:
+    assert asked(label) == expected
+
+
+@pytest.mark.parametrize("label", [
+    "If willing to relocate, please list preferred states (2-3 choices).",
+    "If yes, which states/country would you open to relocating?",
+    "Where would you relocate to?",
+    "Please provide more information such as the location(s) where you would be open to relocating, any current plans to "
+    "relocate, and if you require relocation assistance.",
+    "If previously applied, please provide date(s) and position(s)",
+    "If no, have you applied for work authorization in the Country for which you are applying? If yes, what is the status of that "
+    "application?",
+])
+def test_a_box_that_asks_for_places_or_details_never_gets_a_bare_yes(label: str) -> None:
+    assert asked(label, [], "textarea") is None
+
+
+def test_needing_to_relocate_depends_on_where_the_office_is() -> None:
+    label = "Would you need to relocate for this role?"
+    home = PROFILE.tier1.address.city
+    assert asked(label, job=FIGMA.model_copy(update={"location": f"{home}, CA"})) == "No"
+    assert asked(label, job=FIGMA.model_copy(update={"location": "Somewhere Else, TX"})) == "Yes"
+    assert asked(label, job=FIGMA.model_copy(update={"location": "Remote"})) is None
+
+
+def test_a_how_did_you_hear_label_that_repeats_its_choices() -> None:  # University of Phoenix, 2026-12-17
+    options = ["Current student", "Previous UOPX Employee", "A current UOPX employee referred me", "UOPX Careers page", "Linkedin"]
+    a = one(q("How did you hear about us? * Select an option " + " ".join(options), "select", options))
+    assert (a.key, a.value) == ("how_did_you_hear", "UOPX Careers page")
+
+
+def test_a_pay_range_choice_is_never_remembered() -> None:  # Advantive's "f. $80-$90k" was saved for the next list
+    from helper.answers import never_remembered
+    assert never_remembered("salary", "f. $80-$90k")
+    assert not never_remembered("sponsorship", "No")

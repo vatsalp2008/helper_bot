@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Iterator
 
 import pytest
@@ -15,7 +16,7 @@ import yaml
 from helper import mailcodes
 from helper.adapters import adapter_for, generic, successfactors as sf
 from helper.adapters.workday_page import SchoolEntry, WorkEntry
-from helper.answers import AnswerContext, plan_answers
+from helper.answers import AnswerContext, PlannedAnswer, plan_answers
 from helper.ats import detect_ats
 from helper.autosubmit import REVIEW_ONLY, STOPPED, site_kind
 from helper.dates import MonthYear
@@ -131,6 +132,15 @@ def test_the_passcode_email_is_matched_to_this_company_only() -> None:
                   "Hello Alex Example , Please use the below OTP to log into your account with Mockco Careers. "
                   "OTP 482913 Thank you, Global Talent Acquisition Team", now + 20)
     assert mailcodes.match(crocs, req) == "482913"
+    # BMW's (2027-01-01): "BMW Group Recruiting" at bmwgroup.com, for a posting whose company reads "BMW"
+    group = _mail("Mockco Group Recruiting <noreply@mockcogroup.example>",
+                  "Mockco Group Candidate Profile – Please verify your account",
+                  "Hi Alex Example, thank you for registering on our Mockco Group career portal. Please confirm your "
+                  "registration with the following verification code: 482913 The verification code is valid for 5 "
+                  "minutes.", now + 20)
+    assert mailcodes.match(group, req) == "482913"
+    assert mailcodes.match(group, mailcodes.Request("successfactors", now, "career5.successfactors.eu",
+                                                    "Othercorp")) is None
     # "otp" inside another word isn't the code's name
     shop = _mail("Mockco Careers <noreply@mockco.example>", "Your hotpot order", "Order 482913 ships soon.", now + 20)
     assert mailcodes.match(shop, req) is None
@@ -170,12 +180,14 @@ def page() -> Iterator[Any]:
         browser.close()
 
 
-def flow(said: list[str], pdf: Path, *, has_account: bool = False, code: str = "482913", eeo: bool = False) -> Any:
+def flow(said: list[str], pdf: Path, *, has_account: bool = False, code: str = "482913", eeo: bool = False,
+         salary_number: str = "") -> Any:
     job = Job(company="Mockco", role_title="Software Engineering Intern", description_text="x", source="page",
               fetched_at="now")
     profile = PROFILE.model_copy(deep=True)
     profile.tier1.address.state = "WA"
     profile.tier1.how_did_you_hear = "Job Board"
+    profile.tier2.salary_number.value, profile.tier2.salary_number.auto_answer = salary_number, True
     if eeo:
         profile.tier2.eeo.auto_answer = True
         profile.tier2.eeo.hispanic_latino, profile.tier2.eeo.race_ethnicity = "No", "Asian"
@@ -225,7 +237,10 @@ def test_a_new_account_is_made_and_the_application_filled_up_to_apply(page: Any,
     page.goto(POSTING)
     ctx = flow(said, pdf)
     ctx.submit = True  # auto mode (Vatsal, 2026-12-23): Apply only after a saved draft with nothing missing
+    sites: list[str] = []
+    ctx.note_site = lambda key, long: sites.append(key)
     result = sf.run_flow(page, ctx)
+    assert sites == ["successfactors:mockco"]  # noted by the site's own id too, for any other link to it
     rec = _recorded(page)
     create = rec["create"]
     assert (create["email"], create["emailConf"], create["pwdSame"]) == ("alex@mockmail.test", "alex@mockmail.test", True)
@@ -273,6 +288,64 @@ def test_a_known_account_signs_in_instead(page: Any, tmp_path: Path) -> None:
     rec = _recorded(page)
     assert rec["signin"] == {"email": "alex@mockmail.test", "pwd": True} and "create" not in rec
     assert result.account == "signed in" and rec["saved"] is True
+
+
+def test_an_account_known_by_the_site_s_own_company_id_signs_in(page: Any, tmp_path: Path) -> None:
+    """BMW (2027-01-01): the account was known as jobs.bmwgroup.com, and a posting's direct SuccessFactors link
+    (company=bmwag) began a second one. Every SuccessFactors page names the company, so that decides it."""
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); }")
+    said: list[str] = []
+    ctx = flow(said, _files(tmp_path))  # not known by the posting's own address
+    asked: list[str] = []
+    noted: list[str] = []
+    ctx.knows_site = lambda key: asked.append(key) or ("usual" if key == "successfactors:mockco" else "")
+    ctx.note_site = lambda key, long: noted.append((key, long))
+    page.goto(POSTING)
+    result = sf.run_flow(page, ctx)
+    rec = _recorded(page)
+    assert rec["signin"] == {"email": "alex@mockmail.test", "pwd": True} and "create" not in rec
+    assert result.account == "signed in" and set(asked) == {"successfactors:mockco"}
+    assert noted == [("successfactors:mockco", False)]  # so any other link to this company signs in too
+
+
+def test_a_site_s_account_made_with_the_long_password_is_signed_in_to_with_it(tmp_path: Path) -> None:
+    # NetJets, Celestica and ENGIE have the long one, noted under their career sites: a direct link types it too
+    from helper.adapters.workday import Credentials
+    from helper.apply import _accounts_file, _note_sf_site, _sf_site_account
+
+    paths = SimpleNamespace(data=tmp_path)
+    assert _sf_site_account(paths, "successfactors:mockco") == ""
+    _note_sf_site(paths, "successfactors:mockco", False)
+    assert _sf_site_account(paths, "successfactors:mockco") == "usual"
+    _note_sf_site(paths, "successfactors:longco", True)
+    _note_sf_site(paths, "successfactors:longco", True)  # noted again: nothing twice
+    assert _sf_site_account(paths, "successfactors:longco") == "long"
+    assert _accounts_file(paths) == {"successfactors": ["successfactors:longco", "successfactors:mockco"],
+                                     "long_password": ["successfactors:longco"]}
+    for company, password in (("mockco", "usual-pass-1"), ("longco", "a-much-longer-pass-1"), ("newco", "usual-pass-1")):
+        creds = Credentials("alex@mockmail.test", "usual-pass-1", long_password="a-much-longer-pass-1")
+        ctx = SimpleNamespace(credentials=creds, has_account=False, site="",
+                              knows_site=lambda key: _sf_site_account(paths, key))
+        page = SimpleNamespace(url=f"https://career5.successfactors.eu/career?company={company}", evaluate=lambda js: "")
+        assert sf._has_account(page, ctx) is (company != "newco")
+        assert sf._password_for(creds)[0] == password
+
+
+def test_the_site_in_front_is_named_by_its_own_page() -> None:
+    def at(url: str, company: Any) -> Any:
+        def evaluate(js: str) -> Any:
+            if isinstance(company, Exception):
+                raise company
+            return company
+        return SimpleNamespace(url=url, evaluate=evaluate)
+
+    there = "https://career5.successfactors.eu/"
+    assert sf._site_key(at(there + "career?_s.crb=abc", "bmwag")) == "successfactors:bmwag"  # only the page names it
+    assert sf._site_key(at(there + "career?company=mockco", "")) == "successfactors:mockco"
+    assert sf._site_key(at(there + "career?company=mockco", RuntimeError("the page moved"))) == "successfactors:mockco"
+    assert sf._site_key(at(there + "career", "")) == ""
+    assert sf._site_key(at("https://careers.mockco.example/job/1/", "mockco")) == ""  # never the company's own page
 
 
 def test_a_sign_in_with_a_not_a_robot_box_is_typed_and_left_to_vatsal(page: Any, tmp_path: Path) -> None:
@@ -823,6 +896,78 @@ def test_plain_radio_inputs_in_a_radiogroup_are_read_and_chosen(page: Any) -> No
     assert page.evaluate("() => document.getElementById('fbjq_question_1_No').checked") is True
 
 
+def _grainger_at_apply(page: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str) -> tuple[list[str], list[int]]:
+    """Grainger's layout has nothing missing, so only the save decides whether helper clicks Apply."""
+    monkeypatch.setattr(sf, "_SAVE_SECONDS", 2.0)
+    monkeypatch.setattr(sf, "DEBUG_DIR", tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("flag => { localStorage.clear(); for (const k of ['account', 'grainger', flag]) "
+                  "localStorage.setItem(k, '1'); }", flag)
+    said: list[str] = []
+    page.goto(POSTING)
+    ctx = flow(said, _files(tmp_path), has_account=True, eeo=True)
+    clicks: list[int] = []
+    ctx.submit, ctx.on_submit_click = True, lambda: clicks.append(1)
+    sf.run_flow(page, ctx)
+    return said, clicks
+
+
+def test_a_refused_save_stops_at_apply_with_the_page_s_words(page: Any, tmp_path: Path,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """BMW, 2027-01-01: everything was filled, the save wasn't confirmed, and the stop message gave no reason."""
+    said, clicks = _grainger_at_apply(page, tmp_path, monkeypatch, "saveRefused")
+    stop = next(s for s in said if "click 'Apply' yourself" in s)
+    assert "couldn't confirm that the draft was saved; the page shows: Expected Salary: enter a number." in stop
+    rec = _recorded(page)
+    assert clicks == [] and not rec.get("applied") and rec["saveClicks"] == 1
+    assert (tmp_path / "sf_page_not_saved.html").is_file()
+
+
+def test_a_save_click_the_page_lost_is_made_once_more(page: Any, tmp_path: Path,
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    said, clicks = _grainger_at_apply(page, tmp_path, monkeypatch, "saveLost")
+    rec = _recorded(page)
+    assert rec["saveClicks"] == 2 and rec["saved"] is True
+    assert clicks == [1] and rec.get("applied") is True  # one Apply, as ever (rule 10)
+    assert any("The draft is saved and nothing is missing" in s for s in said)
+
+
+@pytest.mark.parametrize("number, holds, saved", [("80000", "80000", True), ("", "Negotiable", False)])
+def test_a_salary_box_that_takes_only_a_number_gets_his_number(page: Any, tmp_path: Path, number: str, holds: str,
+                                                               saved: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """BMW, 2027-01-01: "Expected Salary (Gross)" refused "Negotiable" with "Invalid number." once the draft was saved, so the
+    save failed and he had to mend it. With no number in the profile the required box stays his, and the stop says why."""
+    monkeypatch.setattr(sf, "_SAVE_SECONDS", 2.0)
+    monkeypatch.setattr(sf, "DEBUG_DIR", tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); for (const k of ['account', 'numbersOnly']) localStorage.setItem(k, '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    result = sf.run_flow(page, flow(said, _files(tmp_path), has_account=True, salary_number=number))
+    typed = page.evaluate("() => JSON.parse(localStorage.getItem('form') || '{}').salary")
+    assert typed == holds and bool(_recorded(page).get("saved")) is saved
+    assert [a.value for a in result.answers if "base salary" in a.label] == [holds]
+    stop = next(s for s in said if "click 'Apply' yourself" in s)
+    assert ("The draft is saved." in stop) is saved and ("Invalid number." in stop) is not saved
+
+
+def test_an_optional_box_that_takes_only_a_number_is_emptied_without_one(page: Any) -> None:
+    def box(name: str, says: str) -> str:
+        return (f"<div class='RCMFormField'><label for='{name}_txtFld'>{name}</label><input type='text' id='{name}_txtFld' "
+                f"name='{name}' value='Negotiable'><div role='alert' class='rcmValidationMsgArea'>{says}</div></div>")
+    page.set_content(f"<div>{box('pay', 'Invalid number.')}{box('city', 'Enter a city.')}</div>")
+    questions, fields, _ = sf._questions(page)
+    answers = [PlannedAnswer(field=q.field_name, label=q.label, type="text", required=False, value="Negotiable",
+                             kind="auto", source="profile") for q in questions]
+    asked: list[Any] = []
+    ctx = SimpleNamespace(plan=lambda qs: asked.extend(qs) or [])  # the rules have no number for it
+    done = sf._retype_numbers(page, answers, fields, ctx)
+    assert [(r.label, r.ok, r.value) for r in done] == [("pay", True, None)]
+    assert [(q.label, q.type) for q in asked] == [("pay", "number")]  # only the box whose message asks for a number
+    assert [page.locator(f"#{n}_txtFld").input_value() for n in ("pay", "city")] == ["", "Negotiable"]
+    assert [a.value for a in answers] == [None, "Negotiable"]
+
+
 def test_a_refused_apply_is_reported_with_the_page_s_words(page: Any) -> None:  # ENGIE, 2026-12-27
     page.set_content("<div class='globalMessage error' role='alert'>Please enter an answer that is 1 characters or "
                      "less.</div><button id='fbqa_apply'>Apply</button>")
@@ -1275,6 +1420,13 @@ def test_a_classic_posting_on_successfactors_own_host_is_a_posting(page: Any) ->
         assert sf._stage(page) == "posting"
         page.goto(url.replace("career_ns=job_listing", "career_ns=job_application"))
         assert sf._stage(page) == "unknown"
+        # BMW (2027-01-01): signed in, the posting came back at an address that doesn't say so; its own form does
+        signed_in = "https://career2.sfmock.example/portalcareer?_s.crb=abc"
+        for name, stage in (("job_listing", "posting"), ("job_application", "unknown")):
+            page.goto(signed_in)
+            page.evaluate("v => document.body.insertAdjacentHTML('beforeend', `<input type=hidden name=career_ns "
+                          "value=${v}><input type=hidden name=career_ns value=job_save>`)", name)
+            assert sf._stage(page) == stage, name
     finally:
         sf.is_sf_host = original  # type: ignore[assignment]
 
@@ -1417,3 +1569,47 @@ def test_a_thank_you_email_confirms_an_application_whose_next_page_helper_doesn_
     ctx.confirm_email = lambda: False
     ctx.wait_seconds = 1
     assert sf._wait_at_apply(other, ctx) == "timeout" and not sf.is_confirmation(other)
+
+
+# BMW's My Documents (2027-01-01): the resume and letter are up, and "Additional Documents" waits for a file. Each box is
+# (label, action): an action that names a file already has one
+_MY_DOCUMENTS = r"""<div id='docs'><h2>My Documents</h2></div><h2>Profile Information</h2><script>{
+  const docs = document.getElementById('docs'); window.put = {};
+  BOXES.forEach(([label, action], n) => { const k = 50 + n * 2;
+    docs.insertAdjacentHTML('beforeend', `<div class='RCMFormField'><label id='${k}:' class='rcmFormFieldLabel'>${label}</label>
+      <div><div class='attachActions'><span id='${k + 1}:_attachIcon' role='button' tabindex='0' aria-labelledby='${k}: ${k + 1}:_ariaActionLabel'>+</span>
+      <span id='${k + 1}:_ariaActionLabel'>${action} Opens a dialog</span></div></div></div>`);
+    document.getElementById(`${k + 1}:_attachIcon`).onclick = () => { const f = document.createElement('input'); f.type = 'file';
+      f.onchange = () => { window.put[label] = f.files[0].name; f.insertAdjacentText('afterend', 'Download document ' + f.files[0].name); };
+      docs.append(f); }; }); }
+</script>"""
+
+
+def _documents_page(page: Any, tmp_path: Path, boxes: list[tuple[str, str]]) -> tuple[list[Any], dict[str, str]]:
+    import json
+
+    up = [("Resume/ CV", "Delete document AlexExample_Resume.pdf"), ("Cover Letter", "Delete document AlexExample_CoverLetter.pdf")]
+    page.set_content(_MY_DOCUMENTS.replace("BOXES", json.dumps(up + boxes)))
+    ctx = flow([], _files(tmp_path))
+    transcript = tmp_path / "Alex Transcript.pdf"
+    transcript.write_bytes(b"%PDF-1.4 test")
+    ctx.transcripts = [transcript]
+    return sf._upload_documents(page, ctx), page.evaluate("() => window.put")
+
+
+def test_a_transcript_the_posting_asks_for_goes_in_the_box_for_other_documents(page: Any, tmp_path: Path) -> None:
+    results, put = _documents_page(page, tmp_path, [("Work Sample", "Add a Document"), ("Additional Documents", "Add a Document")])
+    assert put == {"Additional Documents": "Alex Transcript.pdf"}
+    assert [(r.field, r.ok) for r in results] == [("sf:transcript", True)]
+    # a box that names transcripts comes first (Yazaki)
+    named = "Other Attachments (e.g., Copies of Certifications, Transcripts)"
+    _, put = _documents_page(page, tmp_path, [("Additional Documents", "Add a Document"), (named, "Add a Document")])
+    assert put == {named: "Alex Transcript.pdf"}
+
+
+def test_a_transcript_with_no_box_for_it_leaves_apply_to_vatsal(page: Any, tmp_path: Path) -> None:
+    results, put = _documents_page(page, tmp_path, [("Work Sample", "Add a Document")])  # Celestica, 2026-12-23
+    assert put == {} and [(r.ok, r.detail) for r in results] == [(False, "no box for it on the page")]
+    # the saved draft of an earlier fill has it already
+    results, put = _documents_page(page, tmp_path, [("Additional Documents", "Delete document Alex Transcript.pdf")])
+    assert (results, put) == ([], {})

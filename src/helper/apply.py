@@ -19,9 +19,9 @@ from urllib.parse import urlparse
 
 from pydantic import ValidationError
 
-from .adapters.common import asks_for_emailed_code, visible_errors
+from .adapters.common import FieldResult, asks_for_emailed_code, errors_after_leaving, visible_errors
 from .answers import (FOLLOW_UP_RE, NOTE_STYLE, PRIVATE_KEYS, AnswerContext, AnswerPlan, PlannedAnswer, format_plan,
-                      is_blank_follow_up, match_option, plan_answers)
+                      is_blank_follow_up, match_option, plan_answers, transcripts_asked, us_state_code)
 from .autosubmit import (REVIEW_ONLY, SECTION_ENTRIES, Gate, after_vatsal_said_submit, blockers, clean_review_runs,
                          record_fill_run, run_problems, site_kind)
 from .browser import browser_session, captcha_visible, check_beside_form, checkbox_captcha, make_pause
@@ -30,7 +30,7 @@ from .config import Paths, env_value, load_yaml
 from .errors import HelperError, NeedsUser, WaitingForClaude, problems, window_closed
 from .models import AnswersFile, Config, FormQuestion, Job, Profile, RunState
 from .runs import load_state, read_json, rel, run_dir, save_state, set_step, write_json
-from .validate import RunOptions, load_context
+from .validate import Context, RunOptions, load_context
 
 PLAN = "answers_plan.json"
 NEEDED = "questions_needed.json"
@@ -94,7 +94,8 @@ def _context(paths: Paths, cfg: Config, run_id: str, job: Job) -> AnswerContext:
         profile = Profile.model_validate(load_yaml(paths.profile))
     except ValidationError as exc:
         raise HelperError(f"data/profile.yaml needs these filled in before helper can plan form answers (see data/profile.example.yaml):\n{problems(exc)}") from None
-    master = load_context(paths, cfg, run).master
+    loaded = load_context(paths, cfg, run)
+    master = loaded.master
     sent = _sent_at(paths, cfg, job.company, run_id)
     return AnswerContext(
         profile=profile, cfg=cfg, job=job, grad_date=run.grad_date,
@@ -105,7 +106,18 @@ def _context(paths: Paths, cfg: Config, run_id: str, job: Job) -> AnswerContext:
         projects_done=len(master.projects),
         documents={**documents(paths, profile), **_letter_documents(paths, state.options)},
         grades=grades(paths), applied_at_company=len(sent), applied_dates_at_company=sent,
+        worked_abroad=_worked_abroad(loaded),
     )
+
+
+def _worked_abroad(loaded: Context) -> bool:
+    """Whether a past job was outside the U.S., by its location: "Mumbai, India" (INL asks "Have you ever been employed by a
+    non-U.S. entity?", and the past-employer rule said No on three applications, 2026-12-22)."""
+    places = [(loaded.meta.experience[e.id].location if e.id in loaded.meta.experience else None) or e.location
+              for e in loaded.master.experience]
+    ends = [p.rsplit(",", 1)[-1].strip() for p in places if p and "," in p]
+    return any(us_state_code(end) is None and not re.fullmatch(r"(?i)u\.?s\.?a?\.?|united states( of america)?", end)
+               for end in ends)
 
 
 def _sent_at(paths: Paths, cfg: Config, company: str, run_id: str) -> list[str]:
@@ -147,6 +159,13 @@ def documents(paths: Paths, profile: Profile) -> dict[str, str]:
             if path.is_file():
                 found[name] = str(path)
     return found
+
+
+def transcripts_wanted(paths: Paths, profile: Profile, job: Job) -> list[Path]:
+    """The transcripts the posting itself asks for that the profile has (BMW: "Must attach a copy of unofficial
+    transcript", 2027-01-01)."""
+    have = documents(paths, profile)
+    return [Path(have[name]) for name in transcripts_asked(job.description_text) if name in have]
 
 
 def _needed(plan: AnswerPlan, job: Job, state_options: dict[str, Any], paths: Paths, run_id: str) -> dict[str, Any]:
@@ -754,6 +773,14 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
                     _say(f"{len(late)} more question(s) appeared on the form after those answers; filling them.")
                     results += adapter.fill_form(form, late, pdf, country=profile.tier1.address.country,
                                                  city=profile.tier1.address.city, pause=make_pause(cfg))
+                places = getattr(adapter, "job_places", None)
+                moved, kept = places(form, lambda: _resume_jobs(paths, cfg, state.run_id)) if places else ([], [])
+                if moved:
+                    _say("The form had put these jobs in the United States; set to where they were: " + "; ".join(moved))
+                if kept:  # sent like this, the application would name the wrong country: it waits for him
+                    _say("The form puts these jobs in the United States and helper couldn't change it: " + "; ".join(kept))
+                    results += [FieldResult(f"{SECTION_ENTRIES[1]}place", f"Country of {k.split(':')[0]}", False, None,
+                                            "the form still says United States") for k in kept]
             page, form, results = _more_pages(paths, cfg, state, job, context, page, form, adapter, plan, results,
                                               pdf, profile, wait, poll_seconds)
         _snapshot(page, form, folder / "filled.png")
@@ -765,8 +792,8 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
                     (folder / "form_frame_failed.html").write_text(form.content(), encoding="utf-8")  # own markup
             except Exception:
                 pass
-        failed_required = [r for r in results if not r.ok and (_required(plan, r.field)
-                                                              or r.field.startswith(SECTION_ENTRIES))]
+        failed_required = [r for r in _settled(results) if not r.ok and (_required(plan, r.field)
+                                                                         or r.field.startswith(SECTION_ENTRIES))]
         _record_status(paths, cfg, state, "filled")
         set_step(state, "fill", "done", f"{sum(r.ok for r in results)} field(s) filled")
         save_state(paths, state)
@@ -818,7 +845,7 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
             if not _snapshot(page, form, shot):
                 shot = None
     return _log_outcome(paths, cfg, state, outcome, shot, results, mode="auto" if submitted_by_helper else "review",
-                        problems=run_problems(results, seen["captcha"]), ats=job.ats)
+                        problems=run_problems(_settled(results), seen["captcha"]), ats=job.ats)
 
 
 FORM_PAGES = 8  # a company form's steps helper follows by itself
@@ -922,7 +949,10 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
             for a in current:
                 if a.status == "needs_review" and a.source.startswith("Claude"):
                     a.status = "approved"
-        plan.answers.extend(current)
+        # what an earlier window of this run planned for the same boxes makes way: kept beside the new answers, Advantive's
+        # plan held every question twice (2027-01-01), and an old blank would still count as unanswered
+        fresh = {(a.field, _norm_label(a.label)) for a in current}
+        plan.answers[:] = [a for a in plan.answers if (a.field, _norm_label(a.label)) not in fresh] + current
         write_json(folder / PLAN, plan.model_dump(mode="json"))
         _say(f"Next page: filling {sum(a.kind not in ('skip', 'unknown') for a in current)} question(s).")
         results += adapter.fill_form(form, current, pdf, country=profile.tier1.address.country,
@@ -1005,13 +1035,14 @@ def _plan_live(paths: Paths, cfg: Config, state: Any, job: Job, page: Any, form:
                poll_seconds: float, known: frozenset[str] = frozenset()) -> list[PlannedAnswer]:
     """Plan the questions of the form in front of helper, asking Claude for what the rules can't answer. Fields in
     `known` were planned already and are left out."""
-    found = [q for q in adapter.discover(form) if q.field_name not in known and _norm_label(q.label) not in known]
+    found = _unplanned(adapter.discover(form), known)
     if not found:
         return []
     actx = _context(paths, cfg, state.run_id, job)
     actx.approved = _approved(paths)
     current = plan_answers(found, actx).answers
     _job_rows(paths, cfg, state.run_id, current)
+    _graduated_last(current)
     _keep_shown(adapter, form, current)
     here = adapter.form_signature(page)
     _ask_claude_midfill(paths, state, job, current, lambda: adapter.form_signature(page) != here, wait * 60,
@@ -1021,6 +1052,20 @@ def _plan_live(paths: Paths, cfg: Config, state: Any, job: Job, page: Any, form:
             if a.status == "needs_review" and a.source.startswith("Claude"):
                 a.status = "approved"
     return current
+
+
+def _unplanned(found: list[FormQuestion], known: frozenset[str]) -> list[FormQuestion]:
+    """The questions whose field and label weren't planned yet. A school row's box is asked even when his address has a
+    box with its label: Paylocity's resume reader put Northeastern in "Boston" and helper set only the state, so the form
+    said "Boston, WA" (SetPoint, 2027-01-01). A job row's stays out, or his home address would go into it."""
+    return [q for q in found if q.field_name not in known
+            and (_norm_label(q.label) not in known or _PAYLOCITY_ROW_RE.match(q.field_name))]
+
+
+def _graduated_last(answers: list[PlannedAnswer]) -> None:
+    """Paylocity's "Did you Graduate?" goes after its row's other boxes: a "No" hides the degree and its date, and the
+    form kept the resume reader's "Other" for his master's (SetPoint, 2027-01-01)."""
+    answers.sort(key=lambda a: ".didYouGraduate." in a.field)
 
 
 def _paycor_prescreen(paths: Paths, cfg: Config, state: Any, job: Job, page: Any, adapter: Any, wait: float,
@@ -1150,7 +1195,8 @@ def _auto_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, plan: Answ
         # form, 2026-11-24: helper filled nothing and clicked Submit)
         live = getattr(adapter, "empty_required", None)
         live_empty = live(form) if form is not None and live is not None else None
-        failed = [r for r in results if not r.ok and _required(plan, r.field)]
+        failed = [r for r in _settled(results)
+                  if not r.ok and (_required(plan, r.field) or r.field.startswith(SECTION_ENTRIES))]
         if here is not None:
             # an earlier step's answer looked for on a later step: Cornerstone's last step (step 8 of 8) holds no
             # boxes, and the earlier steps' Phone, Institution and Degree, "field not found on the page", held it
@@ -1171,7 +1217,7 @@ def _auto_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, plan: Answ
             reasons.append("required fields still empty: " + "; ".join(dict.fromkeys(empty)))
         if not any(r.ok and r.value not in (None, "") for r in results):
             reasons.append("helper filled nothing on this form")
-        errors = visible_errors(form) if form is not None else ["helper couldn't find the form"]
+        errors = errors_after_leaving(form) if form is not None else ["helper couldn't find the form"]
         if errors:
             reasons.append("the form shows errors: " + "; ".join(_clip(e) for e in errors[:3]))
         if form is None or len(adapter.submit_buttons(form)) != 1:
@@ -1283,7 +1329,11 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
             wait_seconds=wait * 60,
             poll_seconds=poll_seconds,
             confirm_email=mailcodes.applied_checker(paths, job.company, job.role_title, time.time()),
+            transcripts=transcripts_wanted(paths, profile, job),
         )
+        if job.ats == "successfactors":  # the account by the site's own company id too (BMW, 2027-01-01)
+            flow.knows_site = lambda key: _sf_site_account(paths, key)
+            flow.note_site = lambda key, long: _note_sf_site(paths, key, long)
         # SuccessFactors clicks Apply itself once the draft is saved and nothing is missing (Vatsal, 2026-12-23: "if
         # the draft is saved successfully, click apply automatically without waiting for me"); once per run (rule 10:
         # mode is "review" when an earlier fill already clicked)
@@ -1559,6 +1609,12 @@ _PLACE_BOUND_RE = re.compile(r"(?i)\bcommutable\b|\bwithin\s+(a\s+)?\d+\s*(-|\s)
 _PLACE_ANSWER_RE = re.compile(r"(?i)\b(live|living|reside|located|based)\s+(in|near|within|outside)\b")
 
 
+# "Did you attach your application task/adidas 1-pager PDF ...?" (adidas, 2027-01-01) is about the files on this form: the
+# saved Yes would answer a later form that has none
+_THIS_FORM_RE = re.compile(r"(?i)\b(did|have) you (already |also )?(attach|upload|includ|submit|provid)(e|ed)?\b.{0,80}"
+                           r"\b(resume|cv|cover letter|transcripts?|pdf|portfolio|documents?|files?|1-pager|samples?|video)\b")
+
+
 _ONE_ROW_RE = re.compile(r"(?i)^\W*(school|college|university|education|degree|employer|job|employment|work experience)"
                          r"\s*(-|:|\u2013)\s*\w")
 
@@ -1593,6 +1649,8 @@ def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
         if _ONE_ROW_RE.search(a.label) or _row_title(a):
             # one school's or job's box: NYPA's "School - Did you graduate?" No is true of his master's, not of the
             # Bachelor's a later form's row may ask about (2026-12-26)
+            continue
+        if _THIS_FORM_RE.search(a.label):
             continue
         if _PLACE_BOUND_RE.search(a.label) or _PLACE_ANSWER_RE.search(a.value):
             # "Do you live within a commutable distance (50 miles or less) from the required location?" is true for one
@@ -1870,8 +1928,14 @@ def _fill_school_rows(groups: list[list[tuple[int, PlannedAnswer]]], schools: li
                 place = [p.strip() for p in (getattr(ed, "location", None) or "").split(",") if p.strip()]
                 us = len(place) == 2 and bool(us_state_name(place[1]))
                 if re.search(r"\bschool\s+type\b|\btype\s+of\s+(school|institution)\b", label):
-                    college = re.search(r"(?i)\b(bachelor|master|doctor|ph\.?\s?d|associate)", ed.degree or "")
-                    value = option(a.options, r"college|university") if college else None
+                    # a longer list has "Community College" before "College / University", and both his universities
+                    # got it (SetPoint's Paylocity form, 2027-01-01); a master's has "Graduate School" there
+                    graduate = re.search(r"(?i)\b(master|doctor|ph\.?\s?d|mba)", ed.degree or "")
+                    college = graduate or re.search(r"(?i)\bbachelor", ed.degree or "")
+                    value = option(a.options, *([r"^\W*graduate school\b"] if graduate else []), r"\buniversity\b",
+                                   r"\b(?:4|four)[- ]year\b",
+                                   r"^(?!.*\b(?:community|junior|vocational|technical|trade|2|two)\b).*\bcollege\b") \
+                        if college else None
                     skip = value is None
                 elif re.match(r"\s*country\b", label):
                     country = "United States" if us else (place[-1] if place else "")
@@ -2066,6 +2130,22 @@ def _has_sf_account(paths: Paths, job: Job) -> bool:
     return bool(key and key in _accounts_file(paths).get("successfactors", []))
 
 
+def _sf_site_account(paths: Paths, key: str) -> str:
+    """The account at a SuccessFactors site, by its own company id ("successfactors:bmwag"): "" when none is known, else
+    the password it was made with, "usual" or "long"."""
+    if key not in _accounts_file(paths).get("successfactors", []):
+        return ""
+    return "long" if key in _long_password_accounts(paths) else "usual"
+
+
+def _note_sf_site(paths: Paths, key: str, long: bool) -> None:
+    def note(data: dict[str, Any]) -> bool:
+        added = _add_account(data, "successfactors", key)
+        return (_add_account(data, "long_password", key) if long else False) or added
+
+    _update_accounts(paths, note)
+
+
 def _note_account(paths: Paths, job: Job) -> None:
     from .adapters.workday import parse_ref
 
@@ -2109,9 +2189,18 @@ SITE_NAMES = {"oracle": "Oracle", "icims": "iCIMS", "successfactors": "SuccessFa
 
 def _settled(results: list[Any]) -> list[Any]:
     """Drop a failed try that a later try of the same field with the same value filled: RTX's resume upload failed
-    once and then went through, and the summary still said "NOT filled: Resume/CV" (2026-12-08)."""
+    once and then went through, and the summary still said "NOT filled: Resume/CV" (2026-12-08). A field that only
+    wasn't on that page yet goes too once a later page filled it, whatever its value: the second window of Advantive's
+    form looked for its last page's boxes on the first, filled them all on the last, and still called them empty, so
+    the finished form waited for him (2027-01-01)."""
     return [r for i, r in enumerate(results)
-            if r.ok or not any(s.ok and s.field == r.field and s.value == r.value for s in results[i + 1:])]
+            if r.ok or not any(s.ok and s.field == r.field and (s.value == r.value or _elsewhere(r))
+                               for s in results[i + 1:])]
+
+
+def _elsewhere(result: Any) -> bool:
+    """The field wasn't on the page helper tried it on: a multi-page form's answers for its other pages."""
+    return (result.detail or "") in ("field not found on the page", "not shown on this form")
 
 
 def _flow_summary(result: Any, planned: list[PlannedAnswer], wait: float, ats: str = "workday") -> str:
@@ -2169,8 +2258,8 @@ def _fill_summary(results: list[Any], failed_required: list[Any], wait: float) -
     # once each, and not the answers planned for other pages of a multi-page form ("field not found on the page"
     # hundreds of times for IBM's Avature pages, 2026-12-26): those are counted instead
     elsewhere = 0
-    for line in dict.fromkeys(f"  NOT filled: {r.label}: {r.detail}" for r in results if not r.ok):
-        if line.endswith(": field not found on the page") or line.endswith(": not shown on this form"):
+    for line, away in dict.fromkeys((f"  NOT filled: {r.label}: {r.detail}", _elsewhere(r)) for r in results if not r.ok):
+        if away:
             elsewhere += 1
             continue
         lines.append(line)
@@ -2797,7 +2886,7 @@ def preview(paths: Paths, cfg: Config, job: Job) -> str:
         season=eligibility.season, season_year=eligibility.season_year,
         approved=_approved(paths),
         past_employers=[e.organization for e in ctx.master.experience if e.organization],
-        documents=documents(paths, profile), grades=grades(paths),
+        documents=documents(paths, profile), grades=grades(paths), worked_abroad=_worked_abroad(ctx),
     )
     gaps = [t.canonical for t in keywords.tech if t.status == "not_in_master"]
     return "\n".join([

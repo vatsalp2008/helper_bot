@@ -127,6 +127,19 @@ function renderForm() {
   app.append(el('p', {text: 'Thank you for your interest in our company.'}));
   app.append(el('p', {text: 'Please be aware that if you have applied to a specific opening the information you provide here is available to the reviewers of your application.'}));
   if (S._saved) app.append(el('p', {text: 'The draft application was saved successfully.'}));
+  // BMW (2027-01-01): a Save the page refuses, or one lost while the page redraws
+  const saveDraft = () => {
+    rec('saveClicks', (R().saveClicks || 0) + 1);
+    if (localStorage.getItem('saveRefused')) {
+      if (!document.getElementById('refusal')) app.append(el('div', {id: 'refusal', class: 'rcmValidationMsgArea', role: 'alert', text: 'Expected Salary: enter a number.'}));
+      return; }
+    if (localStorage.getItem('saveLost') && R().saveClicks === 1) return;
+    const pay = document.querySelector('[name=cust_salaryExpect]');  // BMW's takes only a number, and says so at Save
+    document.getElementById('badNumber')?.remove();
+    if (pay && localStorage.getItem('numbersOnly') && !/^[\d.,]*$/.test(pay.value)) {
+      pay.parentElement.append(el('div', {id: 'badNumber', class: 'rcmValidationMsgArea', role: 'alert', text: 'Invalid number.'}));
+      return; }
+    S._saved = true; save(); rec('saved', true); renderForm(); };
   const expanded = !!S._expanded;
   app.append(el('a', {href: 'javascript:void(0)', text: 'Expand all sections', onclick: () => { S._expanded = true; save(); renderForm(); }}));
   const sections = {};
@@ -303,7 +316,7 @@ function renderForm() {
       combo(q, 'race', 'What is your race if not Hispanic or Latino?', true, races).setAttribute('data-race', '1'); };
     combo(q, 'eth', 'Ethnicity', true, ['Hispanic/Latino', "I don't wish to answer", 'Not Hispanic/Latino'], {after: race});
     race();
-    app.append(el('span', {id: id() + '_saveBtn', text: 'Save', onclick: () => { S._saved = true; save(); rec('saved', true); renderForm(); }}));
+    app.append(el('span', {id: id() + '_saveBtn', text: 'Save', onclick: saveDraft}));
     app.append(el('span', {id: id() + '_submitBtn', text: 'Apply', onclick: () => { rec('applied', true); location.href = '/portalcareer?applied=1'; }}));
     rec('form', S);
     return;
@@ -326,7 +339,7 @@ function renderForm() {
   const broken = el('div', {class: 'RCMFormField'}, el('label', {}, el('span', {class: 'requiredField', text: '*'}), ' Do you have a GPA of 3.0 or higher?'),
                     el('div', {text: 'No answer options are available for this question.'}));
   q.append(broken);
-  app.append(el('span', {id: id() + '_saveBtn', text: 'Save', onclick: () => { S._saved = true; save(); rec('saved', true); renderForm(); }}));
+  app.append(el('span', {id: id() + '_saveBtn', text: 'Save', onclick: saveDraft}));
   app.append(el('span', {id: id() + '_submitBtn', text: 'Apply', onclick: () => { rec('applied', true); location.href = '/portalcareer?applied=1'; }}));
   rec('form', S);
 }

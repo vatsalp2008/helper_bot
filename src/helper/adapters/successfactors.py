@@ -160,6 +160,18 @@ _CLASSIC_LISTING_RE = re.compile(r"(?i)[?&]career_ns=job_listing\b")
 _CLASSIC_APPLY = "button[id^='applyButton_'], a[id^='applyButton_']"
 
 
+def _classic_listing(page: Any) -> bool:
+    """A posting on SuccessFactors' own host: its address says so or, once he's signed in, only its form does. BMW's came
+    back at /portalcareer?_s.crb=... after his sign-in, and helper didn't know the page (2027-01-01)."""
+    if re.search(r"(?i)[?&]career_ns=", page.url):
+        return bool(_CLASSIC_LISTING_RE.search(page.url))
+    try:
+        return bool(page.evaluate("() => [...document.querySelectorAll('input[name=career_ns]')]"
+                                  ".some(e => e.value === 'job_listing')"))
+    except Exception:
+        return False
+
+
 # a career site's words for a posting that's gone, asked only on a page that is none of the known stages
 _CLOSED_RE = re.compile(r"(?i)\b(?:sorry, )?this (?:position|job|posting|requisition|job posting) (?:has been filled|"
                         r"is no longer (?:available|open|accepting applications)|has (?:been )?(?:closed|expired))\b"
@@ -181,7 +193,7 @@ def _stage(page: Any) -> str:
         return "posting"
     # a classic SuccessFactors posting on its own host (career2.successfactors.eu/career?career_ns=job_listing&...):
     # its Apply buttons are applyButton_top/_bottom (Corbion, 2026-12-19); the application's own Apply is _submitBtn
-    if _CLASSIC_LISTING_RE.search(page.url) and _visible(page, _CLASSIC_APPLY):
+    if is_sf_host(page.url) and _visible(page, _CLASSIC_APPLY) and _classic_listing(page):
         return "posting"
     return "unknown"
 
@@ -407,12 +419,49 @@ def _type_secret(page: Any, selector: str, value: str) -> bool:
     return True
 
 
+def _site_key(page: Any) -> str:
+    """The account key of the SuccessFactors site in front, whatever link led there: each of its pages carries the
+    company's id in a hidden box (jobs.bmwgroup.com's Apply and a career5.successfactors.eu link both show "bmwag")."""
+    if not is_sf_host(page.url):
+        return ""
+    try:
+        company = page.evaluate("() => (document.querySelector('#career_company, input[name=career_company]') || {})"
+                                ".value || ''")
+    except Exception:
+        company = ""
+    ref = parse_ref(page.url)
+    company = company or (ref.company if ref else "")
+    return SFRef("", company).account_key if company else ""
+
+
+def _has_account(page: Any, ctx: FlowContext) -> bool:
+    """He has an account here, known by the posting's address or by this site's own company id. BMW's was known as
+    jobs.bmwgroup.com only; a posting's direct SuccessFactors link began a second one and its window sat on the emailed
+    code's page (2027-01-01)."""
+    ctx.site = _site_key(page) or ctx.site
+    found = ctx.knows_site(ctx.site) if ctx.site else ""
+    if found == "long":  # made with the long password (NetJets, Celestica, ENGIE)
+        try:
+            ctx.credentials.uses_long = True
+        except Exception:
+            pass
+    return ctx.has_account or bool(found)
+
+
+def _noted(ctx: FlowContext, kind: str) -> None:
+    """Record the account under the posting's address and under the site's company id."""
+    ctx.on_account(kind)
+    if ctx.site:
+        ctx.note_site(ctx.site, bool(getattr(ctx.credentials, "uses_long", False)))
+
+
 def _sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     creds = ctx.credentials
     if not (creds and creds.email and creds.password):
         return _hand_over(page, ctx, "sign in to SuccessFactors in the window (no application login in .env).") \
             != "timeout"
-    if not (ctx.has_account or {"created", "exists"} & out.done):
+    known = _has_account(page, ctx)
+    if not (known or {"created", "exists"} & out.done):
         link = _visible(page, "a:has-text('Create an account')")
         if link:  # no account known here: make one (one attempt)
             out.done.add("create")
@@ -453,7 +502,7 @@ def _sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         return _hand_over(page, ctx, f"SuccessFactors didn't take the sign-in{why}. helper never retries it; sign in "
                                      "in the window and it carries on.") != "timeout"
     out.account = "signed in"
-    ctx.on_account("signed_in")
+    _noted(ctx, "signed_in")
     return True
 
 
@@ -495,7 +544,7 @@ def _his_create(page: Any, ctx: FlowContext, out: FlowResult, message: str) -> b
     still_form = any(_visible(page, sel) for sel in ("#fbclc_userName", "#fbclc_createAccountButton", "#fbqa_apply"))
     if not still_form and not _ALREADY_RE.search(_text(page)):
         out.account = "created"
-        ctx.on_account("created")
+        _noted(ctx, "created")
     return True
 
 
@@ -538,7 +587,7 @@ def _fill_phone(page: Any, phone: str) -> None:
 def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     """SuccessFactors' Create an Account form with the application login (rule 8's exception, 2026-12-03)."""
     creds = ctx.credentials
-    known = ctx.has_account or "exists" in out.done
+    known = _has_account(page, ctx) or "exists" in out.done
     if creds and creds.email and creds.password and is_sf_host(page.url) and known and _visible(page, "#fbqa_apply"):
         # Hubbell (2026-12-26): Quick Apply's Apply makes an account, and one that exists already is refused
         # ("Account Already Exists", nothing sent). With the account known, helper signs in through "Please sign in"
@@ -692,14 +741,14 @@ def _quick_sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         return _hand_over(page, ctx, f"SuccessFactors didn't take the sign-in{why}. helper never retries it; sign in "
                                      "in the window and it carries on.") != "timeout"
     out.account = "signed in"
-    ctx.on_account("signed_in")
+    _noted(ctx, "signed_in")
     return True
 
 
 def _note_created(out: FlowResult, ctx: FlowContext) -> None:
     out.done.discard("code pending")
     out.account = "created"
-    ctx.on_account("created")
+    _noted(ctx, "created")
 
 
 def _accept_privacy(page: Any) -> bool:
@@ -1131,6 +1180,51 @@ def _fill(page: Any, answers: list[Any], fields: dict[str, dict[str, Any]], ctx:
     return results
 
 
+# BMW's optional "Expected Salary (Gross)" looked like any text box; it refused "Negotiable" with "Invalid number." beside
+# it only when the draft was saved, so nothing was (2027-01-01)
+_WANTS_NUMBER_RE = re.compile(r"(?i)\binvalid (?:number|amount)\b|\bnot a (?:valid )?number\b|"
+                              r"\b(?:enter|must be|only|valid)\b[^.]{0,30}\b(?:numbers?|numeric|digits)\b")
+_BOX_MESSAGE_JS = r"""
+e => {
+  for (let b = e.parentElement, i = 0; b && i < 6; b = b.parentElement, i++) {
+    if (b.querySelectorAll('input:not([type=hidden]), select, textarea').length > 1) return '';  // another box's too
+    const says = [...b.querySelectorAll('[role=alert], .rcmValidationMsgArea')]
+      .find(x => x.getClientRects().length && x.innerText.trim());
+    if (says) return says.innerText.trim();
+  }
+  return '';
+}
+"""
+
+
+def _retype_numbers(page: Any, answers: list[Any], fields: dict[str, dict[str, Any]],
+                    ctx: FlowContext) -> list[common.FieldResult]:
+    """Text answers in boxes that turned out to take only a number: asked again as a numbers-only question, so a salary
+    gets his number (Vatsal, 2026-11-30). With none to give, an optional box is emptied and a required one stays his."""
+    done: list[common.FieldResult] = []
+    _read(page)  # a refused save can redraw the page
+    for a in list(answers):
+        f = fields.get(a.field)
+        if f is None or f["kind"] != "text" or a.value is None or re.fullmatch(r"[\d.,]+", a.value):
+            continue
+        try:
+            says = _el(page, f["key"]).evaluate(_BOX_MESSAGE_JS, timeout=3000) or ""
+        except Exception:
+            continue
+        if not _WANTS_NUMBER_RE.search(says):
+            continue
+        asked = FormQuestion(label=a.label, field_name=a.field, type="number", required=a.required)
+        number = next((n.value for n in ctx.plan([asked])
+                       if n.kind == "auto" and re.fullmatch(r"[\d.,]+", n.value or "")), None)
+        if number is None and a.required:
+            continue
+        ok = _type(page, f["key"], number or "")
+        if ok:
+            a.value = number
+        done.append(common.FieldResult(a.field, a.label, ok, number, "" if ok else "not taken"))
+    return done
+
+
 def _tick_box(page: Any, key: str, value: str) -> bool:
     """A single checkbox: ticked for a yes, left for a no. The box itself is hidden behind its label (SPX, 2026-12-26)."""
     box = _el(page, key)
@@ -1222,11 +1316,40 @@ def _upload_documents(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
             continue
         results.append(common.FieldResult(f"sf:{kind}", label, bool(ok), path.name, "" if ok else
                                           ("no box for it on the page" if ok is None else "upload failed")))
+    return results + _upload_transcripts(page, ctx)
+
+
+def _upload_transcripts(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
+    """The transcripts the posting asks for ("Must attach a copy of unofficial transcript", BMW, 2027-01-01) go in the
+    form's box for other documents. A form without one leaves Apply to Vatsal: he put Celestica's in the letter's box."""
+    results: list[common.FieldResult] = []
+    for path in ctx.transcripts:
+        if path.name in _text(page, 20000):  # the saved draft has it
+            continue
+        ok = _upload(page, "Transcript", path)
+        if ok is None and results and results[0].ok:  # "ALL transcripts" and one box: the current program's is in it
+            continue
+        results.append(common.FieldResult("sf:transcript", "Transcript (the posting asks for one)", bool(ok), path.name,
+                                          "" if ok else "no box for it on the page" if ok is None else "upload failed"))
     return results
 
 
 _ATTACH_JS = r"""(label) => { const icons = [...document.querySelectorAll('[id$="_attachIcon"]')];
   const txt = s => (s || '').replace(/\s+/g, ' ').trim();
+  if (label === 'Transcript') {  // the box that names transcripts ("Other Attachments (e.g., Copies of Certifications,
+    // Transcripts)", Yazaki), else the one for other documents ("Additional Documents", BMW); never one with a file in it
+    let best = null, top = 0;
+    for (const i of icons) { const ids = (i.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+      const said = ids.map(x => txt((document.getElementById(x) || {}).textContent)); const does = said.pop() || '';
+      const box = i.closest('.RCMFormField'); const own = box && box.querySelector('label');
+      const name = txt(said.join(' ')) || txt(own && own.textContent);
+      if (!/^(add|attach|upload)\b/i.test(does) || /\b(resume|cv|cover letter)\b/i.test(does)) continue;
+      const score = /transcript/i.test(name) ? 3 :
+        /\b(additional|other|supporting|education)\b.*\b(documents?|documentation|attachments?|files?)\b/i.test(name) ? 2 :
+        /^\W*(attachment|document)/i.test(name) ? 1 : 0;
+      if (score > top) { best = i; top = score; } }
+    if (best) best.setAttribute('data-sf-attach', '1');
+    return !!best; }
   for (const i of icons) { const near = txt((i.closest('div') || i).parentElement ? (i.closest('div').parentElement || i).innerText : '');
     // UK English says "Upload a CV" (RWE, 2026-12-28)
     const want = label === 'Resume/CV' ? /Upload a (Resume|CV)\b/i : /Attach a Cover Letter/i;
@@ -1632,7 +1755,11 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
             out.results += _fill(page, extra, more_fields, ctx)
             out.answers += extra
             answers += extra
-    saved = _save_draft(page)
+    saved, unsaved = _save_draft(page)
+    if not saved and (retyped := _retype_numbers(page, answers, {**fields, **more_fields}, ctx)):
+        out.results += retyped
+        saved, unsaved = _save_draft(page)
+        unsaved = unsaved or ([] if saved else _shown_errors(page)[0])
     out.reached_review = True
     missing = [a.label for a in answers if a.required and (a.kind == "unknown" or a.value is None)]
     failed = [r.label for r in out.results if not r.ok]
@@ -1644,9 +1771,13 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         note += " Answer these first: " + "; ".join(missing[:6]) + "."
     if failed:
         note += " helper couldn't finish: " + "; ".join(dict.fromkeys(failed[:6])) + "."
+    quick = _visible(page, "#fbqa_apply")
     if saved:
         note += " The draft is saved."
-    quick = _visible(page, "#fbqa_apply")
+    elif not quick:  # Quick Apply has no draft. BMW's stop gave no reason at all (2027-01-01)
+        _dump(page, "not_saved")
+        note += " helper couldn't confirm that the draft was saved" + (
+            f"; the page shows: {'; '.join(unsaved[:3])}." if unsaved else ".")
     apply_buttons = quick or _visible(page, '[id$="_submitBtn"]')
     if quick:
         # Quick Apply saves no draft: its account boxes are filled, its privacy statement accepted, and the page shows
@@ -1682,7 +1813,7 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
             # Hubbell (2026-12-26): the account exists, so Quick Apply sent nothing. helper signs in and fills the
             # application; its Apply is his now (rule 10: helper's one click is used)
             out.done.add("exists")
-            ctx.on_account("created")
+            _noted(ctx, "created")
             ctx.say("SuccessFactors refused Quick Apply's Apply: 'Account Already Exists', so nothing was sent. helper "
                     "signs in and fills the application again; Apply is yours this time (helper clicked it once).")
             return False
@@ -1713,6 +1844,16 @@ _SF_STATUS_RE = re.compile(r"(?i)\bsaved successfully\b|\buploaded successfully\
 _SF_BUSY_RE = re.compile(r"(?i)^\s*(?:loading|saving|submitting|processing|please wait)\b")
 
 
+def _shown_errors(page: Any) -> tuple[list[str], bool]:
+    """The page's error messages without SuccessFactors' status lines, and whether it says it's still working."""
+    try:
+        shown = common.visible_errors(page.main_frame)
+    except Exception:
+        shown = []
+    shown = [e for e in shown if not e.startswith("helper couldn't read")]  # mid-reload
+    return [e for e in shown if not _SF_STATUS_RE.search(e)], any(_SF_BUSY_RE.search(e) for e in shown)
+
+
 def _refusal(page: Any, seconds: float = 12) -> list[str]:
     """After helper's Apply click: the errors the page came back with over its Apply button (nothing sent), or []. A
     status line is no error, and while the page says it's loading, its answer hasn't come yet."""
@@ -1720,13 +1861,7 @@ def _refusal(page: Any, seconds: float = 12) -> list[str]:
     while time.monotonic() < deadline:
         if is_confirmation(page) or _stage(page) == "passcode":
             return []
-        try:
-            shown = common.visible_errors(page.main_frame)
-        except Exception:
-            shown = []
-        shown = [e for e in shown if not e.startswith("helper couldn't read")]  # mid-reload
-        errors = [e for e in shown if not _SF_STATUS_RE.search(e)]
-        busy = any(_SF_BUSY_RE.search(e) for e in shown)
+        errors, busy = _shown_errors(page)
         if errors and not busy and (_visible(page, "#fbqa_apply") or _visible(page, '[id$="_submitBtn"]')):
             return errors
         page.wait_for_timeout(1000)
@@ -1765,20 +1900,33 @@ def _empty_account_fields(page: Any) -> list[str]:
     return empty
 
 
-def _save_draft(page: Any) -> bool:
-    save = _visible(page, '[id$="_saveBtn"]')
-    if not save:
-        return False
-    try:
-        save[0].click(timeout=10000)
-    except Exception:
-        return False
-    deadline = time.monotonic() + 12
-    while time.monotonic() < deadline:
-        page.wait_for_timeout(800)
-        if re.search(r"(?i)draft application was saved", _text(page, 3000)):
-            return True
-    return False
+_SAVE_SECONDS = 15.0  # how long SuccessFactors has to answer one click on Save
+
+
+def _save_draft(page: Any) -> tuple[bool, list[str]]:
+    """Click Save: whether SuccessFactors said the draft was saved, else the errors it showed instead. A click with no
+    answer gets one more: the page can redraw as the last box is left, and that click is lost. Saving sends nothing."""
+    says_saved = lambda: bool(re.search(r"(?i)draft application was saved", _text(page, 3000)))  # noqa: E731
+    for _ in range(2):
+        save = _visible(page, '[id$="_saveBtn"]')
+        if not save:
+            break
+        before = _shown_errors(page)[0]
+        try:
+            save[0].click(timeout=10000)
+        except Exception:
+            continue
+        deadline = time.monotonic() + _SAVE_SECONDS
+        while time.monotonic() < deadline:
+            page.wait_for_timeout(800)
+            if says_saved():
+                return True, []
+            errors, busy = _shown_errors(page)
+            new = [e for e in errors if e not in before]
+            if new and not busy:
+                page.wait_for_timeout(1500)  # the message can come right behind a field's own mark
+                return (True, []) if says_saved() else (False, new)
+    return False, []
 
 
 def _wait_at_apply(page: Any, ctx: FlowContext) -> str:

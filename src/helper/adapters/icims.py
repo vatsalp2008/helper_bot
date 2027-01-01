@@ -158,6 +158,15 @@ class FlowContext:  # the same shape as Workday's, so apply.py drives both
     # True once the employer's thank-you email for this posting is in Gmail (mailcodes.applied_checker): the proof when
     # the page after Apply isn't one helper knows (L3Harris' SuccessFactors candidate portal, 2026-12-29)
     confirm_email: Optional[Callable[[], bool]] = None
+    # the transcripts this posting wants with the application (answers.transcripts_asked), for a form whose own boxes don't
+    # ask for one: BMW's "Must attach a copy of unofficial transcript" (2027-01-01). Empty for every other posting
+    transcripts: list[Path] = field(default_factory=list)
+    # one SuccessFactors company has one account whatever link leads to it, so the site in front is looked up by its own
+    # company id too, and noted under it (BMW, 2027-01-01; successfactors._has_account). knows_site says "" (no account
+    # known), "usual" or "long": the password it was made with; note_site takes the same as a yes/no
+    knows_site: Callable[[str], str] = lambda key: ""
+    note_site: Callable[[str, bool], None] = lambda key, long: None
+    site: str = ""
 
 
 def app_frame(page: Any) -> Optional[Any]:

@@ -947,7 +947,49 @@ def _upload_documents(page: Any, ctx: FlowContext, answers: list[Any]) -> list[c
         except Exception as exc:
             results.append(common.FieldResult(f"oracle:{key}", button["text"], False, None,
                                               f"{type(exc).__name__}: {str(exc).splitlines()[0][:100]}"))
-    return results
+    return results + _upload_transcripts(page, ctx)
+
+
+# INL's form has a block for it, "Unofficial Transcript/Course Schedule", and one for "Other Documents". Their file boxes
+# are labelled only "Drop attachment here", so no answer rule can name them (four INL applications, seen 2027-01-01)
+_TRANSCRIPT_BLOCK_JS = r"""() => {
+  document.querySelectorAll('[data-helper-transcript]').forEach(e => e.removeAttribute('data-helper-transcript'));
+  let best = null, top = 0;
+  for (const box of document.querySelectorAll('document-types-upload-button input[type=file]')) {
+    const block = box.closest('.apply-flow-block'); const region = block && block.querySelector('.apply-flow-block__region');
+    const name = ((region && region.getAttribute('aria-label')) || '').replace(/\s+/g, ' ').trim();
+    const score = /transcript/i.test(name) ? 2 :
+      /\b(other|additional|supporting|miscellaneous)\b.*\b(documents?|attachments?|files?)\b/i.test(name) ? 1 : 0;
+    if (score > top) { best = {box, block, name}; top = score; }
+  }
+  if (!best) return null;
+  best.box.setAttribute('data-helper-transcript', '1');
+  return {name: best.name, several: best.box.multiple, text: best.block.innerText};
+}"""
+
+
+def _upload_transcripts(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
+    """The transcripts the posting asks for, in the form's own block for them."""
+    if not ctx.transcripts:
+        return []
+    try:
+        block = page.main_frame.evaluate(_TRANSCRIPT_BLOCK_JS)
+        if not block:
+            return []
+        files = [p for p in (ctx.transcripts if block["several"] else ctx.transcripts[:1]) if p.name not in block["text"]]
+        if not files:  # a saved draft has them
+            return []
+        page.main_frame.locator("[data-helper-transcript='1']").first.set_input_files([str(p) for p in files])
+        names = ", ".join(p.name for p in files)
+        for _ in range(20):  # Oracle uploads them right away and lists them in the block
+            page.wait_for_timeout(1000)
+            shown = (page.main_frame.evaluate(_TRANSCRIPT_BLOCK_JS) or block)["text"]
+            if all(p.name in shown for p in files):
+                return [common.FieldResult("oracle:transcript", block["name"], True, names)]
+        return [common.FieldResult("oracle:transcript", block["name"], False, names, "the upload didn't show")]
+    except Exception as exc:
+        return [common.FieldResult("oracle:transcript", "Transcript (the posting asks for one)", False, None,
+                                   f"{type(exc).__name__}: {str(exc).splitlines()[0][:100]}")]
 
 
 _LINK_ADD_RE = re.compile(r"(?i)^\s*\+?\s*add another link\b")

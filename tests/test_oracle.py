@@ -801,3 +801,35 @@ def test_an_address_line_emptied_by_later_boxes_is_picked_again_last(page: Any, 
     said.clear()
     oracle._street_again(page, ctx, out, [street])  # filled and valid: left alone
     assert said == []
+
+
+_INL_BLOCKS = """<h2>Documents</h2>BLOCKS<script>document.querySelectorAll('input').forEach(i => i.onchange = () => {
+  i.closest('.apply-flow-block').insertAdjacentHTML('beforeend', [...i.files].map(f => `<p>${f.name}</p>`).join('')); });</script>"""
+
+
+def _inl_block(title: str, kind: str = "document-types-upload-button") -> str:
+    return (f"<div class='apply-flow-block'><div class='apply-flow-block__region' aria-label='{title} '><p>{title}</p>"
+            f"<{kind}><p>Drop attachment here</p><input type='file' multiple></{kind}></div></div>")
+
+
+def test_a_transcript_goes_in_the_form_s_own_block_for_it(page: Any, tmp_path: Path) -> None:
+    """INL (seen 2027-01-01): "Unofficial Transcript/Course Schedule", a block whose file box has no name of its own."""
+    files = [tmp_path / "Alex Transcript.pdf", tmp_path / "Alex Undergrad.pdf"]
+    for f in files:
+        f.write_bytes(b"%PDF-1.4 test")
+    resume = _inl_block("Resume, Cover Letter and Other Documents", "resume-upload-button")
+    own, other = _inl_block("Unofficial Transcript/Course Schedule"), _inl_block("Other Documents")
+    put = "() => Object.fromEntries([...document.querySelectorAll('input')].map(i => [i.closest('[aria-label]')." \
+          "getAttribute('aria-label').trim(), [...i.files].map(f => f.name)]).filter(x => x[1].length))"
+    ctx = flow([], tmp_path / "r.pdf")
+    for blocks, where in ((resume + other + own, "Unofficial Transcript/Course Schedule"), (resume + other, "Other Documents")):
+        page.set_content(_INL_BLOCKS.replace("BLOCKS", blocks))
+        ctx.transcripts = files
+        (result,) = oracle._upload_transcripts(page, ctx)
+        assert (result.ok, result.label) == (True, where)
+        assert page.evaluate(put) == {where: ["Alex Transcript.pdf", "Alex Undergrad.pdf"]}
+    page.set_content(_INL_BLOCKS.replace("BLOCKS", resume))  # no block for it, and never the resume's own box
+    assert oracle._upload_transcripts(page, ctx) == [] and page.evaluate(put) == {}
+    ctx.transcripts = []  # the posting asks for none
+    page.set_content(_INL_BLOCKS.replace("BLOCKS", own))
+    assert oracle._upload_transcripts(page, ctx) == [] and page.evaluate(put) == {}

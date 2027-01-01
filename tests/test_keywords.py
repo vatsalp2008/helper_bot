@@ -166,3 +166,22 @@ def test_springboot_written_as_one_word_is_spring_boot(setup) -> None:  # type: 
     master, vocab, sets = setup  # JPMC's "Software Engineer I-Java/Springboot/SQL", 2026-11-24
     kw = extract_keywords("We use Java, Springboot and SQL.", master, vocab, sets, TechFamiliesFile())
     assert kw.term("Spring Boot") is not None
+
+
+def test_ordinary_words_are_not_office_programs(setup) -> None:  # type: ignore[no-untyped-def]
+    # adidas, 2027-01-01: "fewer words" in a letter read as Microsoft Word
+    _, vocab, _ = setup
+    assert vocab.find_canonical("It said more in fewer words, and the outlook is good.") == set()
+    assert vocab.find_canonical("Microsoft Office: Word, Outlook, PowerPoint") >= {"Word", "Outlook", "PowerPoint"}
+    assert "2024" not in vocab.canonical_names
+
+
+def test_go_as_an_everyday_word_is_no_language(setup) -> None:  # type: ignore[no-untyped-def]
+    # Advantive, 2027-01-01: "Go to the floor before the office" listed Go among the posting's technologies
+    _, vocab, _ = setup
+    for text in ("Start where the work is. Go to the floor before the office.", "Go back to the job list",
+                 "the freedom to get there. Go deep in your craft", "- Go Further Together: We're one team"):
+        assert vocab.find_canonical(text) == set(), text
+    for text in ("We use Go to build services", "Languages: Go and Python", "JavaScript, or Go gained through coursework",
+                 "proficient in Go, deep knowledge of systems"):
+        assert "Go" in vocab.find_canonical(text), text

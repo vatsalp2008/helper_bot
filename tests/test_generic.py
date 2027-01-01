@@ -2630,6 +2630,281 @@ def test_an_apply_button_that_names_the_posting_s_own_title_is_followed(browser:
     page.close()
 
 
+def test_an_apply_link_that_opens_a_popup_is_followed_in_this_tab(browser: Any) -> None:  # Advantive, 2027-01-01
+    # Hirebridge: javascript:popUp('<address>') opened a window helper doesn't watch; its first page asks only an email
+    site = "https://recruit.hirebridge.com/v3"
+    posting = ("<html><body><h1>Software Engineer, AI Applications</h1>"
+               + "<p>Key Responsibilities: build agents for each stage of delivery with our engineers.</p>" * 8
+               + f"<a href=\"javascript:popUp('{site}/applicationv2/JobApplylogin.aspx?cid=1&jid=2')\">Apply</a>"
+               + "<script>function popUp(u) { window.open(u, 'popWin'); }</script></body></html>")
+    first = ("<html><body><form><label for='e'>Email Address</label><input type='email' id='e' name='e'>"
+             "<input type='submit' value='Next'></form></body></html>")
+    page = browser.new_page()
+    page.route("**/jobdetails.aspx*", lambda r: r.fulfill(status=200, content_type="text/html", body=posting))
+    page.route("**/JobApplylogin.aspx*", lambda r: r.fulfill(status=200, content_type="text/html", body=first))
+    page.goto(f"{site}/jobs/jobdetails.aspx?cid=1&jid=2")
+    form = generic.find_form(page, timeout_ms=1000)
+    assert form is not None and page.url.endswith("/applicationv2/JobApplylogin.aspx?cid=1&jid=2")
+    assert len(page.context.pages) == 1  # no window of its own
+    assert [q.label for q in generic.discover(form)] == ["Email Address"]
+    assert generic.next_button(form) is not None and generic.submit_buttons(form) == []
+    page.close()
+
+
+def _opened_by_apply(browser: Any, first: str, posting_extra: str = "", apply_to: str = "/apply") -> Any:
+    """The scan of a posting whose Apply link leads to a page with this markup."""
+    posting = ("<html><body><h1>Software Engineer, AI Applications</h1>"
+               + "<p>Key Responsibilities: build agents for each stage of delivery with our engineers.</p>" * 8
+               + f"<a href='{apply_to}'>Apply</a>{posting_extra}</body></html>")
+    page = browser.new_page()
+    page.route("https://jobs.example.test/**", lambda r: r.fulfill(
+        status=200, content_type="text/html",
+        body=posting if r.request.url.endswith("/posting") else f"<html><body>{first}</body></html>"))
+    page.goto("https://jobs.example.test/posting")
+    scan = generic.scan_page(page)
+    page.close()
+    return scan
+
+
+def test_an_application_that_opens_with_only_an_email_box_is_read(browser: Any) -> None:  # Advantive, 2027-01-01
+    """Hirebridge's first page asks an email address, then Next: no form was found, so a second reading failed and the
+    questions had to be read in the window."""
+    email = "<label for='e'>Email Address</label><input type='email' id='e' name='e'>"
+    scan = _opened_by_apply(browser, f"<form>{email}<input type='submit' value='Next'></form>")
+    assert scan.apply_url == "https://jobs.example.test/apply" and not scan.login_wall
+    assert [(q.label, q.field_name) for q in scan.questions] == [("Email Address", "generic:e")]
+    twice = "<label for='v'>Verify Email Address</label><input type='text' id='v' name='txtEmail2'>"
+    scan = _opened_by_apply(browser, f"<form>{email}{twice}<button>Continue</button></form>")
+    assert [q.label for q in scan.questions] == ["Email Address", "Verify Email Address"]
+
+
+@pytest.mark.parametrize("first", [
+    "<p>Get our news.</p><form><input type='email' name='e' aria-label='Email'><button>Subscribe</button></form>",
+    "<p>Get our news.</p><form><input type='email' name='e' aria-label='Email'><button>Submit</button></form>",
+    "<h2>Sign in</h2><form><input type='email' name='e' aria-label='Email'><button>Continue</button></form>",
+    "<form><input type='email' name='e' aria-label='Email'><input type='password' name='p'><button>Next</button></form>",
+    "<form><input type='text' name='zip' aria-label='ZIP code'><button>Next</button></form>",
+    "<form><input type='text' name='q' aria-label='Search jobs'><button>Continue</button></form>",
+])
+def test_a_page_with_an_email_box_that_is_no_application_step_is_not_read(browser: Any, first: str) -> None:
+    scan = _opened_by_apply(browser, first)
+    assert scan.questions == [] and scan.apply_url is None
+    assert scan.login_wall == ("Sign in" in first or "password" in first)
+
+
+def test_the_posting_s_own_email_box_is_never_the_application(browser: Any) -> None:
+    signup = "<form><input type='email' name='e' aria-label='Email'><button>Continue</button></form>"
+    scan = _opened_by_apply(browser, "", posting_extra=signup, apply_to="#")  # Apply leads nowhere
+    assert scan.questions == [] and scan.apply_url is None
+
+
+def test_a_cookie_notice_s_continue_is_not_the_form_s_next(browser: Any) -> None:  # Advantive, 2027-01-01
+    # Hirebridge's notice says "Continue" beside the form's "Next": two step buttons, so helper chose neither
+    notice = ("<div role='dialog' aria-label='cookieconsent' class='cc-window'><span>We use cookies to provide the best "
+              "possible experience on our site.</span><a role='button' tabindex='0' class='cc-btn'>Continue</a></div>")
+    form = ("<form><label for='e'>Email Address</label><input type='email' id='e' name='e'>"
+            "<input type='submit' value='Next'></form>")
+    page = browser.new_page()
+    page.set_content(f"<html><body>{notice}{form}</body></html>")
+    assert generic.next_button(page).get_attribute("value") == "Next"
+    page.set_content(f"<html><body>{notice}</body></html>")
+    assert generic.next_button(page) is None
+    # an application that opens in a dialog and mentions cookies is no notice: it has fields to fill
+    page.set_content("<html><body><div role='dialog'><p>We use cookies to keep your draft.</p><label for='n'>First Name"
+                     "</label><input id='n' name='n'><button type='button'>Continue</button></div></body></html>")
+    assert generic.next_button(page).inner_text() == "Continue"
+    page.close()
+
+
+def _planned(field: str, label: str, type_: str, value: Any, key: Any = None, required: bool = True) -> Any:
+    from helper.answers import PlannedAnswer
+
+    return PlannedAnswer(field=f"generic:{field}", label=label, type=type_, required=required,
+                         kind="file" if type_ == "file" else "auto", value=value, key=key, confidence=1.0, source="test")
+
+
+def test_a_validator_s_required_is_not_the_question(browser: Any) -> None:  # Advantive's Hirebridge form, 2027-01-01
+    """Its veteran choices read as an optional question named "Required", and stayed empty. The email from its first page
+    stands in a box that's turned off."""
+    page = browser.new_page()
+    page.set_content("""<html><body><form><label for="m">Email</label><input id="m" name="Email" value="a@x.test" disabled>
+      <label for="n">First Name</label><input id="n" name="first">
+      <label for="o">Site code</label><input id="o" name="code" disabled>
+      <div class="hbsection"><h4>Veteran Status</h4><div class="row"><div class="col"><small>
+        <span style="color:Red">Required</span><table><tbody>
+        <tr><td><input id="v0" type="radio" name="vet" value="y"><label for="v0">YES I am a veteran</label></td></tr>
+        <tr><td><input id="v1" type="radio" name="vet" value="n"><label for="v1">NO I am not a veteran</label></td></tr>
+        <tr><td><input id="v2" type="radio" name="vet" value="d"><label for="v2">I choose to not disclose</label></td></tr>
+      </tbody></table></small></div></div></div><input type="submit" value="Submit"></form></body></html>""")
+    questions = {q.field_name: q for q in generic.discover(page)}
+    vet = questions["generic:vet"]
+    assert (vet.label, vet.type, vet.required, vet.options) == (
+        "Veteran Status", "radio", True, ["YES I am a veteran", "NO I am not a veteran", "I choose to not disclose"])
+    assert "generic:Email" not in questions  # given already, and turned off
+    assert set(questions) == {"generic:first", "generic:code", "generic:vet"}  # an empty one may open later
+    assert generic.empty_required(page) == ["Veteran Status"]
+    (result,) = generic.fill_form(page, [_planned("vet", "Veteran Status", "radio", "NO I am not a veteran")], None,
+                                  country=None, city=None, pause=lambda: None)
+    assert result.ok and page.evaluate("() => document.querySelector('input[name=vet]:checked').value") == "n"
+    page.close()
+
+
+def test_a_dropdown_that_sends_the_page_back_is_filled_and_the_rest_after_it(browser: Any) -> None:
+    """ASP.NET draws the page again with each country pick, without helper's marks: looking for the old box took a minute
+    and read as a failure, and "WA" matched nothing in the list of names drawn then (Advantive, 2027-01-01)."""
+    import time
+    from urllib.parse import parse_qs
+
+    def draw(route: Any) -> None:
+        sent = parse_qs(route.request.post_data or "")
+        country, first = sent.get("country", [""])[0], sent.get("first", [""])[0]
+        named = "<option value='OR'>Oregon</option><option value='WA'>Washington</option>" if country == "US" else ""
+        chosen = "selected" if country == "US" else ""
+        route.fulfill(status=200, content_type="text/html", body=f"""<html><body><form id="f" method="post" action="">
+          <label for="a">First Name</label><input id="a" name="first" value="{first}">
+          <label for="c">Country</label><select id="c" name="country"
+            onchange="javascript:setTimeout('__doPostBack()', 0)"><option value="">Select...</option>
+            <option value="CA">Canada</option><option value="US" {chosen}>United States</option></select>
+          <label for="s">State/Province</label><select id="s" name="state"><option value="">Select...</option>{named}</select>
+          <input type="submit" value="Submit"></form>
+          <script>function __doPostBack() {{ document.getElementById('f').submit(); }}</script></body></html>""")
+
+    page = browser.new_page()
+    page.route("**/apply.aspx", draw)
+    page.goto("https://ats.test/apply.aspx")
+    began = time.monotonic()
+    results = generic.fill_form(page, [_planned("first", "First Name", "text", "Ada"),
+                                       _planned("country", "Country", "select", "United States", "address_country"),
+                                       _planned("state", "State/Province", "select", "WA", "address_state")], None,
+                                country="United States", city=None, pause=lambda: None)
+    assert [(r.label, r.ok, r.value) for r in results] == [
+        ("Country", True, "United States"), ("State/Province", True, "Washington"), ("First Name", True, "Ada")]
+    assert time.monotonic() - began < 20
+    assert page.evaluate("() => ['c', 's', 'a'].map(i => document.getElementById(i).value)") == ["US", "WA", "Ada"]
+    page.close()
+
+
+def test_a_date_box_that_drops_typed_text_gets_a_date(browser: Any) -> None:  # SetPoint's Paylocity form, 2027-01-01
+    """"Available to Start" turns into a date box once it has focus and drops anything else. helper counted the date as
+    filled, and the form refused Next. A box that keeps nothing is reported, not counted."""
+    page = browser.new_page()
+    page.set_content(r"""<html><body><form><label for="d">Available to Start</label>
+      <input id="d" name="start" type="text" placeholder="MM/DD/YYYY">
+      <label for="k">Keys only</label><input id="k" name="keys"><label for="x">Never keeps</label><input id="x" name="never">
+      </form><script>
+      const d = document.getElementById('d'), k = document.getElementById('k'), x = document.getElementById('x');
+      d.addEventListener('focus', () => { d.type = 'date'; });
+      d.addEventListener('input', () => { if (!/^\d{4}-\d{2}-\d{2}$/.test(d.value)) d.value = ''; });
+      let keyed = false;
+      k.addEventListener('keydown', () => { keyed = true; });
+      k.addEventListener('input', () => { if (!keyed) k.value = ''; });
+      x.addEventListener('input', () => { x.value = ''; });
+      </script></body></html>""")
+    start, keys, never = generic.fill_form(page, [_planned("start", "Available to Start", "text", "05/01/2027"),
+                                                  _planned("keys", "Keys only", "text", "abc"),
+                                                  _planned("never", "Never keeps", "text", "abc")], None, country=None,
+                                           city=None, pause=lambda: None)
+    assert (start.ok, start.value, page.locator("#d").input_value()) == (True, "2027-05-01", "2027-05-01")
+    assert (keys.ok, page.locator("#k").input_value()) == (True, "abc")
+    assert not never.ok and "didn't keep" in never.detail
+    page.close()
+
+
+def test_a_second_resume_box_that_the_first_upload_replaced_counts_as_filled(browser: Any, tmp_path: Path) -> None:
+    """Paylocity's "Apply with resume" takes the file, and its name and Remove stand where "Select Resume to Upload" was:
+    helper looked for that box for half a minute and reported the resume as missing (SetPoint, 2027-01-01)."""
+    resume = tmp_path / "VatsalPatel_Resume.pdf"
+    resume.write_bytes(b"%PDF-1.4 test")
+    page = browser.new_page()
+    page.set_content("""<html><body><div><label for="a">Apply with resume</label><input id="a" name="force" type="file"></div>
+      <div id="two"><label for="b">Select Resume to Upload</label><input id="b" name="resume" type="file"></div>
+      <script>document.getElementById('a').addEventListener('change', e => {
+        document.getElementById('b').remove();
+        document.getElementById('two').insertAdjacentHTML('beforeend', '<span>' + e.target.files[0].name
+                                                          + '</span><button type="button">Remove</button>'); });
+      </script></body></html>""")
+    results = generic.fill_form(page, [_planned("force", "Apply with resume", "file", None, "resume"),
+                                       _planned("resume", "Select Resume to Upload", "file", None, "resume")], resume,
+                                country=None, city=None, pause=lambda: None)
+    assert [(r.ok, r.value) for r in results] == [(True, resume.name), (True, resume.name)]
+    page.close()
+
+
+_PAYLOCITY_ROWS = r"""<html><body><div id="rows"></div><script>
+const at = 'public-candidate-work-history-address-';
+const names = [...Array(60).keys()].map(n => 'Country ' + n)
+  .concat(['India', 'Iran', 'Iraq'], [...Array(40).keys()].map(n => 'Place ' + n));
+[['Kalini Industries', 'Mumbai'], ['Khoury College, Northeastern University', 'Seattle'], ['Someone Else', 'Oslo']]
+  .forEach(([company, city], i) => document.getElementById('rows').insertAdjacentHTML('beforeend',
+    `<input id="workHistory.companyName.${i}" value="${company}"><div id="${at}${i}-country-select-wrapper"
+      onclick="openList(${i})">United States</div><div id="place${i}"><input id="${at}${i}-city" value="${city}"></div>`));
+let typed = !!window.typedLast;  // the first click after another box was typed in only leaves that box
+function openList(i) {
+  if (typed) { typed = false; return; }
+  if (window.stuck) return;
+  const id = at + i, box = document.createElement('div');
+  box.id = id + '-country-dropdown-list-container';
+  box.innerHTML = `<div class="pcty-input-select__menu-list" style="height:100px;overflow:auto;position:relative">
+    <div style="height:${names.length * 20}px"></div></div>`;
+  document.body.append(box);
+  const menu = box.firstChild, pane = menu.firstElementChild;
+  const draw = () => {  // only the rows in view
+    const top = Math.floor(menu.scrollTop / 20);
+    pane.innerHTML = names.slice(top, top + 6).map((n, k) =>
+      `<div role="listitem" title="${n}" style="position:absolute;height:20px;top:${(top + k) * 20}px">${n}</div>`).join('');
+    pane.querySelectorAll('[role=listitem]').forEach(r => { r.onclick = () => {
+      document.getElementById(id + '-country-select-wrapper').innerText = r.title;
+      document.getElementById('place' + i).innerHTML = `<input id="${id}-locality">`;
+      box.remove(); }; });
+  };
+  menu.onscroll = draw;
+  draw();
+}
+</script></body></html>"""
+
+
+def test_a_job_abroad_gets_its_own_country_on_paylocity(browser: Any) -> None:  # SetPoint, 2027-01-01
+    """Paylocity's resume reader says United States for every past job, his in Mumbai too. Its country list draws only the
+    rows in view."""
+    row = "public-candidate-work-history-address-"
+    page = browser.new_page()
+    page.set_content(_PAYLOCITY_ROWS)
+    jobs = [{"company": "Kalini Industries", "location": "Mumbai, India"},
+            {"company": "Khoury College, Northeastern University", "location": "Seattle, WA"}]
+    assert generic.job_places(page, lambda: jobs) == (["Kalini Industries: India"], [])
+    shown = [page.locator(f"[id='{row}{i}-country-select-wrapper']").inner_text() for i in range(3)]
+    assert shown == ["India", "United States", "United States"]
+    assert page.locator(f"[id='{row}0-locality']").input_value() == "Mumbai"
+    assert generic.job_places(page, lambda: jobs) == ([], [])  # right already
+    page.set_content("<html><body><input name='first'></body></html>")
+    assert generic.job_places(page, lambda: pytest.fail("no job rows here")) == ([], [])
+    page.close()
+
+
+@pytest.mark.parametrize("before, set_, kept", [
+    ("typedLast", ["Kalini Industries: India"], []),  # the list opens on the second click: set all the same
+    ("stuck", [], ["Kalini Industries: Mumbai, India"]),  # it never opens: named, so nobody takes the row for right
+])
+def test_a_country_list_that_ignores_the_first_click_is_clicked_again(browser: Any, before: str, set_: list[str],
+                                                                      kept: list[str]) -> None:
+    """SetPoint, 2027-01-01: the first click after another box was typed in only left that box, so his job in Mumbai stayed
+    in the United States and helper said nothing."""
+    page = browser.new_page()
+    page.set_content(_PAYLOCITY_ROWS.replace("<script>", f"<script>window.{before} = true;", 1))
+    jobs = [{"company": "Kalini Industries", "location": "Mumbai, India"}]
+    assert generic.job_places(page, lambda: jobs) == (set_, kept)
+    page.close()
+
+
+def test_only_a_web_address_in_a_popup_link_is_followed() -> None:
+    read = lambda href: generic._popup_address(href, "https://x.test/jobs/1")  # noqa: E731
+    assert read("javascript:popUp('https://x.test/apply?jid=2')") == "https://x.test/apply?jid=2"
+    assert read('javascript:void(0);window.open("/apply/2", "_blank")') == "https://x.test/apply/2"
+    for href in ("javascript:void(0)", "javascript:openApply()", "javascript:popUp('mailto:a@x.test')", "#apply",
+                 "/apply/2", None, "javascript:closeWindow('https://x.test')"):
+        assert read(href) == "", href
+
+
 def test_a_talentlink_posting_follows_apply_for_requisition_to_its_form(browser: Any) -> None:  # Spectrum Brands
     # 2026-12-20: the posting's only way on is "Apply for requisition", a link to apply5.lumessetalentlink.com's
     # form; it wasn't taken for an Apply link, so the fill found no form and filled nothing
@@ -2784,6 +3059,26 @@ def test_a_talentlink_page_names_no_employer_or_role(browser: Any) -> None:  # S
     assert real_title("Unknown role", "AI & Automation Development Intern") == "AI & Automation Development Intern"
     assert real_title("Jobs", "Data Intern") == "Data Intern"
     assert real_title("Software Engineer Intern", "SWE Intern") == "Software Engineer Intern"
+
+
+def test_a_hiring_site_s_address_is_not_the_employer(browser: Any) -> None:  # Advantive on Hirebridge, 2027-01-01
+    # the host's "recruit" became the company "Recruit" and replaced the list's right name; BrassRing's was "Sjobs"
+    from helper.find import real_company
+
+    body = ("<html><head><title>Software Engineer, AI Applications #355338 Springfield</title></head><body><main>"
+            "<h1>Software Engineer, AI Applications</h1>"
+            + "<p>Key Responsibilities: build agents for each stage of delivery with our engineers.</p>" * 8
+            + "</main></body></html>")
+    page = browser.new_page()
+    for link in ("https://recruit.hirebridge.com/v3/jobs/jobdetails.aspx?cid=1&jid=355338",
+                 "https://sjobs.brassring.com/TGnewUI/Search/home/HomeWithPreLoad?partnerid=1&jobid=2"):
+        page.route(link.split("?")[0] + "**", lambda route: route.fulfill(
+            status=200, content_type="text/html", body=body))
+        page.goto(link)
+        title, company, _ = generic.read_posting(page)
+        assert (title, company) == ("Software Engineer, AI Applications", ""), link
+    page.close()
+    assert real_company("Unknown", "Advantive") == "Advantive"
 
 
 def test_an_adp_posting_reads_its_role_from_the_job_header() -> None:  # Milwaukee Bucks, 2026-12-19

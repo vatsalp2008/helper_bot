@@ -81,7 +81,9 @@ def split_tech_item(item: str) -> list[str]:
     for part in re.split(r"\s+\+\s+", base):
         pieces = [p.strip() for p in part.split("/")] if "/" in part and part not in NO_SLASH_SPLIT else [part]
         if len(pieces) > 1 and all(len(p) >= 2 for p in pieces):
-            names.extend(pieces)  # "LSTM/GRU" names two technologies, not a third one
+            # "LSTM/GRU" names two technologies, not a third one; "CES 2022/2024" names one, in two years: "2024" counted
+            # as a technology of every project dated 2024 (adidas's audit, 2027-01-01)
+            names.extend(p for p in pieces if not p.isdigit())
         else:
             names.append(part)
     if inner:

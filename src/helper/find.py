@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import urljoin, urlparse
 
-from .ats import clean_url, detect_ats, job_id_from_url, job_id_key, normalize_url, oracle_job_key
+from .ats import adp_job, clean_url, detect_ats, job_id_from_url, job_id_key, normalize_url, oracle_job_key
 from .config import Paths, load_yaml
 
 # --------------------------------------------------------------------------- what counts
@@ -69,6 +69,9 @@ FIELD = re.compile(r"(?i)software|developer|programmer|\bdata\b|analytics|machin
                    # Operations & Digital Transformation" (Haemonetics) and "Technology Sourcing & Vendor Management
                    # Intern" (Elevance: supply chain work, which he wants; not a recruiter's talent sourcing)
                    r"predictive model|digital transformation|information systems|procurement|(?<!talent )sourcing\b|"
+                   # "Technical Program Management Intern" (NVIDIA, for computer science students, 2027-01-01) and
+                   # "Technology Summer 2027 Intern" (Centene)
+                   r"technical program|\bTPM\b|^\W*technology\s+(?:(?:summer|spring|fall)\s+)?(?:20\d\d\s+)?intern|"
                    # AI by its other names ("Reinforcement Learning Engineer Intern", Intuitive, 2026-12-31)
                    r"(?:deep|reinforcement) learning|\bgen ?ai\b|generative|\bllms?\b")
 NOT_FIELD = re.compile(r"(?i)mechanical|electrical|civil|chemical|environmental|technician|propulsion|"
@@ -810,7 +813,8 @@ def search(paths: Paths, hours: float, known_urls: set[str], known_ids: set[str]
         sources.yc = yc.counts()
     sources.unanswered = len(getattr(http, "unanswered", ()))
     sources.near = near_misses(found, known_urls, known_ids)
-    return dedupe([f for f in found if wanted(f.title, f.location, f.url, f.early)], known_urls, known_ids), sources
+    new = dedupe([f for f in found if wanted(f.title, f.location, f.url, f.early)], known_urls, known_ids)
+    return drop_adp_twins(new, known_urls, http.get), sources
 
 
 def near_misses(found: list[Found], known_urls: set[str], known_ids: set[str]) -> list[dict[str, str]]:
@@ -907,6 +911,38 @@ def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> lis
     for f in out.values():
         f.how = "you apply" if f.ats in YOU_APPLY else "helper fills"
     return list(out.values())
+
+
+_ADP_JOB_DATA = ("https://workforcenow.adp.com/mascsr/default/careercenter/public/events/staffing/v1/job-requisitions/"
+                 "{job}?cid={cid}&lang=en_US&locale=en_US")
+
+
+def adp_numbers(url: str, get: Callable[[str], Any]) -> set[str]:
+    """Every number ADP gives the job behind this link (see ats.adp_job), from the public data its page reads."""
+    ref = adp_job(url)
+    if ref is None:
+        return set()
+    numbers = {ref[1]}
+    data = get(_ADP_JOB_DATA.format(cid=ref[0], job=ref[1]))
+    if isinstance(data, dict):
+        numbers.add(str(data.get("itemID") or "").lower())
+        for field in (data.get("customFieldGroup") or {}).get("stringFields") or []:
+            if (field.get("nameCode") or {}).get("codeValue") == "ExternalJobID":
+                numbers.add(str(field.get("stringValue") or "").lower())
+    return numbers - {""}
+
+
+def drop_adp_twins(found: list[Found], known_urls: Iterable[str], get: Callable[[str], Any]) -> list[Found]:
+    """Drop an ADP job that's already known, or already among these, under its other number."""
+    taken = {ref[1] for u in known_urls if (ref := adp_job(u))}
+    kept: list[Found] = []
+    for f in found:
+        numbers = adp_numbers(f.url, get)
+        if numbers & taken:
+            continue
+        taken |= numbers
+        kept.append(f)
+    return kept
 
 
 # --------------------------------------------------------------------------- eligibility

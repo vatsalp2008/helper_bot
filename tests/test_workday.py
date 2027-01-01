@@ -349,7 +349,7 @@ def test_an_attachment_question_is_read_by_its_rich_text_label(browser: Any) -> 
     second = found["workday:c3922fcc203c1001a836c6384e3a0010"]  # named only through aria-labelledby
     assert (second["type"], second["required"], second["label"]) == ("file", True, "Upload your undergraduate transcript.")
     assert len(found) == 2  # an upload with no words at all (the resume's) is still left alone
-    docs = {"transcript": "/docs/Transcript NEU.pdf", "undergrad_transcript": "/docs/Transcript.pdf"}
+    docs = {"transcript": "/docs/Masters_Record.pdf", "undergrad_transcript": "/docs/Transcript.pdf"}
     questions = [FormQuestion(label=f["label"], field_name=f["key"], type=f["type"], required=f["required"])
                  for f in found.values()]
     job = Job(company="The Aerospace Corporation", role_title="Grad Intern", description_text="x", source="test",
@@ -357,7 +357,7 @@ def test_an_attachment_question_is_read_by_its_rich_text_label(browser: Any) -> 
     plan = plan_answers(questions, AnswerContext(profile=profile(), cfg=Config(), job=job, grad_date="December 2027",
                                                  documents=docs))
     assert [(a.kind, a.key, a.value) for a in plan.answers] == [
-        ("file", "transcript", "/docs/Transcript NEU.pdf"), ("file", "transcript", "/docs/Transcript.pdf")]
+        ("file", "transcript", "/docs/Masters_Record.pdf"), ("file", "transcript", "/docs/Transcript.pdf")]
 
 
 def q(key: str, label: str, type_: str = "text", options: list[str] | None = None, required: bool = True,
@@ -1264,6 +1264,36 @@ def test_workdays_something_went_wrong_page_is_recognized(browser: Any) -> None:
     page.close()
 
 
+@pytest.mark.parametrize("taken", [False, True])
+def test_an_assessment_step_is_left_to_vatsal(browser: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                              taken: bool) -> None:
+    # Dollar Tree (2027-01-01): helper filled the "Take Assessment" step twice and said "Fix it in the window"
+    assert wp.step_kind("Take Assessment") == "assessment" and wp.step_kind("Application Questions 1 of 2") == "questions"
+    monkeypatch.setattr(wd, "ASSESSMENT_NEXT_WAIT", 2)
+    said: list[str] = []
+    page = browser.new_page()
+    page.set_content("""<div data-automation-id="applyFlowPage">
+      <div data-automation-id="progressBar"><div data-automation-id="progressBarActiveStep" id="active">current step 4 of 5<br>Take Assessment</div></div>
+      <main><h2>Take Assessment</h2><button id="take">Take Assessment</button><p id="error"></p></main>
+      <div data-automation-id="pageFooter"><button data-automation-id="pageFooterNextButton" id="next">Next</button></div></div>
+      <script>window.taken = TAKEN; window.tests = 0;
+      document.getElementById('take').onclick = () => { window.tests += 1; };
+      document.getElementById('next').onclick = () => {
+        if (!window.taken) { document.getElementById('error').innerHTML =
+          '<span data-automation-id="inputAlert">You must complete the assessment test to continue.</span>'; return; }
+        document.getElementById('active').innerHTML = 'current step 5 of 5<br>Review';
+        document.getElementById('next').textContent = 'Submit'; };</script>""".replace("TAKEN", str(taken).lower()))
+    result = wd.run_flow(page, flow_context(tmp_path, say=said.append, wait_seconds=6))
+    assert result.reached_review is taken and page.evaluate("() => window.tests") == 0  # helper never opens the test
+    if taken:
+        assert said == []
+    else:
+        assert len(said) == 1 and said[0].splitlines()[0] == (
+            "Mockco wants its own assessment test before the application goes on, and the test is yours: take it from the "
+            "'Take Assessment' page in the window, then click Save and Continue. helper fills the rest.")
+    page.close()
+
+
 def test_a_closed_posting_ends_the_flow_at_once(browser: Any, tmp_path: Path) -> None:
     # HPE (2026-11-19): the reopened window found "The page you are looking for doesn't exist.", said "fill the
     # application in the window yourself", and would have waited a day
@@ -1514,3 +1544,25 @@ def test_a_college_or_university_degree_choice_is_his_bachelor_s() -> None:  # T
     assert degree_score("Master of Science", "Master / Higher University Degree / Diploma") >= 0.85
     assert best("Bachelor of Engineering", roche) == "Bachelors Degree"
     assert degree_score("Bachelor of Engineering", "Master / Higher University Degree / Diploma") < 0.85
+
+
+def test_a_transcript_the_posting_asks_for_goes_next_to_the_resume(browser: Any, tmp_path: Path) -> None:
+    """Bank of Montreal (December 2026): "please submit your cover letter, resume and an unofficial copy of your academic
+    transcript", and the resume's box, which takes several files, got the resume alone."""
+    box = """<div role='group' aria-labelledby='Resume/CV-section'><h3 id='Resume/CV-section'>Resume/CV</h3><div id='list'></div>
+      <input type='file' SEVERAL></div><script>document.querySelector('input').onchange = e => [...e.target.files].forEach(f =>
+      document.getElementById('list').insertAdjacentHTML('beforeend',
+        `<p><span data-automation-id='file-upload-successful'>ok</span>${f.name}</p>`));</script>"""
+    transcript = tmp_path / "Alex Transcript.pdf"
+    transcript.write_bytes(b"%PDF-1.4 test")
+    said: list[str] = []
+    ctx = flow_context(tmp_path, transcripts=[transcript], say=said.append)
+    page = browser.new_page()
+    page.set_content(box.replace("SEVERAL", "multiple"))
+    (result,) = wd._upload_resume(page, ctx)
+    assert result.ok and page.locator("#list p").all_inner_texts() == ["okAlexExample_Resume.pdf", "okAlex Transcript.pdf"]
+    assert said == ["The posting asks for a transcript: Alex Transcript.pdf is next to the resume."]
+    page.set_content(box.replace("SEVERAL", ""))  # a box for one file keeps the resume
+    (result,) = wd._upload_resume(page, ctx)
+    assert result.ok and page.locator("#list p").all_inner_texts() == ["okAlexExample_Resume.pdf"]
+    assert "didn't go in" in said[-1]

@@ -532,6 +532,66 @@ def test_a_company_form_s_next_pages_are_followed_and_filled(monkeypatch: Any, t
     assert any("Next page: filling 1 question(s)" in s for s in said), said
 
 
+def test_a_second_window_of_a_form_with_pages_can_submit(monkeypatch: Any, tmp_path: Path) -> None:
+    """Advantive's Hirebridge form (2027-01-01): a run's second window already held every answer. Its last page's boxes
+    weren't on page 1, were filled on the last page, and still counted as empty, so the finished form waited for him."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    import helper.apply as ap
+    from helper.adapters import generic
+    from helper.answers import AnswerPlan, PlannedAnswer
+
+    def planned(questions: list[Any], ctx: Any) -> Any:
+        values = {"Email": "alex@example.com", "City": "Seattle"}
+        return AnswerPlan(answers=[PlannedAnswer(field=q.field_name, label=q.label, type=q.type, required=q.required,
+                                                 kind="auto", value=values.get(q.label.rstrip(" *"), "x"))
+                                   for q in questions])
+
+    said: list[str] = []
+    monkeypatch.setattr(ap, "_say", said.append)
+    monkeypatch.setattr(ap, "_context", lambda *a, **k: SimpleNamespace(approved=None))
+    monkeypatch.setattr(ap, "_approved", lambda paths: None)
+    monkeypatch.setattr(ap, "plan_answers", planned)
+    monkeypatch.setattr(ap, "_ask_claude_midfill", lambda *a, **k: None)
+    monkeypatch.setattr(ap, "run_dir", lambda paths, run_id: tmp_path)
+    monkeypatch.setattr(ap, "make_pause", lambda cfg: (lambda: None))
+    monkeypatch.setattr(ap, "_robot_check", lambda page: False)
+    cfg = SimpleNamespace(drafts_need_review=False, human_pause_seconds=[0, 0])
+    profile = SimpleNamespace(tier1=SimpleNamespace(address=SimpleNamespace(country=None, city=None)))
+    job, state = SimpleNamespace(ats="generic"), SimpleNamespace(run_id="r1")
+    with playwright_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chromium isn't installed: {exc}")
+        context = browser.new_context()
+        plan = AnswerPlan(answers=[])
+        checks = []
+        for window in range(2):  # the second starts with what the first planned, as a refill does
+            page = context.new_page()
+            page.set_content(_STEP_FORM)
+            form = page.main_frame
+            if window == 0:
+                plan = planned(generic.discover(form), None)
+            results = generic.fill_form(form, plan.answers, tmp_path / "r.pdf", country=None, city=None,
+                                        pause=lambda: None)
+            page, form, results = ap._more_pages(SimpleNamespace(), cfg, state, job, context, page, form, generic, plan,
+                                                 results, tmp_path / "r.pdf", profile, 0.05, 0.1)
+            checks.append((ap._auto_blockers(SimpleNamespace(), cfg, tmp_path, job, plan, results, page, form, generic,
+                                             {"captcha": False}), [r for r in results if not r.ok],
+                           ap._fill_summary(results, [], 1), ap.run_problems(ap._settled(results), False)))
+        # a box the last page still shows empty holds it, whatever an earlier window planned
+        form.locator("input[name=city]").fill("")
+        emptied = ap._auto_blockers(SimpleNamespace(), cfg, tmp_path, job, plan, results, page, form, generic,
+                                    {"captcha": False})
+        browser.close()
+    assert [a.label.rstrip(" *") for a in plan.answers] == ["Email", "City"]  # never kept twice
+    (first, _, _, _), (second, missed, summary, problems) = checks
+    assert first == [] and second == [], (first, second)
+    assert [r.label.rstrip(" *") for r in missed] == ["City"]  # looked for on page 1, where it isn't
+    assert "Filled 2 of 2 field(s)." in summary and "other pages" not in summary and problems == []
+    assert any("City" in r for r in emptied), emptied
+
+
 _THREE_STEP_FORM = """<form id="f"><h3>Page 1 of 3</h3>
   <label for="e">Email *</label><input id="e" name="email" required>
   <button type="button" id="next">NEXT</button>
@@ -930,3 +990,44 @@ def test_an_earlier_steps_field_not_found_on_the_last_step_doesnt_hold_it(monkey
         browser.close()
     assert last == [], last
     assert any("Phone" in r for r in here), here
+
+
+def test_an_error_that_goes_once_its_box_is_left_doesnt_hold_the_form(monkeypatch: Any, tmp_path: Path) -> None:
+    """SetPoint's Paylocity form (2027-01-01): "Please accept the acknowledgement" stayed under the box helper had just
+    ticked, until the box was left, and the finished application waited for him. A job row that kept the wrong country
+    does hold it."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    import helper.apply as ap
+    from helper.adapters import generic
+    from helper.answers import AnswerPlan, PlannedAnswer
+
+    accept = PlannedAnswer(field="generic:ack", label="I have read and accept the above acknowledgement", type="boolean",
+                           required=True, kind="auto", value="Yes")
+    done = FieldResult("generic:ack", accept.label, True, "checked", "")
+    abroad = FieldResult("employment-place", "Country of Kalini Industries", False, None,
+                         "the form still says United States")
+    monkeypatch.setattr(ap, "_robot_check", lambda page: False)
+    html = ("<form><div class='form-group form-error'><input type=checkbox id=ack name=ack {checked} "
+            "onblur=\"if (this.checked) { err.remove(); this.parentElement.className = 'form-group'; }\">"
+            "<label for=ack>I have read and accept the above acknowledgement</label>"
+            "<div id=err class=error role=alert>Please accept the acknowledgement</div></div>"
+            "<button type=submit>Submit</button></form>")
+    with playwright_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chromium isn't installed: {exc}")
+        page = browser.new_page()
+
+        def held(results: list[Any], checked: str) -> list[str]:
+            page.set_content(html.replace("{checked}", checked))
+            page.focus("#ack")
+            return ap._auto_blockers(SimpleNamespace(), SimpleNamespace(), tmp_path, SimpleNamespace(ats="generic"),
+                                     AnswerPlan(answers=[accept]), results, page, page.main_frame, generic,
+                                     {"captcha": False})
+
+        ticked, unticked, wrong = held([done], "checked"), held([done], ""), held([done, abroad], "checked")
+        browser.close()
+    assert ticked == [], ticked
+    assert any("Please accept the acknowledgement" in r for r in unticked), unticked
+    assert any("Country of Kalini Industries" in r for r in wrong), wrong

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from helper.assist import assist, paste_rows
+from helper.assist import Assist, assist, paste_rows, sheet_text
 from helper.config import Paths
 from helper.models import Profile
 
@@ -45,3 +45,22 @@ def test_assist_writes_the_sheet_and_opens_nothing_with_no_open(repo: Path, samp
     out = assist(paths, run, open_browser=False)
     assert not opened and "helper mark 7 applied" in out and "December 2027" in out
     assert (folder / "paste_sheet.txt").is_file()
+    assert "Transcript:" not in out
+
+
+def test_assist_names_the_transcript_a_posting_asks_for(repo: Path, sample_profile_text: str) -> None:
+    """ETC, ION and Cincinnati Financial (December 2026) want one, and the paste sheet said nothing (2027-01-01)."""
+    from helper.apply import transcripts_wanted
+    from helper.models import Job
+
+    paths = Paths(repo)
+    (repo / "Current.pdf").write_bytes(b"%PDF-1.4")
+    profile = Profile.model_validate({**yaml.safe_load(sample_profile_text),
+                                      "documents": {"transcript": "Current.pdf", "undergrad_transcript": "Gone.pdf"}})
+    job = Job(company="Acme", role_title="Intern", source="test", fetched_at="now",
+              description_text="Please upload ALL transcripts as part of the application process.")
+    assert transcripts_wanted(paths, profile, job) == [repo / "Current.pdf"]  # the other file isn't there
+    assert transcripts_wanted(paths, profile, job.model_copy(update={"description_text": "Python and SQL."})) == []
+    a = Assist(url="", resume=None, letter=None, letter_text=None, rows=[], application_id=None,
+               transcripts=[repo / "Current.pdf"])
+    assert "Transcript:    Current.pdf (the posting asks for one)" in sheet_text(paths, a)

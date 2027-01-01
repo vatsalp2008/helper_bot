@@ -116,7 +116,7 @@ projects:
     title_prefix: null
   implied_tech: []
   framing_additions: [MySQL]
-  allowed_tech: ['2024', Amazon ECS, Amazon RDS, AWS, Azure, CloudWatch, Cosmos DB, Docker, Docker Compose, Event-Driven Architecture, Go, Grafana, IAM, Java, JWT, Kafka, Kubernetes, Microservices, MySQL, NoSQL, PostgreSQL, Prometheus, React, Saga Pattern, Sentry, Spring Boot, Terraform, TypeScript, VPC]
+  allowed_tech: [Amazon ECS, Amazon RDS, AWS, Azure, CloudWatch, Cosmos DB, Docker, Docker Compose, Event-Driven Architecture, Go, Grafana, IAM, Java, JWT, Kafka, Kubernetes, Microservices, MySQL, NoSQL, PostgreSQL, Prometheus, React, Saga Pattern, Sentry, Spring Boot, Terraform, TypeScript, VPC]
   allowed_numbers: ['2024', '17', '3.2', '9', '1']
   allowed_tokens: []
 - id: chess_ai
@@ -321,7 +321,7 @@ projects:
   wording_rules: []
   implied_tech: []
   framing_additions: []
-  allowed_tech: ['2024', Collaborative Filtering, Joblib, Matrix Factorization, NumPy, Pandas, Python, Scikit-learn, SciPy]
+  allowed_tech: [Collaborative Filtering, Joblib, Matrix Factorization, NumPy, Pandas, Python, Scikit-learn, SciPy]
   allowed_numbers: ['2024', '10', '0.64', '0.76', '0.59']
   allowed_tokens: []
 - id: nutritrack
@@ -455,7 +455,7 @@ projects:
     title_prefix: null
   implied_tech: []
   framing_additions: [MySQL]
-  allowed_tech: ['2024', Flask, Gradient Boosting, MySQL, Pandas, PostgreSQL, Python, R, Random Forest, Scikit-learn, XGBoost]
+  allowed_tech: [Flask, Gradient Boosting, MySQL, Pandas, PostgreSQL, Python, R, Random Forest, Scikit-learn, XGBoost]
   allowed_numbers: ['2024', '0.82', '$45,000', '$32,000', '50,000+', 30+, 50K+, $45K]
   allowed_tokens: [R²]
 - id: moodmeals
@@ -670,7 +670,7 @@ projects:
   wording_rules: []
   implied_tech: []
   framing_additions: []
-  allowed_tech: ['2024', 26B-A4B, 35B-A3B, ACS PUMS, ANES, Apptainer, CCES, CES, Claude API, Cooperative Election Study, DuckDB, Gemini API, Gemma, LangGraph, Latent Class Analysis, MEDSL, MIT Election Data and Science Lab, Northeastern Explorer HPC, NumPy, NVIDIA H200 GPUs, Ollama, Pandas, Poetry, Pydantic, pytest, Python, Qwen, Slurm, SQLite, Typer, uv, Word]
+  allowed_tech: [26B-A4B, 35B-A3B, ACS PUMS, ANES, Apptainer, CCES, CES, Claude API, Cooperative Election Study, DuckDB, Gemini API, Gemma, LangGraph, Latent Class Analysis, MEDSL, MIT Election Data and Science Lab, Northeastern Explorer HPC, NumPy, NVIDIA H200 GPUs, Ollama, Pandas, Poetry, Pydantic, pytest, Python, Qwen, Slurm, SQLite, Typer, uv]
   allowed_numbers: ['2026', '4', '3.6', 35B, 26B, '2018', '2022', '2024', '12', '5', ≥5, '2020', 77.9%, 99.9%, '16', '36,158', '50', '1631', '1639', '502', '732', '1433', '005', '152', '39', '44', '108', '33', '75', Four, '8.2', '10.8', '9.5', '29', '19', '11.8', '14.3', '10.7', '2,640', '6,480', '10', '3', '2', '256', '60', two, '580']
   allowed_tokens: [H200, sha256, v0.3, v0.4]
 - id: swarm
@@ -1623,7 +1623,7 @@ experience:
     title_prefix: null
   implied_tech: []
   framing_additions: []
-  allowed_tech: ['2024', Flask, Pandas, Scikit-learn, SQL, TensorFlow]
+  allowed_tech: [Flask, Pandas, Scikit-learn, SQL, TensorFlow]
   allowed_numbers: ['2024', '2025', 85%, 5+, 20+, 15%, 40%]
   allowed_tokens: [F1-score]
 - id: kalini_sde
@@ -1659,7 +1659,7 @@ experience:
   wording_rules: []
   implied_tech: []
   framing_additions: []
-  allowed_tech: ['2024', Flask, Python, Random Forest, React, REST APIs, Shell/Bash, Slack API]
+  allowed_tech: [Flask, Python, Random Forest, React, REST APIs, Shell/Bash, Slack API]
   allowed_numbers: ['2024', '5', '8', '3.2', 85%, 20%, $50K]
   allowed_tokens: []
 skills:

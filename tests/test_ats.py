@@ -35,6 +35,33 @@ def test_avature_postings_on_one_site_are_different_links() -> None:  # Siemens,
     assert normalize_url(f"{site}?folderId=531804") != normalize_url(f"{site}?folderId=531925")
 
 
+def test_pages_that_name_the_job_outside_the_path_are_different_links() -> None:  # Point72, 2027-01-01
+    """One known Point72 job hid its 14 others, and one known employer on Taleo Business Edition everyone else there."""
+    from helper.ats import normalize_url
+    p72 = "https://careers.point72.com/CSJobDetail"
+    swe = normalize_url(f"{p72}?jobName=quantitative-software-developer-intern&jobCode=CSS-0011537&utm_source=x")
+    assert swe == normalize_url(f"{p72}?jobName=other-text&jobCode=CSS-0011537&location=New%20York&retURL=/Search")
+    assert swe != normalize_url(f"{p72}?jobName=data-engineer&jobCode=CSS-0012952")
+    tbe = "https://phf.tbe.taleo.net/phf01/ats/careers/requisition.jsp"
+    assert normalize_url(f"{tbe}?cws=45&org=MGE&rid=2158") != normalize_url(f"{tbe}?cws=51&org=ACME&rid=2158")
+    for page, key in (("https://careers.qualcomm.com/careers/job", "pid"), ("https://www.indeed.com/viewjob", "jk"),
+                      ("https://superhuman.com/company/careers/jobs", "ashby_jid"),
+                      ("https://secure4.saashr.com/ta/6014154.careers", "ShowJob"),
+                      ("https://secure.dc4.pageuppeople.com/apply/823/aw/applicationForm/initApplication.asp", "lJobID")):
+        assert normalize_url(f"{page}?{key}=446720740529") != normalize_url(f"{page}?{key}=446720741668"), page
+    # the job in the fragment: RippleHire, JobDiva
+    ripple = "https://usource.ripplehire.com/candidate/?token=8YxW"
+    assert normalize_url(f"{ripple}#detail/job/56559") != normalize_url(f"{ripple}&lang=en&source=X#detail/job/56363")
+    assert normalize_url(f"{ripple}#detail/job/56559") == normalize_url(f"{ripple}&lang=en#detail/job/56559")
+
+
+def test_a_partner_id_on_a_link_that_names_its_job_does_not_count() -> None:
+    from helper.ats import normalize_url
+    link = "https://careers.example.com/job/446720740529/software-engineer-intern"
+    assert normalize_url(link) == normalize_url(f"{link}?pid=99&org=partner&rid=7#apply")
+    assert normalize_url(f"{link}#/jobs/12345") == normalize_url(link)
+
+
 def test_avature_job_ids_match_across_link_forms() -> None:  # University of Phoenix, 2026-12-23
     from helper.ats import job_id_from_url
     assert job_id_from_url("https://uop.avature.net/careers/JobDetail/26122") == "26122"

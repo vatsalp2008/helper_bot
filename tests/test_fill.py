@@ -776,7 +776,10 @@ def test_paylocity_school_rows_get_one_school_each() -> None:  # Midland Scienti
         return PlannedAnswer(field=f"generic:{field}", label=label, type=type_, required=True, options=options,
                              kind="auto" if value else "unknown", value=value)
 
-    types = ["--", "High School", "College / University", "Trade / Technical", "Other"]
+    # Paylocity's whole list: both universities got "Community College", the first with "college" in it (SetPoint,
+    # 2027-01-01)
+    types = ["--", "Unspecified", "High School", "Community College", "Vocational College", "College / University",
+             "Graduate School", "Specialized", "Other"]
     levels = ["--", "N/A", "High School", "Associate", "Bachelor", "Master", "Doctoral", "Other"]
     countries = ["UNITED STATES", "INDIA", "CANADA"]
     plan = []
@@ -798,13 +801,59 @@ def test_paylocity_school_rows_get_one_school_each() -> None:  # Midland Scienti
     got = {p.field[8:]: p.value for p in plan}
     assert [got[f"educationHistory.{c}.0"] for c in ("name", "type", "areaOfStudy", "didYouGraduate", "degreeId",
                                                      "country", "city")] == [
-        "Northeastern University", "College / University", "Computer Science", "No", "Master", "UNITED STATES",
+        "Northeastern University", "Graduate School", "Computer Science", "No", "Master", "UNITED STATES",
         "Seattle"]
     assert [got[f"educationHistory.{c}.1"] for c in ("name", "type", "areaOfStudy", "didYouGraduate", "degreeId",
                                                      "country", "city")] == [
         "University of Mumbai", "College / University", "Computer Engineering", "Yes", "Bachelor", "INDIA", "Mumbai"]
     assert (got["txt-educationHistory-graduationDate-0"], got["txt-educationHistory-graduationDate-1"]) == (
         "May 2027", "May 2025")
+
+
+def test_a_school_row_s_city_is_asked_and_graduated_comes_last() -> None:  # SetPoint's Paylocity form, 2027-01-01
+    """The review page said "Boston, WA" and "Degree Obtained: Other": City was taken for his address's, already planned,
+    and a "No" to "Did you Graduate?" hid the degree box before the degree went in."""
+    from helper import apply as ap
+    from helper.answers import PlannedAnswer
+    from helper.models import FormQuestion
+
+    def q(field: str, label: str) -> Any:
+        return FormQuestion(label=label, field_name=f"generic:{field}", type="text", required=False)
+
+    known = frozenset({"generic:public-site-address-city", ap._norm_label("City"), "generic:educationHistory.name.0",
+                       ap._norm_label("School Name")})
+    found = [q("public-site-address-city", "City"), q("public-candidate-work-history-address-0-city", "City"),
+             q("educationHistory.name.0", "School Name"), q("educationHistory.city.0", "City"),
+             q("educationHistory.city.1", "City"), q("info.nickname", "Preferred Name")]
+    assert [x.field_name for x in ap._unplanned(found, known)] == [
+        "generic:educationHistory.city.0", "generic:educationHistory.city.1", "generic:info.nickname"]
+
+    rows = [PlannedAnswer(field=f"generic:educationHistory.{c}", label=c, type="text", required=False, kind="auto")
+            for c in ("name.0", "didYouGraduate.0", "degreeId.0", "didYouGraduate.1", "degreeId.1", "state.1")]
+    ap._graduated_last(rows)
+    assert [a.field.split("History.")[1] for a in rows] == ["name.0", "degreeId.0", "degreeId.1", "state.1",
+                                                            "didYouGraduate.0", "didYouGraduate.1"]
+
+
+def test_a_university_s_type_is_never_community_college() -> None:  # SetPoint, 2027-01-01
+    from types import SimpleNamespace
+
+    from helper import apply as ap
+    from helper.answers import PlannedAnswer
+
+    def chosen(degree: str, options: list[str]) -> Any:
+        box = PlannedAnswer(field="generic:educationHistory.type.0", label="School Type", type="select", required=True,
+                            options=options, kind="unknown")
+        ap._fill_school_rows([[(0, box)]], [SimpleNamespace(school="A University", degree=degree, major="Computing",
+                                                            start="September 2025", end="May 2027", location="")], "May 2027")
+        return box.value
+
+    master, bachelor = "Master of Science", "Bachelor of Engineering"
+    assert chosen(master, ["High School", "College / University", "Trade / Technical", "Other"]) == "College / University"
+    assert chosen(bachelor, ["Graduate School", "Community College", "University"]) == "University"
+    assert chosen(bachelor, ["High School", "2 Year College", "4 Year College"]) == "4 Year College"
+    assert chosen(bachelor, ["High School", "Junior College", "College"]) == "College"
+    assert chosen(master, ["High School", "Community College", "Vocational College"]) is None
 
 
 def test_fills_noting_accounts_at_once_lose_none_and_never_leave_half_a_file(tmp_path: Path) -> None:

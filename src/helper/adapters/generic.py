@@ -123,6 +123,9 @@ DISCOVER_JS = r"""
     }
     const t = (c.type || '').toLowerCase();
     if (skipType(t)) return false;
+    // a box the page turned off with its answer in it isn't to be filled: Hirebridge keeps the email from its first page
+    // that way, and typing it again timed out (Advantive, 2027-01-01)
+    if (c.disabled && c.tagName !== 'SELECT' && !['radio', 'checkbox', 'file'].includes(t) && (c.value || '').trim()) return false;
     return visible(c) || t === 'file' || t === 'radio' || t === 'checkbox';  // styled controls hide the real input
   });
   // Rippling hides each radio inside a role=radio option named by its aria-labelledby: the value is only "true" or
@@ -143,6 +146,7 @@ DISCOVER_JS = r"""
   const starred = el => !!el && el.nodeType === 1 && [el, ...el.querySelectorAll('*')].some(x =>
     ['::after', '::before'].some(p => /^["']\s*\*\s*["']$/.test(getComputedStyle(x, p).content || '')));
   let labelEl = null;  // where the label was read, for its drawn mark
+  let needed = false;  // a validator's "Required" stands beside the question
   // a group that holds only these boxes names their question: each Oracle radio's own aria-labelledby names its
   // option, so the disability question read as "Yes, I have a disability, or have had one in the past" (Ralliant and
   // Vertiv, 2026-11-19)
@@ -245,6 +249,9 @@ DISCOVER_JS = r"""
       if (members.some(m => el.contains(m)) || el.closest('[role=radio], [role=checkbox], [role=option], [role=listbox], '
                                                         + '[role=combobox], [class*="__single-value"], [class*="__multi-value"]')) continue;
       const t = text(el);
+      // a validator's mark isn't the question: Hirebridge's veteran choices read as "Required", optional, and their
+      // title, two boxes up, was never reached (Advantive, 2027-01-01)
+      if (/^\W*(required|this field is required)\W*$/i.test(t)) { needed = true; continue; }
       if (t && t.length > 1) { labelEl = el; return t; }
     }
     // the question as bare text before its choices, as in Paycor's <div>Gender: <label>...</label>...</div>: it was
@@ -320,6 +327,7 @@ DISCOVER_JS = r"""
     let box = wrapper(members);
     const role = c.getAttribute('role');
     labelEl = null;
+    needed = false;
     let named = (t === 'file' && zoneLabel(c)) || own(c, members.length > 1 || t === 'radio' ? members : null)
       || nearbyLabel(box, members);
     if (!named && role === 'combobox' && GENERIC.test((c.placeholder || c.getAttribute('aria-label') || '').trim())) {
@@ -402,7 +410,7 @@ DISCOVER_JS = r"""
                                      // as text (Wolverine, 2027-01-01)
                                      || !!c.closest('[class*="select__control"]'))) listbox = true;
     const required = members.some(m => m.required || m.getAttribute('aria-required') === 'true')
-      || /\*|\(required\)/i.test(label) || starred(labelEl) || (box !== c && starred(box))
+      || needed || /\*|\(required\)/i.test(label) || starred(labelEl) || (box !== c && starred(box))
       || (box !== c && [...box.querySelectorAll('input[required]')].some(twin));  // the twin carries the mark
     const key = 'generic:' + (c.name || c.id || 'field-' + n);
     if (out.some(o => o.key === key)) return;
@@ -582,6 +590,10 @@ def discover(root: Any) -> list[FormQuestion]:
 
 _GENERIC_SITE_NAME = re.compile(r"(?i)^\s*(candidate experience( site)?|careers?( site| page| portal)?|jobs?|job search|"
                                 r"job board|career opportunities|recruiting\d*|talent)\s*$")  # recruiting2.ultipro.com
+# Hiring sites whose address names only themselves: TalentLink's "emea5-foc" (Spectrum Brands, 2026-12-20), BrassRing's
+# "sjobs" (ADM, U. S. Steel, 2026-12-28), Kronos's "secure4", and Hirebridge's "recruit", which replaced the "Advantive"
+# the list had right (2027-01-01)
+_HOSTS_NAME_NO_EMPLOYER = ("talentlink.com", "brassring.com", "saashr.com", "hirebridge.com")
 # "© Copyright 1995-2024 Texas Instruments Incorporated." is Texas Instruments (2026-12-01): both marks, and the
 # spelled-out suffix
 _COPYRIGHT_RE = re.compile(r"(?:©|\(c\)|Copyright)\s*(?:(?:©|\(c\)|Copyright)\s*)*(?:\d{4}(?:\s*[-–]\s*\d{4})?\s*)?"
@@ -906,8 +918,8 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
     if host.endswith(("workforcenow.adp.com", "myjobs.adp.com")):  # ADP is the hiring site: its host and title name
         title, company = adp_title(title, data["text"]), ""  # no employer or role: the list's (or --company's) stands
         # (MyJobs read as the employer "Myjobs" for Brady, Shape and Hendrickson, 2026-12-25)
-    if host.endswith("talentlink.com"):  # Lumesse/Saba TalentLink's host ("emea5-foc") and title ("Jobs") name no
-        company = ""  # employer or role: the list's (or --company's) stand (Spectrum Brands, 2026-12-20)
+    if host.endswith(_HOSTS_NAME_NO_EMPLOYER):
+        company = ""  # the list's (or --company's) stands
     if PLACEHOLDER_TITLE.match(title):
         title = ""
     company = shout_to_title(company)  # "MEYER DISTRIBUTING" on Paylocity (2026-11-30)
@@ -963,6 +975,33 @@ def _has_form(root: Any) -> bool:
     except Exception:
         return False
     return size["count"] >= 3 and size["key"]
+
+
+# Hirebridge opens its application with a page that only asks for an email address, then Next (Advantive, 2027-01-01).
+# helper's reader saw no form there, so nothing was planned ahead and the questions had to be read in the window
+_EMAIL_ONLY_JS = r"""
+() => {
+  const visible = el => !!(el.offsetParent || el.getClientRects().length);
+  /*ALERT_WIDGET*/
+  const fields = [...document.querySelectorAll('input, select, textarea')].filter(c =>
+    !['hidden', 'submit', 'button', 'reset', 'image'].includes((c.type || '').toLowerCase()) && visible(c)
+    && !c.closest('header, nav, footer, [role=search], [role=navigation]') && !alertWidget(c));
+  return fields.length > 0 && fields.length <= 2 && fields.every(c => c.type === 'email'
+    || (c.type === 'text' && /e-?mail/i.test((c.name || '') + ' ' + (c.id || ''))));
+}
+""".replace("/*ALERT_WIDGET*/", _ALERT_WIDGET_JS)
+
+
+def _email_step(page: Any) -> Optional[Any]:
+    """An application's first page that asks only for an email address and goes on with Next. Never a newsletter or
+    job-alert box: those say Subscribe or Submit."""
+    for frame in _frames(page):
+        try:
+            if frame.evaluate(_EMAIL_ONLY_JS) and next_button(frame) is not None:
+                return frame
+        except Exception:
+            continue
+    return None
 
 
 _ROBOT = (r"are you a (human|robot)|verify you are (a )?human|(you are|you're|i'?m) not a robot|"
@@ -1162,6 +1201,7 @@ def scan_page(page: Any) -> Scan:
     if delegate:
         return Scan(delegate=delegate)
     title, company, description = read_posting(page)
+    posting = page.url
     scan = Scan(title=title, company=company, description=description, location=_page_location(page))
     # SuccessFactors' career-site builder on the company's own host (jobs.franke.com, workforindiana.in.gov): its Apply
     # is /talentcommunity/apply/<id>/, the account page helper fills as SuccessFactors (2026-12-23: read as a plain
@@ -1201,7 +1241,11 @@ def scan_page(page: Any) -> Scan:
             form = _form_frame(page)
     if form is None:
         scan.login_wall = _login_wall(page)
-        return scan
+        # the posting's own page never counts: an email box there is a sign-up for something else
+        if not scan.login_wall and (page.url.split("#")[0] != posting.split("#")[0] or not readable(title, description)):
+            form = _email_step(page)
+        if form is None:
+            return scan
     scan.apply_url = page.url
     decline_cookies(page)  # its backdrop blocks the clicks that read the dropdowns' choices (Thorlabs, 2026-12-08)
     scan.questions = discover(form)
@@ -1249,6 +1293,18 @@ def _settle(page: Any) -> None:
     page.wait_for_timeout(800)
 
 
+# Hirebridge's Apply is javascript:popUp('https://recruit.hirebridge.com/v3/applicationv2/JobApplylogin.aspx?...'), a
+# window of its own that helper doesn't watch (Advantive, 2027-01-01): the address in it is opened in this tab instead
+_POPUP_RE = re.compile(r"(?i)^javascript:[\s(]*(?:void[\s(]*\d?[\s);]*)?(?:window\.)?(?:open|pop)\w*\(\s*['\"]([^'\"]+)['\"]")
+
+
+def _popup_address(href: Optional[str], base: str) -> str:
+    """The http(s) address a javascript: link opens in a window of its own, else ""."""
+    m = _POPUP_RE.match((href or "").strip())
+    address = urljoin(base, m.group(1).strip()) if m else ""
+    return address if urlparse(address).scheme in ("http", "https") else ""
+
+
 def _click_apply(page: Any, new_tab: bool = False) -> Optional[Any]:
     """Follow the page's Apply link or button (reading only: nothing is typed) and return the page to read next.
     With new_tab, a link that opens a new tab is clicked the way a person would (job boards often only allow that)
@@ -1267,7 +1323,9 @@ def _click_apply(page: Any, new_tab: bool = False) -> Optional[Any]:
                 tab = _open_in_tab(page, el)
                 if tab is not None:
                     return tab
-            if href and not href.startswith(("#", "javascript")):
+            if popup := _popup_address(href, page.url):
+                page.goto(popup, wait_until="domcontentloaded")
+            elif href and not href.startswith(("#", "javascript")):
                 page.goto(urljoin(page.url, href), wait_until="domcontentloaded")
             else:
                 el.click()
@@ -1919,6 +1977,9 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
         if a.type != "select" or result is None or not result.ok or not result.value:
             continue
         block = find(a)
+        if not block.count():  # a pick since then made the page draw itself again (Hirebridge's Country)
+            tag()
+            block = find(a)
         select = block.locator("select")
         try:
             if block.count() != 1 or select.count() != 1 or dom.phone_twin(block) is not None or select.first.evaluate(
@@ -1947,6 +2008,60 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
     except Exception:
         pass
     return results
+
+
+_PAYLOCITY_PLACE = "public-candidate-work-history-address-"
+
+
+def job_places(root: Any, jobs: Callable[[], list[dict[str, Any]]]) -> tuple[list[str], list[str]]:
+    """Paylocity's resume reader says United States for every past job. One on the resume that was abroad gets its own
+    country, and its city again, since the new country clears it (Kalini Industries in Mumbai, SetPoint, 2027-01-01).
+    Returns what it set and what it couldn't, for the log."""
+    from ..answers import us_state_name
+
+    wrappers = root.locator(f"[id^='{_PAYLOCITY_PLACE}'][id$='-country-select-wrapper']")
+    if not wrappers.count():
+        return [], []
+    resume, done, missed = jobs(), [], []
+    for i in range(min(wrappers.count(), 10)):
+        box = wrappers.nth(i)
+        row = re.sub(r"\D", "", box.get_attribute("id") or "")
+        job = None
+        try:
+            company = _plain(root.locator(f"[id='workHistory.companyName.{row}']").input_value(timeout=2000))
+            job = next((j for j in resume if company and (_plain(j["company"]).startswith(company)
+                                                          or company.startswith(_plain(j["company"])))), None)
+            place = [p.strip() for p in (job or {}).get("location", "").split(",") if p.strip()]
+            if len(place) < 2 or us_state_name(place[-1]) or box.inner_text(timeout=2000).strip() == place[-1]:
+                continue
+            shown = root.locator(f"[id='{_PAYLOCITY_PLACE}{row}-country-dropdown-list-container']")
+            menu = shown.locator(".pcty-input-select__menu-list")
+            # the first click after another box was typed in only leaves that box, and the row kept United States with
+            # nothing said (SetPoint, 2027-01-01): clicked again until the list is there
+            for _ in range(3):
+                box.click(timeout=5000)
+                try:
+                    menu.wait_for(state="visible", timeout=1000)
+                    break
+                except Exception:
+                    continue
+            # the list draws only the rows in view: scrolled down until the country's row is there
+            pick = shown.locator(f"[role=listitem][title={json.dumps(place[-1])}]")
+            for _ in range(80):
+                if pick.count() or menu.evaluate("e => { const at = e.scrollTop; e.scrollTop += 200; return e.scrollTop === at; }",
+                                                 timeout=2000):
+                    break
+                time.sleep(0.06)
+            pick.first.click(timeout=3000)
+            city = root.locator(f"[id='{_PAYLOCITY_PLACE}{row}-locality']")
+            city.wait_for(state="visible", timeout=5000)
+            if not city.input_value().strip():
+                city.fill(place[0])
+            done.append(f"{job['company']}: {place[-1]}")
+        except Exception:
+            if job is not None:  # the row keeps the page's own country
+                missed.append(f"{job['company']}: {job.get('location', '')}")
+    return done, missed
 
 
 def _question_part(label: str) -> str:
@@ -2122,6 +2237,21 @@ def disabled_submit_buttons(form: Any) -> int:
 _NEXT_TEXT = re.compile(r"(?i)^\s*(next( step| page)?|continue|save (and|&) (continue|next)|proceed)\s*[>›→]?\s*$")
 
 
+# Whether a button belongs to a cookie notice: Hirebridge's says "Continue", beside the form's "Next" (Advantive,
+# 2027-01-01). A box with something to fill in isn't a notice
+_IN_COOKIE_NOTICE_JS = r"""
+e => {
+  for (let b = e.parentElement; b && b !== document.body; b = b.parentElement) {
+    if (!b.matches('[role=dialog], [role=alertdialog], [aria-modal=true], [id*=cookie i], [class*=cookie i], ' +
+                   '[id*=consent i], [class*=consent i]')) continue;
+    if (b.querySelector('input:not([type=checkbox]):not([type=hidden]), select, textarea')) return false;
+    if (/cookie/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '').slice(0, 600))) return true;
+  }
+  return false;
+}
+"""
+
+
 def next_button(form: Any) -> Optional[Any]:
     """The form's one visible, enabled Next button, when it has no final Submit button yet."""
     if submit_buttons(form):
@@ -2134,10 +2264,10 @@ def next_button(form: Any) -> Optional[Any]:
             if not (b.is_visible() and b.is_enabled()):
                 continue
             text = (b.inner_text(timeout=500) or b.get_attribute("value") or "").strip()
+            if _NEXT_TEXT.match(text) and not b.evaluate(_IN_COOKIE_NOTICE_JS):
+                found.append(b)
         except Exception:
             continue
-        if _NEXT_TEXT.match(text):
-            found.append(b)
     return found[0] if len(found) == 1 else None
 
 
