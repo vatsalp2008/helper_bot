@@ -253,6 +253,7 @@ def test_a_page_without_its_form_is_reloaded_once(monkeypatch) -> None:  # type:
             return "form" if Adapter.tries == 2 else None
 
     monkeypatch.setattr(ap, "_wait_out_captcha", lambda page, wait, poll: False)
+    monkeypatch.setattr(ap, "check_beside_form", lambda page: False)
     seen = {"captcha": False}
     assert ap._open_form(Page(), Adapter(), "https://jobs.lever.co/tri/x/apply", 1, 0.1, seen) == "form"
     assert calls == ["goto", "reload"]

@@ -1007,7 +1007,7 @@ projects:
     scope: bullet
     forbid: []
     require:
-    - when: (?i)\b10\s?M\+?|\b10,000,000\b|\bten million\b
+    - when: (?i)\b10\s?M\b|\b10,000,000\b|\bten million\b
       must: (?i)\bsimulat
     conflicts: []
     title_prefix: null

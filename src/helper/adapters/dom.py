@@ -136,12 +136,17 @@ def _labels(block: Any, kind: str) -> list[tuple[Any, str]]:
     out = []
     for i in range(inputs.count()):
         el = inputs.nth(i)
-        # Rippling names each hidden radio through its role=radio option's aria-labelledby (2026-12-08)
-        label = el.evaluate("i => { const o = i.closest('[role=radio],[role=checkbox]'); const ids = o && o !== i ? "
-                            "(o.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean) : []; "
-                            "const named = ids.map(id => (document.getElementById(id) || {}).innerText || '').join(' '); "
-                            "return (i.labels && i.labels.length ? i.labels[0].innerText : (i.closest('label') ? "
-                            "i.closest('label').innerText : named.trim() || i.value || '')).replace(/\\s+/g, ' ').trim(); }")
+        # Rippling names each hidden radio through its role=radio option's aria-labelledby (2026-12-08). PrismHR wraps
+        # each radio in an empty label, with the choice's words outside it and on the radio's aria-label (eGourmet's
+        # shift choices, 2026-12-31: none matched)
+        label = el.evaluate("""i => {
+          const words = t => (t || '').replace(/\\s+/g, ' ').trim();
+          const o = i.closest('[role=radio],[role=checkbox]');
+          const ids = o && o !== i ? (o.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean) : [];
+          const around = i.closest('label');
+          return [...(i.labels || [])].map(l => words(l.innerText)).find(Boolean) || words(around && around.innerText)
+            || words(ids.map(id => (document.getElementById(id) || {}).innerText || '').join(' '))
+            || words(i.getAttribute('aria-label')) || words(i.value); }""")
         out.append((el, label))
     return out
 
@@ -415,6 +420,10 @@ _SHOWN_JS = r"""e => {
   const label = multi && multi.querySelector('.p-multiselect-label');
   if (label && !label.matches('.p-placeholder, .p-multiselect-label-empty'))
     return (label.innerText || '').replace(/\s+/g, ' ').trim();
+  // React-Select 1 shows the pick beside its search box, which stays empty (eGourmet's PrismHR form, 2026-12-31)
+  const react = own ? null : e.closest('.Select-control');
+  const shown = react && react.querySelector('.Select-value-label, .Select-value');
+  if (shown) return (shown.innerText || '').replace(/\s+/g, ' ').trim();
   return own;
 }"""
 _MULTI_JS = ("e => !!e.closest('[data-pc-name=multiselect], .p-multiselect, .cx-multi-select') || "
@@ -1017,8 +1026,24 @@ def _fill_one(root: Any, block: Any, a: Any, pdf: Path, city: Optional[str],
             return False, a.value, f"a numbers-only box can't take '{a.value}'"
         field.fill(number.group(0))
         return True, number.group(0), ""
-    field.fill(a.value)
-    return True, a.value, ""
+    typed = _masked_date(field.get_attribute("placeholder") or "", a.value)
+    field.fill(typed)
+    return True, typed, ""
+
+
+def _masked_date(placeholder: str, value: str) -> str:
+    """A date as its text box shows it: "January 1, 2027" in a "mm/dd/yyyy" box is "01/01/2027" (BambooHR's "Date
+    Available", 2026-12-31). Anything else is typed as it is."""
+    from datetime import datetime
+
+    mask = placeholder.strip().lower()
+    if not re.fullmatch(r"(?:mm[/.-]dd|dd[/.-]mm)[/.-]yyyy|yyyy-mm-dd", mask):
+        return value
+    try:
+        day = datetime.strptime(" ".join(value.replace(",", " ").split()), "%B %d %Y")
+    except ValueError:
+        return value
+    return day.strftime(mask.replace("yyyy", "%Y").replace("mm", "%m").replace("dd", "%d"))
 
 
 def _date_for(field: Any, iso: str) -> str:

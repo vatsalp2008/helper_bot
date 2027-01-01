@@ -39,6 +39,11 @@ def test_which_adapter_takes_a_link() -> None:
     with pytest.raises(NeedsUser, match="helper doesn't fill UKG"):
         adapter_for(ukg)
     assert adapter_for(ukg, purpose="resume") is generic
+    # Dayforce asks for an account before its form (Hightower, WoodmenLife, 2026-12-23): resume-only too
+    dayforce = "https://jobs.dayforcehcm.com/en-US/mockco/CANDIDATEPORTAL/jobs/4664"
+    with pytest.raises(NeedsUser, match="helper doesn't fill Dayforce") as stop:
+        adapter_for(dayforce)
+    assert "rule 8" in str(stop.value) and adapter_for(dayforce, purpose="resume") is generic
     # ADP's job page shows its talent community sign-up, not the application: resume-only (2026-12-20)
     adp = ("https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html"
            "?cid=00000000-0000-4000-8000-000000000000&jobId=500001")
@@ -1351,6 +1356,177 @@ def test_workable_posting_comes_from_its_api_not_the_apply_form():
     assert workable_job("https://example.com/careers/1", session=session) is None
     assert workable_job("https://apply.workable.com/gone/j/X1/", session=session) is None  # 404: the page is read
 
+
+
+def test_a_successfactors_page_title_names_the_employer() -> None:  # CNH, Gainwell and others, 2026-12-31
+    from helper.adapters.generic import sf_site_company as name
+    from helper.companies import same_company
+
+    assert name("Firmware Software Intern Job Details | CNH", "Join") == "CNH"  # join.cnh.com
+    assert name("Tactical Autonomy Co-Op Job Details | MIT Lincoln Laboratory", "Ll") == "MIT Lincoln Laboratory"
+    assert name("Business Analyst Job Details | Gainwell Technologies LLC", "Gainwelltechnologies") == "Gainwell Technologies"
+    assert name("Embedded Intern Job Details | Leonardo DRS, Inc.", "Leonardodrs") == "Leonardo DRS"
+    assert name("Data Analyst Intern Job Details | Acuity Inc.", "acuityinc") == "Acuity Inc."
+    # a name the tracker already holds stays: another spelling could hide an earlier application
+    assert name("Product Intern Job Details | TE Connectivity", "TE") == "TE"
+    assert name("Software Engineer Job Details | Seagate Technology", "Seagate") == "Seagate"
+    assert name("Data Science Intern Job Details | AZGROUPPROD", "Allianz") == "Allianz"
+    assert name("Careers at Acme", "Join") == "Join"
+    assert same_company("Bmwgroup", "BMW Group") and same_company("Gainwelltechnologies", "Gainwell Technologies")
+    assert same_company("Gainwelltechnologies", "Gainwell Technologies LLC") and same_company("acuityinc", "Acuity Inc.")
+    assert not same_company("Meta", "Metabase") and not same_company("Loop", "Loopnet") and not same_company("", "")
+
+
+def test_a_question_labelled_one_level_above_its_choices_is_read(browser: Any) -> None:
+    # eGourmet's PrismHR form, 2026-12-31: each question's <label id="<field name>_label"> sits seven levels above its
+    # radios, so three required questions read as raw field names, optional, and were skipped
+    def radio(name: str, value: str) -> str:
+        return (f'<label class="option"><div><label><span><input type="radio" name="{name}" value="{value}" '
+                f'aria-label="{value}"></span></label></div>{value}</label>')
+
+    def question(name: str, words: str, label_id: str, *choices: str) -> str:
+        return (f'<div class="cell"><div class="field"><label {label_id}>{words}</label><div><div>'
+                + "".join(radio(name, c) for c in choices) + "</div></div></div></div>")
+
+    page = browser.new_page()
+    page.set_content('<form><div class="cell"><label for="n">First Name *</label><input id="n" name="first"></div>'
+                     '<h3>Additional Information</h3>'
+                     + question("q.1.response", "Are you eligible for employment in the U.S.? (required)",
+                                'id="q.1.response_label"', "Yes", "No")
+                     + question("q.2.response", "What is your shift availability? (required)", "", "Mornings", "Nights")
+                     + "<button type=submit>Submit</button></form>")
+    read = {f["key"]: f for f in page.main_frame.evaluate(generic.DISCOVER_JS)}
+    work, shift = read["generic:q.1.response"], read["generic:q.2.response"]
+    assert (work["label"], work["required"], work["options"]) == ("Are you eligible for employment in the U.S.?", True,
+                                                                  ["Yes", "No"])
+    assert (shift["label"], shift["required"], shift["options"]) == ("What is your shift availability?", True,
+                                                                     ["Mornings", "Nights"])
+    assert page.locator('[data-helper-key="generic:q.1.response"] input').count() == 2  # its own choices, no one else's
+
+
+_REACT_SELECT_1 = """<form><div class="cell"><label for="st">State/Province: (required)</label>
+<div class="Select"><div class="Select-control"><div><div class="Select-input">
+<input id="st" role="combobox" aria-expanded="false" aria-haspopup="false" aria-owns="" style="width:5px"></div></div></div></div></div>
+<div class="cell"><label id="q.shift_label">What is your shift availability? (required)</label><div><div>
+<label for="q.shift"><div><label><span><input type="radio" name="q.shift" aria-label="AM Shift (6am-3pm, 8am-5pm Friday)"
+value="AM Shift (6am-3pm, 8am-5pm Friday)"></span></label></div>AM Shift (6am-3pm, 8am-5pm Friday)</label>
+<label for="q.shift"><div><label><span><input type="radio" name="q.shift" aria-label="PM Shift (11am-8pm)"
+value="PM Shift (11am-8pm)"></span></label></div>PM Shift (11am-8pm)</label></div></div></div>
+<button type="submit">Submit</button></form>
+<script>
+const box = document.querySelector('.Select'), input = box.querySelector('input');
+const close = () => { const m = box.querySelector('.Select-menu'); if (m) m.remove();
+  input.setAttribute('aria-expanded', 'false'); input.setAttribute('aria-haspopup', 'false'); input.setAttribute('aria-owns', ''); };
+const open = () => { close(); const m = document.createElement('div');
+  m.className = 'Select-menu'; m.id = 'rs--list'; m.setAttribute('role', 'listbox');
+  for (const s of ['Alabama', 'Alaska', 'Washington', 'Wyoming'].filter(s => s.toLowerCase().includes(input.value.toLowerCase()))) {
+    const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = s;
+    o.addEventListener('mousedown', e => { e.preventDefault(); input.value = ''; close();
+      let v = box.querySelector('.Select-value');
+      if (!v) { v = document.createElement('div'); v.className = 'Select-value'; input.parentElement.before(v); }
+      v.innerHTML = '<span class="Select-value-label" role="option" aria-selected="true">' + s + '</span>'; });
+    m.append(o); }
+  box.append(m); input.setAttribute('aria-expanded', 'true'); input.setAttribute('aria-haspopup', 'true');
+  input.setAttribute('aria-owns', 'rs--list'); };
+input.addEventListener('mousedown', open); input.addEventListener('input', open);
+input.addEventListener('blur', () => { input.value = ''; close(); });
+input.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+</script>"""
+
+
+def test_an_old_react_dropdown_and_radios_in_empty_labels_are_filled(browser: Any, tmp_path: Path) -> None:
+    # eGourmet's PrismHR form, 2026-12-31: the State box (React-Select 1) read as text, so the typed "WA" was gone when
+    # helper left it, and no shift choice matched, because each radio sits in a label with no words of its own
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content(_REACT_SELECT_1)
+    root = page.main_frame
+    state, shift = generic.discover(root)
+    assert (state.label, state.type, state.required) == ("State/Province:", "select", True)
+    assert state.options == ["Alabama", "Alaska", "Washington", "Wyoming"]
+    assert shift.options == ["AM Shift (6am-3pm, 8am-5pm Friday)", "PM Shift (11am-8pm)"]
+    assert generic.empty_required(root) == ["State/Province:", "What is your shift availability?"]
+    answers = [PlannedAnswer(field=q.field_name, label=q.label, type=q.type, required=True, options=q.options,
+                             kind="auto", value=value, confidence=1.0)
+               for q, value in ((state, "WA"), (shift, "AM Shift (6am-3pm, 8am-5pm Friday)"))]
+    results = generic.fill_form(root, answers, tmp_path / "resume.pdf", country="United States", city="Seattle",
+                                pause=lambda: None)
+    assert [(r.ok, r.value) for r in results] == [(True, "Washington"), (True, "AM Shift (6am-3pm, 8am-5pm Friday)")]
+    assert page.locator(".Select-value-label").inner_text() == "Washington"
+    assert page.locator("input[type=radio]").first.is_checked() and generic.empty_required(root) == []
+
+
+def test_a_check_inside_the_form_doesnt_hold_the_fill(browser: Any, monkeypatch: Any) -> None:
+    # Dover's forms hold Cloudflare's check above Submit, and it stays there once passed: helper waited for it to go
+    # away and filled nothing (Zingage, 2026-12-31). The check and Submit stay Vatsal's (rule 6)
+    from types import SimpleNamespace
+
+    from helper import apply as ap
+    from helper.browser import captcha_visible, check_beside_form
+
+    page = browser.new_page()
+    page.context.route("https://challenges.cloudflare.com/**", lambda route: route.fulfill(
+        status=200, content_type="text/html", body="<p>Verify you are human</p>"))
+    form = ('<form><label for="e">Email *</label><input id="e" required>'
+            '<iframe src="https://challenges.cloudflare.com/turnstile" width="300" height="{h}"></iframe>'
+            '<button type="submit">Submit application</button></form>')
+    page.context.route("https://jobs.example.com/apply**", lambda route: route.fulfill(
+        status=200, content_type="text/html", body=form.format(h=65)))
+    said: list[str] = []
+    monkeypatch.setattr(ap, "_say", said.append)
+    monkeypatch.setattr(ap, "_wait_out_captcha", lambda *a: pytest.fail("helper waited for the check before filling"))
+    adapter = SimpleNamespace(find_form=lambda p: p.main_frame)
+    seen = {"captcha": False}
+    assert ap._open_form(page, adapter, "https://jobs.example.com/apply/1", 1, 0.1, seen) is page.main_frame
+    assert "yours (rule 6)" in said[0] and not seen["captcha"]
+    assert captcha_visible(page) and ap._robot_check(page)  # still there: auto mode never submits past it
+    page.set_content(form.format(h=600))  # a check that takes the page over is waited out as before
+    page.wait_for_timeout(300)
+    assert captcha_visible(page) and not check_beside_form(page)
+
+
+def test_dover_posting_comes_from_its_own_data_not_its_blank_page():
+    """Avary.ai and Zingage (2026-12-31): Dover draws its postings by script into a page titled "Dover", so all three
+    read as company "Dover", title "Dover"."""
+    from helper.adapters.generic import dover_job, fetch_job
+    from helper.models import FormQuestion
+
+    posting = {"client_name": "Acme Voice", "title": "\U0001f4bb Software Engineer Intern", "active": True,
+               "locations": [{"location_type": "REMOTE", "name": "United States"},
+                             {"location_type": "IN_OFFICE", "location_option": {"display_name": "New York, NY"}}],
+               "user_provided_description": "<p>Build <b>voice agents</b>.</p>",
+               "compensation": {"open_to_sharing_comp": True, "lower_bound": 30, "upper_bound": 45,
+                                "salary_range_type": "HOURLY"}}
+    live, closed = "11111111-2222-3333-4444-555555555555", "99999999-2222-3333-4444-555555555555"
+
+    class Resp:
+        def __init__(self, data: Any, status: int = 200) -> None:
+            self.status_code, self._data = status, data
+
+        def json(self) -> Any:
+            return self._data
+
+    class Session:
+        def get(self, url: str, timeout: int = 30) -> Resp:
+            if url == f"https://app.dover.io/api/v1/inbound/application-portal-job/{live}":
+                return Resp(posting)
+            if url.endswith(closed):
+                return Resp({**posting, "active": False})
+            return Resp({}, 404)
+
+    def form_only(url: str) -> Any:  # the form's questions still come from the page
+        return generic.Scan(title="Dover", description="", questions=[
+            FormQuestion(label="First Name", field_name="generic:firstName", type="text", required=True)])
+
+    link = f"https://app.dover.io/apply/job/{live}/"
+    job = fetch_job(link, session=Session(), scan=form_only)
+    assert (job.company, job.role_title, job.ats) == ("Acme Voice", "Software Engineer Intern", "dover")
+    assert job.location == "Remote (United States); New York, NY"
+    assert "voice agents" in job.description_text and "$30 - $45 per hour" in job.description_text
+    assert [q.label for q in job.questions] == ["First Name"] and job.apply_url == link
+    assert dover_job(f"https://app.dover.io/apply/job/{closed}/", session=Session()) is None  # closed: the page is read
+    assert dover_job("https://example.com/careers/1", session=Session()) is None
 
 
 _COVERED_FORM = """<form>
@@ -3101,3 +3277,151 @@ def test_a_paycor_prescreen_is_read_answered_and_continued(browser: Any) -> None
     page.set_content(_PAYCOR_PRESCREEN)
     assert generic.paycor_prescreen(page) == []
     page.close()
+
+
+# Paycor's application inside a company page for an employer with government contracts (Fishbeck, 2026-12-31): a page that
+# only explains the voluntary forms, a page of them, then the application. The page around it has its own contact form.
+_PAYCOR_COMPANY_PAGE = """<body><form><label>NAME <input name='name'></label><label>EMAIL <input type='email' name='email'>
+</label><label>PHONE <input name='phone'></label><label>COMPANY <input name='company'></label>
+<label>MESSAGE <textarea name='message'></textarea></label><button>Send</button></form>
+<iframe width=800 height=600 src='https://recruitingbypaycor.com/career/%s.action?clientId=c&parentUrl=x&id=j'></iframe>
+</body>"""
+_PAYCOR_STEP = """<body><form id='gnewton-vevraa-form' action='https://recruitingbypaycor.com/career/ShowVevraaForm.action'>
+<input type='hidden' name='step' value='%s'>%s<button id='gnewton-submit' type='submit'>Continue</button></form></body>"""
+_PAYCOR_GENDER = """<div><div class='sub_section'>
+ Gender:
+ <label for='g1'><input type='radio' name='gender' id='g1' value='1'><span></span><span>Female</span></label>
+ <label for='none'><input type='radio' name='gender' id='none' value='3'><span></span><span>I decline to identify</span>
+ </label></div><div class='sub_section'>
+ Ethnicity/Race:
+ <label for='r1'><input type='radio' name='race' id='r1' value='1'><span>White (Not Hispanic or Latino) </span><br>
+  <span>A person having origins in any of the original peoples of Europe.</span></label>
+ <label for='r2'><input type='radio' name='race' id='r2' value='2'><span>I decline to identify</span></label></div></div>"""
+_PAYCOR_FORM = """<body><form><label for='f'>First Name</label><input id='f' name='firstName'>
+<label for='e'>Email Address</label><input id='e' name='email' type='email'>
+<label for='r'>Resume</label><input id='r' name='resume' type='file'>
+<button id='gnewton-submit' type='submit'>Submit Application</button></form></body>"""
+
+
+def test_paycor_s_self_identification_steps_come_before_its_form(browser: Any) -> None:
+    page = browser.new_page()
+
+    def paycor(route: Any) -> None:
+        url = route.request.url
+        body = _PAYCOR_FORM if "step=gender" in url else _PAYCOR_STEP % ("gender", _PAYCOR_GENDER) if "step=intro" in url \
+            else _PAYCOR_STEP % ("intro", "<p>Because we do business with the US Government, ...</p>")
+        route.fulfill(status=200, content_type="text/html", body=body)
+
+    page.route("https://recruitingbypaycor.com/**", paycor)
+    page.route("https://fishbeck.example/**", lambda route: route.fulfill(
+        status=200, content_type="text/html",
+        body=_PAYCOR_COMPANY_PAGE % ("SubmitResume" if "gnk=apply" in route.request.url else "JobIntroduction")))
+    page.goto("https://fishbeck.example/careers/?gnk=apply&gni=j")
+    scan = generic.Scan()
+    assert generic._embedded_paycor(page, scan) and scan.steps_first and scan.questions == []  # read at the fill
+    form = generic.find_form(page)  # past the page that only explains, never the company's contact form
+    assert [q.label for q in generic.discover(form)] == ["Gender:", "Ethnicity/Race:"]
+    form.locator("#none").check()
+    before = generic.form_signature(page)
+    generic.next_button(form).click()
+    page.wait_for_timeout(500)
+    assert generic.form_signature(page) != before
+    form = generic.step_form(page)
+    assert [q.label for q in generic.discover(form)] == ["First Name", "Email Address", "Resume"]
+    assert generic.next_button(form) is None and len(generic.submit_buttons(form)) == 1
+    page.goto("https://fishbeck.example/careers/?gnk=job&gni=j")  # the posting, not an application
+    assert generic.paycor_application(page) is None
+    page.close()
+
+
+# Paycor's own question markup (Fishbeck, 2026-12-31): rows are titled sections, labels aren't tied to their boxes, the
+# resume section's only words by its box are "Upload a text, word or pdf file...", and pay is a currency list with an
+# amount and a frequency named only by their tooltips
+_PAYCOR_SECTIONS = """<form>
+<div class="gnewtonSectionClass"><dl><dt class="gnewtonSectionTitleClass">Apply with a Resume</dt><dd><div>
+ <div class="gnewtonFieldLabelClass"></div><div class="gnewtonFieldInputClass"><div id="resumeDrop">
+ <p class="message">Upload a text, word or pdf file by clicking a link below, or drag and drop into this box.</p>
+ <label for="up">Choose a File</label><input type="file" id="up" name="uploadResume"></div></div></div></dd></dl></div>
+<div id="gnewton_section_210" class="gnewtonSectionClass"><dl><dt class="gnewtonSectionTitleClass">Availability</dt><dd>
+ <div><div class="gnewtonQuestionLabelClass"><label>Desired Compensation</label></div><div class="gnewtonQuestionInputClass">
+  <select name="gnewton_section_210_question_40_answer" title="Desired Compensation - Currency" required>
+   <option value="usd">USD - $</option><option value="eur">EUR - \u20ac</option></select></div></div>
+ <div><div class="gnewtonQuestionLabelClass"></div><div class="gnewtonQuestionInputClass">
+  <input type="number" name="gnewton_section_210_question_50_answer" title="Amount" placeholder="0.00" required></div></div>
+ <div><div class="gnewtonQuestionLabelClass"></div><div class="gnewtonQuestionInputClass">
+  <select name="gnewton_section_210_question_60_answer" title="Frequency" required>
+   <option value="">Select</option><option value="y">Yearly</option><option value="h">Hourly</option></select></div></div>
+</dd></dl></div>
+%s
+<div id="gnewton_section_900" class="gnewtonSectionClass"><dl><dt class="gnewtonSectionTitleClass">Agreement</dt><dd>
+ <div><div class="gnewtonQuestionLabelClass"><label>Signature</label></div><div class="gnewtonQuestionInputClass">
+  <input type="text" name="gnewton_section_900_question_10_answer" title="Signature"></div></div></dd></dl></div>
+</form>"""
+
+
+def _paycor_row(section: int, title: str, *boxes: str) -> str:
+    return (f'<div id="gnewton_section_{section}" class="gnewtonSectionClass"><dl><dt class="gnewtonSectionTitleClass">'
+            f'{title}<input type="hidden" name="gnewton_section_{section}"></dt><dd>') + "".join(
+        f'<div><div class="gnewtonQuestionLabelClass"><label>{b}</label></div><div class="gnewtonQuestionInputClass">'
+        f'<input type="text" name="gnewton_section_{section}_question_{n}0_answer" title="{b}"></div></div>'
+        for n, b in enumerate(boxes, 1)) + "</dd></dl></div>"
+
+
+def test_paycor_s_rows_resume_box_and_pay_boxes_are_named_by_their_sections(browser: Any) -> None:
+    page = browser.new_page()
+    page.set_content(_PAYCOR_SECTIONS % (_paycor_row(330, "Current or Most Recent Employer", "Job Title", "City")
+                                         + _paycor_row(340, "2nd Previous Employer", "Job Title", "City")
+                                         + _paycor_row(600, "High School", "Name of School")
+                                         + _paycor_row(780, "1st Reference", "First Name", "Email")))
+    found = generic.discover(page)
+    labels = [q.label for q in found]
+    assert labels[0].startswith("Apply with a Resume") and found[0].type == "file"
+    assert labels[1:4] == ["Desired Compensation", "Desired Compensation: Amount", "Desired Compensation: Frequency"]
+    assert labels[4:] == ["Current or Most Recent Employer: Job Title", "Current or Most Recent Employer: City",
+                          "2nd Previous Employer: Job Title", "2nd Previous Employer: City", "High School: Name of School",
+                          "1st Reference: First Name", "1st Reference: Email", "Signature"]
+    page.close()
+
+
+def test_a_radio_under_a_fixed_header_is_ticked(browser: Any) -> None:
+    """A company page's fixed header lay over Paycor's embedded form, and every click meant for a radio went to the
+    header (Fishbeck, 2026-12-31)."""
+    from helper.adapters.common import tick
+
+    page = browser.new_page()
+    page.set_content("""<div style="position:fixed; inset:0; z-index:9; background:#fff">Menu</div>
+      <form><p>Graduate?</p><input type="radio" name="g" id="y" value="1"> Yes
+      <input type="radio" name="g" id="n" value="2"> No</form>""")
+    assert tick(page.locator("#n"))
+    assert page.locator("#n").is_checked() and not page.locator("#y").is_checked()
+    page.close()
+
+
+def test_bamboohr_s_date_box_and_moving_field_ids(browser: Any, tmp_path: Path) -> None:
+    """BambooHR names its boxes anew on each load: "Date Available" was FabricTextField-76 when planned, and another box
+    could hold that number in the window. Its text box wants mm/dd/yyyy (Overwatch Imaging, 2026-12-31)."""
+    from helper.answers import PlannedAnswer
+
+    page = browser.new_page()
+    page.set_content("""<form><label for="FabricTextField-76">Link to This Job</label>
+      <input id="FabricTextField-76" type="text">
+      <label for="FabricTextField-86">Date Available</label>
+      <input id="FabricTextField-86" type="text" placeholder="mm/dd/yyyy"></form>""")
+    answer = PlannedAnswer(field="generic:FabricTextField-76", label="Date Available", type="text", required=True,
+                           kind="auto", key="start_date", value="January 1, 2027", confidence=1.0, source="profile")
+    (result,) = generic.fill_form(page, [answer], tmp_path / "r.pdf", country=None, city=None, pause=lambda: None)
+    assert (result.ok, result.value) == (True, "01/01/2027"), result
+    assert page.locator("#FabricTextField-86").input_value() == "01/01/2027"
+    assert page.locator("#FabricTextField-76").input_value() == ""
+    page.close()
+
+
+@pytest.mark.parametrize("placeholder,value,typed", [
+    ("mm/dd/yyyy", "May 17, 2027", "05/17/2027"), ("MM/DD/YYYY", "January 1, 2027", "01/01/2027"),
+    ("DD-MM-YYYY", "May 17, 2027", "17-05-2027"), ("yyyy-mm-dd", "May 17, 2027", "2027-05-17"),
+    ("mm/dd/yyyy", "05/01/2027", "05/01/2027"), ("mm/dd/yyyy", "As soon as possible", "As soon as possible"),
+    ("Your answer", "May 17, 2027", "May 17, 2027"), ("", "May 17, 2027", "May 17, 2027")])
+def test_a_text_box_gets_a_date_in_its_own_format(placeholder: str, value: str, typed: str) -> None:
+    from helper.adapters.dom import _masked_date
+
+    assert _masked_date(placeholder, value) == typed

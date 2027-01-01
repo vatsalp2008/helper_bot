@@ -653,6 +653,111 @@ def test_a_company_forms_numbered_school_rows_get_the_profiles_schools() -> None
     assert got["generic:37299-5-2"] is None  # no third school: never his availability date
 
 
+def test_paycor_s_titled_rows_get_the_resumes_jobs_and_the_profiles_schools(monkeypatch: Any) -> None:
+    """Paycor's rows are titled sections ("2nd Previous Employer", "High School", "1st Reference"). The rules had put his
+    own name and email into the references, Northeastern into High School, and his home city and availability into the
+    job rows (Fishbeck, 2026-12-31)."""
+    from types import SimpleNamespace
+
+    from helper import apply as ap
+    from helper.answers import PlannedAnswer
+
+    jobs = [{"company": "Northeastern University", "title": "Graduate Teaching Assistant", "start": "January 1, 2026",
+             "end": "May 1, 2026", "current": False, "location": "Seattle, WA"},
+            {"company": "Kalini Industries", "title": "Machine Learning Intern", "start": "December 1, 2024",
+             "end": "March 1, 2025", "current": False, "location": "Mumbai, India"}]
+    schools = [SimpleNamespace(school="Northeastern University", degree="Master of Science", major="Computer Science",
+                               start="September 2025", end="per_run", location="Seattle, WA"),
+               SimpleNamespace(school="University of Mumbai", degree="Bachelor of Engineering",
+                               major="Computer Engineering", start="October 2021", end="May 2025",
+                               location="Mumbai, India")]
+    monkeypatch.setattr(ap, "_resume_jobs", lambda *a: jobs)
+    monkeypatch.setattr(ap, "_profile_schools", lambda *a: (schools, "May 2027"))
+
+    plan: list[Any] = []
+
+    def a(label: str, type_: str = "text", options: list[str] = [], value: Any = None, required: bool = False,
+          field: str = "") -> None:
+        plan.append(PlannedAnswer(field=field or f"generic:gnewton_section_{len(plan)}_question_10_answer", label=label,
+                                  type=type_, required=required, options=options, kind="auto" if value else "skip",
+                                  value=value, key="email" if value else None, source="profile" if value else ""))
+
+    countries, states = ["Select", "India", "United States of America"], ["Select", "OH", "WA"]
+    for title in ("Current or Most Recent Employer", "2nd Previous Employer", "3rd Previous Employer"):
+        a(f"{title}: Job Title")
+        a(f"{title}: Employer Name", value="Northeastern University")
+        a(f"{title}: Country", "select", countries, value="United States of America")
+        a(f"{title}: City", value="Boston")
+        a(f"{title}: State or Province", "select", states, value="WA")
+        a(f"{title}: Currently Employed?", "boolean", ["Yes"], value="No")
+        a(f"{title}: Start Date", "date", value="January 1, 2027")
+        a(f"{title}: End Date", "date")
+        a(f"{title}: Rate of Pay", value="Negotiable")
+        a(f"{title}: Company Phone", "phone", value="555-0100")
+    yes_no = ["Yes", "No"]
+    a("High School: Name of School", value="Northeastern University", required=True)
+    a("High School: Graduate or GED?", "radio", yes_no, required=True)
+    for title in ("College or University", "Graduate School", "Trade / Other School"):
+        a(f"{title}: Name of School", value="Northeastern University")
+        a(f"{title}: City and State", value="Boston")
+        a(f"{title}: Major", value="Computer Science")
+        a(f"{title}: Degree", value="Master of Science")
+        a(f"{title}: Graduate?", "radio", yes_no, value="No")
+    a("1st Reference: First Name", value="Vatsal")
+    a("1st Reference: Email", "email", value="someone@example.com")
+    a("1st Reference: Employer Name", value="Northeastern University")
+    a("Email", "email", value="someone@example.com")  # his own box, in no titled row
+    a("How did you hear about this employer: please tell us", value="Career site", field="generic:7")  # not Paycor's
+    ap._job_rows(None, None, "r1", plan)  # type: ignore[arg-type]
+    got = {p.label: p.value for p in plan}
+
+    def row(title: str, *boxes: str) -> list[Any]:
+        return [got[f"{title}: {b}"] for b in boxes]
+
+    job_boxes = ("Job Title", "Employer Name", "Country", "City", "State or Province", "Currently Employed?",
+                 "Start Date", "End Date", "Rate of Pay", "Company Phone")
+    assert row("Current or Most Recent Employer", *job_boxes) == [
+        "Graduate Teaching Assistant", "Northeastern University", "United States of America", "Seattle", "WA", None,
+        "January 1, 2026", "May 1, 2026", None, None]
+    assert row("2nd Previous Employer", *job_boxes) == [
+        "Machine Learning Intern", "Kalini Industries", "India", "Mumbai", None, None, "December 1, 2024",
+        "March 1, 2025", None, None]
+    assert row("3rd Previous Employer", *job_boxes) == [None] * 10  # he has no third job
+    school_boxes = ("Name of School", "City and State", "Major", "Degree", "Graduate?")
+    assert row("College or University", *school_boxes) == [
+        "University of Mumbai", "Mumbai, India", "Computer Engineering", "Bachelor of Engineering", "Yes"]
+    assert row("Graduate School", *school_boxes) == [
+        "Northeastern University", "Seattle, WA", "Computer Science", "Master of Science", "No"]
+    assert row("Trade / Other School", *school_boxes) == [None] * 5
+    assert row("High School", "Name of School", "Graduate or GED?") == [None, "Yes"]
+    asked = next(p for p in plan if p.label == "High School: Name of School")
+    assert (asked.kind, asked.required) == ("unknown", True)  # his to type
+    assert row("1st Reference", "First Name", "Email", "Employer Name") == [None] * 3  # other people, never himself
+    assert got["Email"] == "someone@example.com"
+    assert got["How did you hear about this employer: please tell us"] == "Career site"
+    # with one college section, his current school goes there
+    plan.clear()
+    a("College: Name of School")
+    a("College: Graduate?", "radio", yes_no)
+    ap._job_rows(None, None, "r1", plan)  # type: ignore[arg-type]
+    assert [p.value for p in plan] == ["Northeastern University", "No"]
+
+
+def test_one_paycor_row_s_answer_is_never_remembered(tmp_path: Path) -> None:  # Fishbeck, 2026-12-31
+    from helper import apply as ap
+    from helper.answers import PlannedAnswer
+
+    (tmp_path / "data").mkdir()
+
+    def box(field: str, label: str) -> Any:
+        return PlannedAnswer(field=field, label=label, type="radio", required=True, options=["Yes", "No"], kind="auto",
+                             value="No")
+
+    paths = Paths(tmp_path)
+    assert ap.remember(paths, [box("generic:gnewton_section_620_question_50_answer", "Graduate School: Graduate?")]) == 0
+    assert ap.remember(paths, [box("generic:12", "Have you ever worked at a school: yes or no")]) == 1
+
+
 def test_paylocity_school_rows_get_one_school_each() -> None:  # Midland Scientific, 2026-12-28
     """Paylocity's educationHistory.<column>.<row> boxes: its second row took his master's too (Northeastern, Computer
     Science, May 2027, United States), both rows said School Type "Other", and Northeastern said "Did you Graduate? Yes"."""

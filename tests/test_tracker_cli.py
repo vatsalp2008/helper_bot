@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import csv
 from pathlib import Path
+from typing import Any
 
 from typer.testing import CliRunner
 
 from helper.cli import app
 from helper.config import Paths, load_config
 from helper.errors import EXIT_ERROR
-from helper.tracker import repo
+from helper.tracker import queue, repo
 from helper.tracker.commands import open_db
 
 runner = CliRunner()
@@ -55,6 +56,32 @@ def test_mark_records_the_status_and_says_what_happened_in_notion(repo: Path) ->
     assert "Notion: not sent" not in skipped.output or skipped.exit_code == 0
     assert runner.invoke(app, ["mark", "1", "hired"]).exit_code == EXIT_ERROR
     assert "--date must look like" in runner.invoke(app, ["mark", "1", "applied", "--date", "11/14"]).output
+
+
+def test_a_mark_cut_off_at_its_first_line_still_takes_the_posting_off_the_list(repo: Path, monkeypatch: Any) -> None:
+    # `helper mark ... | head -1` ended the command at its first printed line, and three Indiana postings he'd applied
+    # to stayed on the list as needing him (2026-12-23)
+    seed(repo)
+    paths = Paths(repo)
+    conn = open_db(paths, load_config(paths))
+    try:
+        queue.add(conn, url="https://boards.greenhouse.io/beta/jobs/2", company="Beta", title="Data Intern",
+                  status="needs_you")
+        conn.execute("UPDATE postings SET run_id = '20261114-run'")
+        conn.commit()
+
+        def cut_off(*_a: Any, **_k: Any) -> None:
+            raise BrokenPipeError
+
+        monkeypatch.setattr("helper.cli.typer.echo", cut_off)
+        runner.invoke(app, ["mark", "2", "applied"])
+        assert repo_status(conn, 2) == "applied" and queue.rows(conn) == []
+    finally:
+        conn.close()
+
+
+def repo_status(conn: Any, application_id: int) -> str:
+    return repo.get(conn, application_id)["status"]
 
 
 def test_sync_notion_needs_the_env(repo: Path) -> None:  # noqa: F811

@@ -236,7 +236,7 @@ def test_find_skips_a_posting_whose_full_title_fails_the_filters(repo: Path, mon
     monkeypatch.setattr(find, "search", lambda *a, **k: ([feed], find.Sources()))
 
     def check(paths, cfg, found, limit):  # type: ignore[no-untyped-def]
-        found[0].title = "Associate Forward Deployed Engineer Intern (Bachelors Summer 2027)"
+        found[0].title = "Associate Forward Deployed Engineer Intern (MBA Summer 2027)"
         found[0].eligibility = {"recommendation": "build", "blockers": [], "warnings": []}
     monkeypatch.setattr(find, "check_all", check)
     out = hunt.find_command(paths, cfg, 24, 10)
@@ -377,6 +377,7 @@ def test_a_built_lever_run_goes_to_apply_manually(repo: Path) -> None:  # Vatsal
     assert "lever" in YOU_APPLY and "ukg" in YOU_APPLY  # UKG: Apply needs an account (rule 8)
     assert "adp" in YOU_APPLY  # ADP: its page form is the talent community sign-up (2026-12-20)
     assert "clearcompany" in YOU_APPLY  # its three-page wizard isn't read yet (2026-12-26)
+    assert "dayforce" in YOU_APPLY  # an account before the form (2026-12-31)
 
 
 def test_a_window_closed_while_a_flow_waits_shows_on_the_list(repo: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

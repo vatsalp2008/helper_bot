@@ -19,6 +19,7 @@ _HOSTS: list[tuple[str, str]] = [
     ("successfactors", r"(^|\.)successfactors\.(com|eu)$|(^|\.)sapsf\.com$|^(careers|jobs)\.sap\.com$"
                        r"|^career[\w-]*\.ns2cloud\.com$"),
     ("workable", r"(^|\.)workable\.com$"),
+    ("dover", r"(^|\.)dover\.(io|com)$"),
     ("rippling", r"(^|\.)rippling\.com$"),
     ("jazzhr", r"(^|\.)applytojob\.com$"),
     ("ukg", r"(^|\.)ultipro\.com$|(^|\.)ukg\.net$"),
@@ -26,6 +27,7 @@ _HOSTS: list[tuple[str, str]] = [
     ("bamboohr", r"(^|\.)bamboohr\.com$"),
     ("clearcompany", r"(^|\.)clearcompany\.com$"),
     ("cornerstone", r"(^|\.)csod\.com$"),
+    ("dayforce", r"(^|\.)dayforcehcm\.com$"),
     ("jobvite", r"(^|\.)jobvite\.com$"),
     # IBM's own careers site (an Avature form): its dropdown searches never answer helper's window, so Vatsal applies
     # (2026-12-26: "put all IBM openings in helper assist"). Before Avature, which would claim ibmglobal.avature.net
@@ -68,6 +70,7 @@ _JOB_ID_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # apply.workable.com/j/164E81E772 and apply.workable.com/evolv-technology/j/164E81E772/apply are one job (Evolv,
     # 2026-12-23: the short link came back as a new posting)
     ("workable", re.compile(r"workable\.com/(?:[^/]+/)?j/([A-Za-z0-9]{6,12})(?:/|$|\?)")),
+    ("dover", re.compile(r"/apply/[^/?#]+/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", re.I)),
     # Avature names one job by JobDetail/<n> (or JobDetail/<slug>/<n>) and by ApplicationMethods?jobId=<n>: University
     # of Phoenix's 26122 came back under the second form after he'd applied through the first (2026-12-23)
     ("avature", re.compile(r"(?i)(?:/JobDetail/(?:[^/?#]+/)?|[?&](?:jobId|folderId)=)(\d+)\b")),
@@ -78,6 +81,9 @@ _JOB_ID_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # Cornerstone numbers requisitions per company site, so the id keeps the site: Chartway's 2372 came back as
     # .../requisition/2372/application after he'd applied at .../home/requisition/2372 (2026-12-26)
     ("cornerstone", re.compile(r"(?i)//([\w-]+)\.csod\.com/ux/ats/careersite/\d+/(?:home/)?requisition/(\d+)")),
+    # Dayforce numbers postings per company, whatever the language or board in the link:
+    # jobs.dayforcehcm.com/en-US/shamrocktc/CANDIDATEPORTAL/jobs/4664
+    ("dayforce", re.compile(r"(?i)dayforcehcm\.com/(?:[a-z]{2}-[a-z]{2}/)?([\w-]+)/[\w-]+/jobs/(\d+)")),
     # Work at a Startup's /jobs/<n> is YC's own posting number (the job id helper stores for a YC posting); a
     # ycombinator.com link names the posting by a short code instead, so it's compared by its link
     ("yc", re.compile(r"workatastartup\.com/jobs/(\d+)")),

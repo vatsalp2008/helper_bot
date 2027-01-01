@@ -109,6 +109,7 @@ def test_wording_rules_are_attached_with_their_master_text(master: MasterData) -
         # metric precision rules (spec 7.4)
         ("experimentiq", "Modeled 10M+ simulated events in 12 dbt models", True),
         ("experimentiq", "Processed 10M+ events in 12 dbt models", False),
+        ("experimentiq", "Shared the readouts with a 10 member team", True),  # not "10M" events (2026-12-31)
         ("pulsetrader", "Processed 10,000 trade events/sec across 8 symbols", True),
         ("pulsetrader", "Processed 10,000 events/sec across 8 symbols", False),
         ("echocoach", "Traded a borderline tone drop (p = 0.06) for actionability", True),

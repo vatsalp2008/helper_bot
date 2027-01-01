@@ -849,12 +849,15 @@ def mark(
 
         close_for(conn, application_id, row["status"])  # a no ends the steps its emails asked for
         conn.commit()
-        typer.echo(f"#{row['id']} {row['company']}, {row['role_title']}: {before} -> {row['status']}"
-                   + (f" (applied {row['date_applied']})" if row["date_applied"] else ""))
-        typer.echo(push_one(paths, conn, application_id))
         from .hunt import on_marked
 
+        # before anything prints: `helper mark ... | head -1` ended the command at its first line, and three Indiana
+        # postings he'd applied to stayed on the list as needing him (2026-12-23)
         on_marked(paths, conn, application_id, row["status"])
+        notion = push_one(paths, conn, application_id)
+        typer.echo(f"#{row['id']} {row['company']}, {row['role_title']}: {before} -> {row['status']}"
+                   + (f" (applied {row['date_applied']})" if row["date_applied"] else ""))
+        typer.echo(notion)
     finally:
         conn.close()
 

@@ -96,6 +96,10 @@ def tick(el: Any) -> bool:
     if label.count():
         attempts.append(lambda: label.first.click())
     attempts.append(lambda: el.evaluate("i => { const l = i.labels && i.labels[0]; if (l) l.click(); }"))
+    # a company page's fixed header lay over Paycor's embedded form, and each click on a radio under it went to the header
+    # (Fishbeck, 2026-12-31): the box in the middle of the window, then the page's own click on it
+    attempts.append(lambda: (el.evaluate("i => i.scrollIntoView({block: 'center'})"), el.click(timeout=3000)))
+    attempts.append(lambda: el.evaluate("i => i.click()"))
     for attempt in attempts:
         try:
             attempt()

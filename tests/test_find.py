@@ -16,6 +16,44 @@ def iso(delta_hours: float) -> str:
     return (NOW - timedelta(hours=delta_hours)).isoformat()
 
 
+def test_his_roles_under_their_other_names_are_wanted() -> None:  # all dropped by the title until 2026-12-31
+    for title in ("(Summer-2027) Engineering Applications Development Co-op", "Early Careers - Systems Analyst Intern",
+                  "Digital Technology Intern, Application Development", "Technology Solutions Intern",
+                  "815003-105:Summer Intern, Project Management Information Systems Analyst",
+                  "400000-920:Summer Intern, Innovation", "Knowledge Engineer Intern", "Deep Learning Intern",
+                  "Reinforcement Learning Engineer Intern", "GenAI Engineer Intern", "LLM Engineer, New Grad",
+                  "Quality Data Analytics Intern, Research and Development",
+                  "Data Science Intern, Research & Development",
+                  "Developer Relations Manager Intern - CSP Team - Summer 2027",
+                  "Predictive Modeler Intern - Summer 2027", "Information Systems Intern Summer 2027",
+                  "Internship - Marketing Operations & Digital Transformation (Hybrid, Boston)",
+                  "Technology Sourcing & Vendor Management Intern \u2013 Summer 2027", "Procurement Intern"):
+        assert wanted(title, "Chicago, IL"), title
+    for title in ("Research Intern - Large Language Model Foundations", "Run Research Data Science Intern",
+                  "Deep Learning Research Intern", "Developer Relations Manager", "Data Manager, Internal Audit",
+                  "Innovation Manager, New Grad Programs", "Senior Systems Analyst", "Systems Analyst",
+                  "Talent Sourcing Intern"):
+        assert not wanted(title, "Chicago, IL"), title
+
+
+def test_one_posting_for_several_levels_from_i_up_is_early_career() -> None:  # Lifetime's Business Analyst, 2026-12-31
+    for title in ("Provider Operations Business Analyst I/II/III", "Software Engineer I/II - Radar Software",
+                  "Software Development Engineer I,\u202fII & III (C#, .NET, Azure)", "Data Analyst I - II",
+                  "Software Engineer I or II", "Data Engineer 1/2"):
+        assert wanted(title, "Rochester, NY"), title
+    for title in ("Software Engineer II", "Business Analyst II/III", "Associate Data Analyst II",
+                  "Software Engineer I/II, Senior Platform Team", "Associate Data Engineer III"):
+        assert not wanted(title, "Rochester, NY"), title
+
+
+def test_titles_for_undergraduates_are_wanted_like_their_postings() -> None:  # his rule, 2026-11-25
+    for title in ("Undergraduate and Graduate - Artificial Intelligence Specialty Intern",
+                  "Undergraduate/Graduate Intern (Year-Round) - Data Science", "Software Engineer Intern, Undergraduate",
+                  "Software Engineer I - Bachelor's", "Bachelors Data Science Intern"):
+        assert wanted(title, "Golden, CO"), title
+    assert not wanted("High School Software Intern", "Golden, CO") and not wanted("MBA Data Intern", "Golden, CO")
+
+
 def test_only_early_career_tech_roles_in_the_us() -> None:
     assert wanted("Software Engineer Intern (Summer 2027)", "Seattle, WA")
     assert wanted("Data Science Intern", "Remote - US")
@@ -298,7 +336,8 @@ def test_noise_from_the_first_live_run_is_filtered() -> None:  # 2026-11-16
     assert not wanted("Water Resources Engineer – Entry Level (Hybrid)", "Minneapolis, MN")
     assert not wanted("Associate Scientist, Combination Product Characterization", "USA - New Jersey - Rahway")
     assert not wanted("Entry Level Software Engineer - SECRET", "US-VA-Dahlgren")
-    assert not wanted("Associate Forward Deployed Solution Engineer Intern (Bachelors Summer 2027)", "Santa Clara, CA")
+    # hidden until 2026-12-31, though postings for undergraduates are applied to anyway (Vatsal, 2026-11-25)
+    assert wanted("Associate Forward Deployed Solution Engineer Intern (Bachelors Summer 2027)", "Santa Clara, CA")
     assert wanted("Forward Deployed Solution Engineer Intern (Masters Summer 2027)", "Santa Clara, CA")
     # an internship for rising seniors isn't a senior role (Cobot, 2026-12-16); a senior one still is
     assert wanted("SWE Intern, Autonomy - Rising Senior", "Santa Clara")
@@ -352,6 +391,75 @@ VANSH = ("| Company | Role | Location | Application/Link | Date Posted |\n| --- 
          f'alt="Apply"></a> | {_md_date(5)} |\n'
          f'| **Epsilon** | ML Intern | Austin, TX | <a href="https://go.vansh.nyc/24C?s=A"><img src="a.png" width="118" '
          f'alt="Apply"></a> | {_md_date(3)} |\n')
+
+
+def test_a_read_that_fails_is_tried_once_more_and_then_counted(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # one scan lost 123 working Workday sites of 842 for a while, without a word (2026-12-31)
+    from helper import find
+
+    waits: list[float] = []
+    monkeypatch.setattr(find.time, "sleep", waits.append)
+
+    class Reply:
+        def __init__(self, status_code: int, headers: Any = None) -> None:
+            self.status_code, self.headers, self.text = status_code, headers or {}, "{}"
+
+        def json(self) -> Any:
+            return {"jobs": []}
+
+    def http(*replies: Any) -> Any:
+        client, left = find.Http(), list(replies)
+
+        def request(method: str, url: str, **options: Any) -> Any:
+            reply = left.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        client.session.request = request
+        return client
+
+    url = "https://api.smartrecruiters.com/v1/companies/acme/postings"
+    dropped = http(ConnectionError("no route"), Reply(200))
+    assert dropped.get(url) == {"jobs": []} and waits == [find.Http.PAUSE] and not dropped.unanswered
+    busy = http(Reply(429, {"Retry-After": "7"}), Reply(200))
+    assert busy.post(url, {}) == {"jobs": []} and waits[-1] == 7 and not busy.unanswered
+    gone = http(Reply(404))  # a board that's gone isn't asked again, or counted
+    assert gone.get(url) is None and len(waits) == 2 and not gone.unanswered
+    down = http(*[Reply(503)] * 4)
+    assert down.get(url + "?q=intern") is None and down.get(url + "?q=graduate") is None
+    assert down.unanswered == {url}  # one site, however many of its searches failed
+    assert "1 site(s) didn't answer" in find.Sources(unanswered=1).counts()
+    assert "didn't answer" not in find.Sources().counts()
+
+
+def test_a_state_code_that_is_also_a_countrys_is_read_by_its_place() -> None:  # HCSC, 2026-12-31
+    site = "https://acme.wd1.myworkdayjobs.com/Careers/job/"
+    for place, location in (("IL---Chicago", "2 Locations"), ("IN-Indianapolis", "IN - Indianapolis"),
+                            ("CA-San-Jose", "CA - San Jose"), ("CA---Ontario", "Ontario, CA"),
+                            ("DE---Wilmington", "Wilmington, DE"), ("US-CA-Santa-Clara", "2 Locations")):
+        assert wanted("Systems Analyst Intern", location, f"{site}{place}/Systems-Analyst-Intern_R1"), place
+    for place in ("CA-ON---Toronto", "CA-QC-Laval", "CA_BC_Burnaby", "IL-Tel-Aviv", "IL-Haifa", "IN-Hyderabad",
+                  "IN-KA-Kochi", "IND-Pune", "DE-Munich", "DE---Frankfurt", "GB---Edinburgh", "IT-Roma"):
+        assert not wanted("Systems Analyst Intern", "2 Locations", f"{site}{place}/Systems-Analyst-Intern_R1"), place
+    # a link without a place: "IT" starts the title, it isn't Italy
+    assert wanted("IT Data Analyst Intern", "Remote - US", f"{site}IT-Data-Analyst-Intern_R2")
+
+
+def test_a_new_grad_lists_plain_titles_are_early_career() -> None:  # Fiery's Software Engineer, 2026-12-31
+    from helper.find import read_list
+
+    plain = VANSH.replace("Software Engineer, New Grad 🇺🇸", "Software Engineer")
+    raw = "https://raw.githubusercontent.com/vanshb03/{}/dev/README.md"
+    (gamma, epsilon), links = read_list(raw.format("New-Grad-2027"), plain)
+    assert (gamma.title, gamma.early, epsilon.early) == ("Software Engineer", True, True) and len(links) == 3
+    assert gamma.source == "list: vanshb03/New-Grad-2027"
+    assert wanted(gamma.title, gamma.location, gamma.url, gamma.early)
+    # an internship list says nothing about a plain title, and a new-grad list doesn't make a senior role wanted
+    (gamma, _), _ = read_list(raw.format("Summer2027-Internships"), plain)
+    assert not gamma.early and not wanted(gamma.title, gamma.location, gamma.url, gamma.early)
+    assert not wanted("Senior Software Engineer", "Fremont, CA", early=True)
+    assert not wanted("Field Marketing Specialist", "Fremont, CA", early=True)  # early career, but not his field
 
 
 def test_markdown_lists_give_fresh_rows_and_teach_feeds() -> None:  # speedyapply and vanshb03, Vatsal 2026-12-17
@@ -436,6 +544,47 @@ def test_feeds_learned_from_the_lists_are_read_by_later_searches(repo) -> None: 
     assert "acme" in src.greenhouse and src.remembered == 2  # Acme's two boards, from memory
     assert any("/boards/acme/" in u for u in later.boards)
     assert "remembered from earlier lists" in src.counts()
+
+
+def test_postings_only_a_title_rule_left_out_are_recorded(repo) -> None:  # type: ignore[no-untyped-def]
+    """0 new postings on 2026-12-31 hid 22 good ones behind the title rules: each search says what they left out."""
+    import json
+
+    from helper import find
+    from helper.config import Paths
+
+    paths = Paths(repo)
+    (repo / "data" / "sources.yaml").write_text("lists: []\ngreenhouse: [acme]\n", encoding="utf-8")
+    now = datetime.now(timezone.utc).isoformat()
+    titles = [("Software Engineer Intern", "Austin, TX"), ("Footwear Line Planning Intern", "Seattle, WA"),
+              ("Hardware Data Co-op", "Austin, TX"), ("Senior Software Engineer", "Austin, TX"),
+              ("Marketing Intern", "London, United Kingdom"), ("Applied Research Intern", "Remote - US")]
+
+    class Http:
+        def text(self, url: str) -> str:
+            return ""
+
+        def get(self, url: str) -> Any:
+            return {"jobs": [{"id": n, "title": title, "first_published": now, "updated_at": now,
+                              "absolute_url": f"https://job-boards.greenhouse.io/acme/jobs/{n}",
+                              "location": {"name": place}} for n, (title, place) in enumerate(titles, 1001)]}
+
+        def post(self, url: str, payload: dict[str, Any]) -> Any:
+            return None
+
+    found, src = find.search(paths, 24, set(), set(), [], http=Http())
+    assert [f.title for f in found] == ["Software Engineer Intern"]
+    assert [(r["why"], r["title"]) for r in src.near] == [
+        ("blocked: hardware", "Hardware Data Co-op"), ("blocked: research", "Applied Research Intern"),
+        ("no field word", "Footwear Line Planning Intern")]  # not the senior role, nor the one in London
+    known = {"https://job-boards.greenhouse.io/acme/jobs/1002"}  # one he has handled already isn't shown again
+    _, again = find.search(paths, 24, known, set(), [], http=Http())
+    assert "Footwear Line Planning Intern" not in {r["title"] for r in again.near} and len(again.near) == 2
+    path = find.save(repo / "runs" / "find-1", found, src.near)
+    assert json.loads((path.parent / find.NEAR_FILE).read_text(encoding="utf-8")) == src.near
+    assert "Left out by their titles only: 3 early-career postings" in find.summary(found, src, 24, "x")
+    assert "Left out" not in find.summary(found, find.Sources(), 24, "x")
+    assert find.dropped_by("Software Engineer Intern, Master's/PhD") == ""  # open to master's students, so wanted
 
 
 def test_a_feed_no_list_has_linked_for_a_year_is_forgotten() -> None:

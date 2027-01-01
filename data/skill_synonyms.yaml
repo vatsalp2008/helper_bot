@@ -2574,3 +2574,58 @@ synonyms:
       - "already approved: Code Quality, Coding Standards; already claimable: Code Review"
     approved: true
     note: Added 2026-12-30 for QualityAI's Internship - Software Development Intern, Data CoE, job 62740044 ("Interest in software engineering best practices, including unit testing, code reviews, clean code, and design patterns"). The posting's name for the approved Code Quality and Coding Standards, the readable, lint-clean code that follows a codebase's own conventions in his merged chef/chef and spiceai fixes; no Clean Code training or book study is claimed.
+
+  - term: 3D Mathematics
+    evidence:
+      - "deskscope: calibrated an iPhone camera from 38 checkerboard views (0.218 px RMS reprojection error), then used a RANSAC homography and IPPE pose to draw an animated, flat-shaded 3D scene with cast shadows using no 3D library"
+      - "deskscope: depth-aware occlusion from a robust plane fit (least median of squares, then Tukey biweight reweighting), the network's scale recovered from the pose, and a test against the virtual scene's own depth; geometry tested through a synthetic camera"
+      - "perceptnet: camera and LiDAR fused via extrinsic calibration and tracked with a 3D Kalman filter"
+      - "skills: Classical Computer Vision/AR (camera calibration, SIFT/ArUco pose estimation)"
+    approved: true
+    note: Added 2026-12-31 for Kinetic Vision's (Summer-2027) Interactive Applications Development Co-Op, Requisition 1162 ("3D mathematics such as trigonometry, linear algebra"). The posting's name for the camera geometry, pose and plane fitting behind Deskscope's 3D scene; no game-engine math library and no trigonometry or linear algebra course is claimed.
+
+  - term: GPU Computing
+    evidence:
+      - "perceptnet: CUDA-accelerated inference on the real-time 3D detection path, with TensorRT INT8 quantization via ONNX export (~22ms/frame, >40 FPS)"
+      - "forum: ran open-weight models (Qwen 3.6 35B-A3B, Gemma 4 26B-A4B) on NVIDIA H200 GPUs on Northeastern's Explorer cluster via Slurm job arrays and an Apptainer container; 2,640 development rooms and 6,480 blind test rooms"
+      - "skills: Computer Vision/GPU (CUDA-accelerated inference, TensorRT, ONNX)"
+    approved: true
+    note: Added 2026-12-31 for NVIDIA's Developer Relations Manager Intern, CSP Team - Summer 2027, JR2032048 ("Hands-on experience with GPU computing, CUDA, PyTorch, or NVIDIA software"). The posting's name for running and speeding up model inference on NVIDIA GPUs in his own projects; no CUDA kernel programming, parallel algorithm design or GPU architecture work is claimed.
+
+  - term: Data QA/QC
+    evidence:
+      - "pnwer: data-integrity checks that block publishing if totals don't reconcile or Washington's figures don't match the Embassy of Canada's published numbers (within 3%), growing to 8 publish gates in the main build plus 16, 5 and 4 checks in the other pipelines"
+      - "pnwer: verified all 21 tariff-timeline events against their official sources; reproduced a teammate's 77,616 cleaned Statistics Canada values exactly; reconciled a teammate's B.C./Alberta data page with the dashboard (within 0.04%)"
+      - "traffic_accident: preprocessing with leakage detection and imputation on a stratified 772,840-row sample; Folium geographic heatmap validated against WSDOT data"
+      - "already approved: Data Quality Control, Data Quality, Data Validation, Data Reconciliation"
+    approved: true
+    note: Added 2026-12-31 for DC Water's Summer Intern, Operations Asset Management, 813000-362 ("Performs QA/QC on historic and new asset records"). The posting's abbreviation for the approved Data Quality Control, checks on the accuracy of records in his own projects; no GIS layers, Maximo records, field inspection or formal QA/QC program is claimed.
+
+  - term: Office 365
+    evidence:
+      - "skills: Microsoft Office: Word, PowerPoint, Outlook, Excel (Productivity & Office), confirmed hands-on skills (Vatsal, 2026-12-23)"
+      - "already approved: Microsoft 365, MS Office, Microsoft Excel, Microsoft Outlook"
+    approved: true
+    note: Added 2026-12-31 for Health Care Service Corporation's Early Careers - Systems Analyst Intern, R0059498 ("Practical, developed PC skills, especially Office 365 and virtual team collaboration tools (MS Teams, SharePoint, etc.)"). Microsoft's earlier name for the approved Microsoft 365, the Office apps the master Skills section lists (Word, PowerPoint, Outlook, Excel); Microsoft Teams and SharePoint are not in the master list and stay gaps.
+
+  - term: Clustering
+    evidence:
+      - "forum: v0.4 electorate of 16 voter types from a latent-class model (classes chosen by BIC) fit to 36,158 CES 2024 respondents on 50 survey questions"
+      - "forum technologies: Latent Class Analysis, the model-based way to cluster categorical survey answers"
+      - "already approved: Unsupervised Learning (its note names this latent-class clustering), Pattern Recognition"
+    approved: true
+    note: Added 2026-12-31 for Auto-Owners Insurance's Predictive Modeler Intern - Summer 2027, R_3833 ("An understanding of statistical and predictive modeling concepts, especially clustering and classification techniques"). The posting's name for grouping survey respondents into types with a latent-class model in his own project; no k-means, hierarchical or DBSCAN clustering and no actuarial or territory clustering is claimed.
+
+  - term: Vector Stores
+    evidence:
+      - "ai_agent_discovery: semantic search via LangChain, local Ollama embeddings, ChromaDB vector storage in a RAG discovery platform over 100+ AI agents"
+      - "already approved: Vector Databases, Vector Search"
+    approved: true
+    note: Added 2026-12-31 for Synopsys's Summer 2027 Applied AI Engineering Internship, Job ID 20046 ("knowledge graphs, and vector stores"). The posting's name for the approved Vector Databases, his ChromaDB storage in the RAG project; no other vector store or database is claimed.
+
+  - term: MS SQL Server
+    evidence:
+      - "skills: SQL Server (Databases & Data Warehousing), confirmed as a genuine hands-on skill (Vatsal, 2026-12-23)"
+      - "already approved: Microsoft SQL Server, MS-SQL, MSSQL"
+    approved: true
+    note: Added 2026-12-31 for Berkeley Research Group's Associate, JR101336 ("experience with MS SQL Server, R, Python, Stata, SAS, Tableau, Snowflake, Alteryx, Databricks, or Teradata is highly desirable"). The posting's name for SQL Server, which the master Skills section lists without a project tie; no T-SQL, stored procedures or SQL Server DBA work is claimed.

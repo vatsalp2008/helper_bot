@@ -11,14 +11,27 @@ def norm_company(name: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9 ]+", " ", _SUFFIX_RE.sub(" ", name).lower()).split())
 
 
+def _run_together(name: str) -> set[str]:
+    """The name as one word, with its endings taken off one at a time: "Gainwell Technologies LLC" is
+    "gainwelltechnologiesllc", "gainwelltechnologies" and "gainwell"."""
+    words, forms = re.sub(r"[^a-z0-9 ]+", " ", name.lower()).split(), set()
+    while words:
+        forms.add("".join(words))
+        if not _SUFFIX_RE.fullmatch(words.pop()):
+            break
+    return forms
+
+
 def contains_word(haystack: str, needle: str) -> bool:
     return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(needle)}(?![A-Za-z0-9])", haystack, re.IGNORECASE))
 
 
 def same_company(a: str, b: str) -> bool:
-    """"Salesforce" and "Salesforce, Inc." match; "Meta" and "Metabase" don't."""
+    """"Salesforce" and "Salesforce, Inc." match; "Meta" and "Metabase" don't. A name run together from a site's address
+    matches its proper spelling: "Bmwgroup" and "BMW Group" (2026-12-31)."""
     na, nb = norm_company(a), norm_company(b)
-    return bool(na and nb) and (na == nb or contains_word(na, nb) or contains_word(nb, na))
+    return bool(na and nb) and (na == nb or contains_word(na, nb) or contains_word(nb, na)
+                               or not _run_together(a).isdisjoint(_run_together(b)))
 
 
 def mask_company(text: str, company: str, placeholder: str = "the company") -> str:

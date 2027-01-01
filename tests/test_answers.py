@@ -507,6 +507,13 @@ def test_choice_answers_are_remembered_for_later_postings(repo: Path) -> None:
     again = one(q("Which best describes your status?", "select", ["I’m in my final year of school",
                                                                  "I’m in an earlier year of school"]), approved=approved)
     assert again.source != "data/answers.yaml (remembered)"  # helper's own rule (the graduation date) comes first
+    # the best of a shorter list doesn't replace the answer it lacks (Elevance's class standing, 2026-12-31)
+    years = ["Freshman", "Sophomore", "Junior", "Senior"]
+    standing = PlannedAnswer(field="q5", label="What year of college are you in now?", type="select", required=True,
+                             kind="auto", value="Post Graduate", options=[*years, "Post Graduate"])
+    assert remember(paths, [standing]) == 1
+    assert remember(paths, [standing.model_copy(update={"value": "Junior", "options": years})]) == 0
+    assert remember(paths, [standing.model_copy(update={"value": "Junior"})]) == 1  # offered, and changed on purpose
     # a label that names no question isn't remembered: Westinghouse's export-control "Make Selection Here" (2026-12-09)
     generic = PlannedAnswer(field="q4", label="Make Selection Here", type="select", required=True, kind="auto",
                             value="2 - No", options=["1 - Yes", "2 - No", "3 - Not Required"], status="needs_review")
@@ -944,6 +951,16 @@ def test_unlabelled_upload_boxes_get_the_resume_then_the_letter() -> None:  # La
     assert plan_answers([extra], ctx()).answers[0].key is None
 
 
+def test_an_autofill_upload_beside_the_resume_box_stays_empty() -> None:  # Dover's form, 2026-12-31
+    autofill = q("Autofill from resume Drag & drop or upload to autofill your application.", "file", required=False,
+                 name="generic:field-0")
+    box, resume = plan_answers([autofill, q("Resume", "file", name="generic:field-4")], ctx()).answers
+    assert (box.key, box.kind, box.value) == (None, "skip", None)
+    assert (resume.key, resume.kind) == ("resume", "file")
+    (only,) = plan_answers([autofill], ctx()).answers  # with no other box it's the way to give the form a resume
+    assert (only.key, only.kind) == ("resume", "file")
+
+
 def test_company_sites_get_a_us_phone_without_the_plus() -> None:  # Boston Scientific, 2026-11-17
     from helper.models import Job
     phone = q("Phone number", "text")
@@ -1274,6 +1291,15 @@ def test_arbitration_and_gdpr_acknowledgments_are_accepted() -> None:  # Illumio
         assert (a.key, a.kind, a.value) == ("terms_consent", "auto", "I Acknowledge/Accept this Statement"), label
     box = one(q("I acknowledge and agree to the Arbitration Agreement", "boolean", ["Yes"]))
     assert (box.key, box.value) == ("terms_consent", "Yes")
+    # Acuity's required boxes on SuccessFactors' application page have no choices of their own (2026-12-31)
+    for label in ("I agree with the statements above", "I acknowledge and agree with the statements above"):
+        box = one(q(label, "boolean"))
+        assert (box.key, box.kind, box.value) == ("terms_consent", "auto", "Yes"), label
+    prism = "I confirm that I have read, understand and agree to the above statement."  # eGourmet's form, 2026-12-31
+    box = one(q(prism, "boolean", [prism], required=False))
+    assert (box.key, box.kind, box.value) == ("terms_consent", "auto", "Yes")
+    license_ = "I confirm that I have a valid driver's license"
+    assert one(q(license_, "boolean", [license_])).key != "terms_consent"
 
 
 def test_statements_that_his_rules_answer_no_to_get_the_none_choice() -> None:  # Honeywell, 2026-11-20
@@ -1445,6 +1471,42 @@ def test_waymo_persona_and_thorlabs_questions() -> None:  # 2026-12-08: each cam
     notice = q("Notice Period", "select", ["Available immediately", "1 week", "2 weeks", "1 month", "Other"])
     assert (one(notice).key, one(notice).value) == ("notice_period", "Available immediately")
     assert one(notice, employment="full_time").value is None
+
+
+def test_an_if_yes_box_takes_its_explanation() -> None:  # Dalio Family Office, 2026-12-31: a Yes needs one
+    from helper.apply import _follow_up, _merge
+
+    asked = one(q("Have you ever been engaged in the recruiting process or interviewed for a position here?", "select",
+                  ["Yes", "No"], name="asked"))
+    box = one(q('If "Yes", please elaborate.', "textarea", required=False, name="why"))
+    phone = one(q("Phone number", "text", name="phone"))
+    assert (asked.kind, box.kind, box.value) == ("unknown", "skip", None)
+    plan = AnswerPlan(answers=[asked, box, phone])
+    assert _follow_up(plan, asked) is box and _follow_up(plan, phone) is None  # the handoff names the box
+    why = "I applied for the Data Intern role yesterday."
+    assert _merge(plan, {"answers": [{"field": "asked", "answer": "Yes"}, {"field": "why", "answer": why}]}) == []
+    assert (plan.get("asked").value, plan.get("why").value, plan.get("why").source) == ("Yes", why, "Claude draft")
+    # a field helper's rules fill still isn't Claude's to change
+    assert "not a question" in _merge(plan, {"answers": [{"field": "phone", "answer": "555-0100"}]})[0]
+
+
+def test_a_yes_helper_filled_itself_is_explained_too(repo: Path) -> None:  # Dalio's third form, 2026-12-31
+    from helper.apply import _needed
+    from helper.config import Paths
+
+    asked = "Have you ever been engaged in the recruiting process or interviewed for a position here?"
+    known = AnswersFile(answers=[ApprovedAnswer(id="a", question_patterns=[r"engaged in the recruiting process"],
+                                                answer="Yes", approved_on="2026-12-31"),
+                                 ApprovedAnswer(id="b", question_patterns=[r"played in the company band"],
+                                                answer="No", approved_on="2026-12-31")])
+    plan = plan_answers([q(asked, "select", ["Yes", "No"], name="asked"),
+                         q('If "Yes", please elaborate.', "textarea", required=False, name="why"),
+                         q("Have you ever played in the company band?", "select", ["Yes", "No"], name="band"),
+                         q("If yes, please explain.", required=False, name="which")], ctx(approved=known))
+    assert (plan.get("asked").value, plan.get("why").kind) == ("Yes", "free_text")
+    assert (plan.get("band").value, plan.get("which").kind) == ("No", "skip")  # a No needs no reason
+    (handed,) = _needed(plan, FIGMA, {}, Paths(repo), "run-1")["questions"]
+    assert handed["field"] == "why" and handed["about"] == {"label": asked, "answer": "Yes"}
 
 
 def test_several_choices_may_come_as_a_list() -> None:  # iCapital, 2026-12-07: a list crashed helper continue
@@ -1713,6 +1775,12 @@ def test_a_perks_list_before_the_pay_isnt_the_pay() -> None:  # Disco, 2026-12-1
     assert posted_pay("$1,500/year learning budget. The salary range is $90,000 - $110,000.") == Pay(90000, 110000, "year")
     assert posted_pay("$300/month phone and internet.") is None and posted_pay("$2,400/year gym membership.") is None
     assert posted_pay("Interns earn $4,000/month.") == Pay(4000, 4000, "month")
+
+
+def test_a_cell_phone_box_gets_the_phone_number() -> None:  # Fiery's "Cellphone:", 2026-12-31
+    for label in ("Cellphone:", "Cell phone", "Cell"):
+        assert key_for(q(label))[0] == "phone", label
+    assert key_for(q("Do you have a cellphone allowance?", "select", ["Yes", "No"]))[0] != "phone"
 
 
 def test_a_question_that_mentions_a_phone_isnt_the_phone_number() -> None:  # Voya, 2026-11-30
@@ -2409,6 +2477,8 @@ def test_country_or_region_of_citizenship_is_his_citizenship_not_his_address() -
 def test_siemens_eligibility_and_declaration_wording() -> None:  # Siemens' Avature, 2026-12-20
     assert key_for(q("Are you legally eligible for employment in the United States?", "radio", ["Yes", "No"]))[0] \
         == "work_authorization"
+    assert key_for(q("Are you eligible for employment in the U.S.?", "radio", ["Yes", "No"]))[0] \
+        == "work_authorization"  # eGourmet's PrismHR form, 2026-12-31
     box = ("I, hereby declare that all the information contained in this form will be true to the best of my "
            "knowledge. I understand that withholding or misrepresenting information may lead to any offer of "
            "employment being withdrawn and my employment contract being terminated at any given time during any "
@@ -2606,3 +2676,104 @@ def test_what_university_are_you_enrolled_with_gets_the_school() -> None:
     status = one(q("What best describes your current education status?", "select",
                    ["Currently Enrolled", "Completed", "Not enrolled"]))
     assert (status.key, status.value) == ("enrolled", "Currently Enrolled")
+
+
+def test_a_pay_range_with_a_unit_between_its_amounts_is_read_whole() -> None:  # Manulife got 81000, 2026-12-31
+    from helper.answers import Pay, posted_pay
+
+    manulife = "Base salary range is expected to be between\n$80,625.00 USD - $134,375.00 USD\n\nEmployees also"
+    assert posted_pay(manulife, "graduate") == Pay(80625, 134375, "year")
+    for text, pay in {"Intern wages range from $27/hour to $50/hour. The successful": Pay(27, 50, "hour"),  # T-Mobile
+                      "The hourly range is $18.00 per hour - $35.00 per hour. Pay is": Pay(18, 35, "hour"),  # Amtrak
+                      "position is $20.31 an hour to $31.00 an hour and will": Pay(20.31, 31, "hour"),  # HUB
+                      "ranges from $1,000 weekly to $2,000 weekly": Pay(1000, 2000, "week"),  # GE Vernova
+                      "Salary: USD $29.00- USD $34.00 Hourly": Pay(29, 34, "hour"),  # Zebra
+                      "Minimum $18.00 - Maximum $20.00 Hourly": Pay(18, 20, "hour"),
+                      "Salary Range: $88,000--$103,000": Pay(88000, 103000, "year"),
+                      "Pay or shift range: $28 USD to $30 USD\n\nThe estimated": Pay(28, 30, "hour")}.items():
+        assert posted_pay(text) == pay, text
+    # pay and another amount aren't a range, and the next sentence's stipend doesn't make pay a benefit (Astera Labs)
+    assert posted_pay("Interns earn $25 per hour; $1,000 at the end.") == Pay(25, 25, "hour")
+    astera = "ranges from $35/hour to $55/hour. U.S. interns currently receive a $500-per-week housing stipend."
+    assert posted_pay(astera) == Pay(35, 55, "hour")
+
+
+def test_a_companys_millions_are_not_his_pay() -> None:  # T-Mobile, 2026-12-31
+    from helper.answers import Pay, posted_pay
+
+    wages = "\nIntern wages range from $27/hour to $50/hour."
+    for text in ("we generate over $100M incremental revenue every year", "behind $6B in annual compensation",
+                 "annual sales over $7.5 billion", "we pay out over $5 million a week", "a $6B+ retailer, 3 days per hour"):
+        assert posted_pay(text) is None, text
+        assert posted_pay(text + "." + wages) == Pay(27, 50, "hour"), text
+    assert posted_pay("The range is $120K - $150K a year") == Pay(120000, 150000, "year")
+    # nothing under the minimum wage is his pay (Apex Tool Group's "$1.2 billion" went in as a salary of 2000)
+    assert posted_pay("with more than $1.2 billion in annual revenues") is None
+    assert posted_pay("Night shifts add $2.50 per hour") is None and posted_pay("Pay: $7.25 per hour").low == 7.25
+    budget = "Manage $400,000+ monthly procurement budget.\nThe base salary range for this role is $20.00 per hour."
+    assert posted_pay(budget) == Pay(20, 20, "hour")  # a team's budget isn't pay either (Atoms)
+    # a typo in the posting's own range still gives its middle (Tandem's "$82,8000", 2026-12-09)
+    assert posted_pay("base pay range for this position is $66,200 - $82,8000 annually") == Pay(66200, 82800, "year")
+
+
+def test_rates_per_degree_level_on_one_line_give_his() -> None:  # Skydio, Airbnb, PACCAR, UCAR, 2026-12-31
+    from helper.answers import posted_pay
+
+    for text, low in {"is $47/hr for Undergrad, $53/hr for Masters, and $70/hr for PhD students*.": 53,
+                      "Pay Rate: $7900 monthly (Bachelor\u2019s) / $8100 monthly (Master\u2019s)": 8100,
+                      "is $25 an hour for undergraduate students and $30 an hour for graduate students.": 30,
+                      "Undergraduate Interns: $23.41/hr; Graduate Interns: $28.32/hr.": 28.32,
+                      "The hourly pay is $16.24 for current undergraduate students and $17.24 for individuals who have "
+                      "earned a bachelor's degree.": 17.24}.items():
+        assert posted_pay(text, "graduate").low == low, text
+
+
+def test_which_kind_of_job_he_applies_for_follows_the_posting(repo: Path) -> None:
+    """Cisco's "Are you applying for an Internship/Co-Op?" was remembered as No from a full-time role (2026-12-08), and
+    Paycor's "Are you applying for:" as Internship (Fishbeck, 2026-12-31): each posting's own job type decides."""
+    from helper.answers import PlannedAnswer
+    from helper.apply import remember
+    from helper.config import Paths, load_yaml
+
+    yes_no = ["Yes", "No"]
+    kinds = ["Full-Time", "Part-Time", "Internship"]
+
+    def asked(label: str, options: list[str], employment: str, **kw: Any) -> Any:
+        return one(q(label, "radio", options), employment=employment, **kw)
+
+    for employment, intern, full, kind in (("internship", "Yes", "No", "Internship"), ("co_op", "Yes", "No", None),
+                                           ("full_time", "No", "Yes", "Full-Time")):
+        assert asked("Are you applying for an Internship/Co-Op?", yes_no, employment).value == intern
+        assert asked("Are you applying for a Full-Time role?", yes_no, employment).value == full
+        assert asked("Are you applying for:", kinds, employment).value == kind
+    unsure = asked("Are you applying for an Internship/Co-Op?", yes_no, "unknown")
+    assert (unsure.kind, unsure.value) == ("unknown", None)
+    # a saved answer never stands in for the posting's, and none is saved
+    paths = Paths(repo)
+    saved = PlannedAnswer(field="q1", label="Are you applying for:", key="applying_for", type="radio", required=True,
+                          kind="auto", value="Internship", options=kinds)
+    notice = PlannedAnswer(field="q2", label="Notice Period", key="notice_period", type="select", required=True,
+                           kind="auto", value="90 days", options=["30 days", "90 days"])
+    assert remember(paths, [saved, notice]) == 0
+    old = AnswersFile.model_validate({"answers": [
+        {"id": "remembered_are_you_applying_for", "question_patterns": [r"^\W*are\W+you\W+applying\W+for\W*$"],
+         "answer": "Internship", "approved_on": "2026-12-31"}]})
+    assert asked("Are you applying for:", ["Internship", "Seasonal"], "full_time", approved=old).value is None
+
+
+def test_a_pay_frequency_list_gets_the_annual_figure_s_period() -> None:  # Paycor, Fishbeck, 2026-12-31
+    asked = one(q("Desired Compensation: Frequency", "select", ["Select", "Hourly", "Yearly", "Monthly"]))
+    assert (asked.key, asked.value) == ("pay_period", "Yearly")
+
+
+def test_overwatch_s_date_box_and_education_question() -> None:  # BambooHR, 2026-12-31
+    for label in ("Date Available", "Date Available *", "Date of availability?", "Date available for work.",
+                  "Available date"):
+        asked = one(q(label, "text", required=True), employment="internship")
+        assert (asked.key, asked.kind) == ("start_date", "auto"), label
+    assert one(q("Date your degree will be available", "text")).key != "start_date"
+    # an open question that names his major wants more than "Computer Science"
+    open_q = one(q("1. Tell us about your current education, including your major, areas of interest, and future career "
+                   "goals.", "textarea", required=True))
+    assert (open_q.kind, open_q.value) == ("free_text", None)
+    assert one(q("What is your major?", "text")).value == "Computer Science"

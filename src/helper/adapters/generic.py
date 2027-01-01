@@ -229,12 +229,23 @@ DISCOVER_JS = r"""
       return text(labelEl);
     }
     for (const el of box.querySelectorAll('legend, label, p, h3, h4, h5, span, div')) {
-      if (el.querySelector('input, select, textarea') || members.some(m => m.labels && [...m.labels].includes(el))) continue;
+      if (el.querySelector('input, select, textarea') || members.some(m => m.labels && [...m.labels].some(l => l.contains(el)))) continue;
       // an option's words or a dropdown's shown value aren't the question ("Full Stack", "Select...": Rippling)
       if (members.some(m => el.contains(m)) || el.closest('[role=radio], [role=checkbox], [role=option], [role=listbox], '
                                                         + '[role=combobox]')) continue;
       const t = text(el);
       if (t && t.length > 1) { labelEl = el; return t; }
+    }
+    // the question as bare text before its choices, as in Paycor's <div>Gender: <label>...</label>...</div>: it was
+    // read as its first choice (Fishbeck's self-identification page, 2026-12-31)
+    if (members.length > 1) {
+      let bare = '';
+      for (const n of box.childNodes) {
+        if (n.nodeType === 1 && members.some(m => n.contains(m))) break;
+        if (n.nodeType === 3) bare += n.textContent;
+      }
+      bare = bare.replace(/\s+/g, ' ').trim();
+      if (/[a-z]{3}/i.test(bare)) { labelEl = box; return bare; }
     }
     return '';
   };
@@ -252,6 +263,34 @@ DISCOVER_JS = r"""
     }
     labelEl = group;
     return (group.innerText || '').split('\n').map(s => s.trim()).find(Boolean) || '';
+  };
+  // Paycor's employers, schools and references are titled sections ("2nd Previous Employer") whose boxes say only "Job
+  // Title", "City" or "First Name", and more of their boxes sit in untitled sections after them, up to a ruled line. The
+  // title goes before the box's own words: the past jobs got his home city and his availability as their start date, the
+  // high school his university, and the references his own name and email (Fishbeck, 2026-12-31)
+  const rowTitle = c => {
+    // its resume box says only "Upload a text, word or pdf file..."; the section's title is "Apply with a Resume", and
+    // beside a Cover Letter box the resume was never attached (Fishbeck, 2026-12-31)
+    const up = c.type === 'file' && c.closest('.gnewtonSectionClass');
+    if (up) {
+      const t = text(up.querySelector('dt.gnewtonSectionTitleClass'));
+      return /\bresume\b/i.test(t) ? t : '';
+    }
+    let s = c.closest('.gnewtonSectionClass[id^=gnewton_section_]');
+    for (let i = 0; s && i < 12; i++, s = s.previousElementSibling) {
+      const t = s.querySelector('dt.gnewtonSectionTitleClass');
+      if (t && text(t)) return /\b(employer|school|college|university|reference)\b/i.test(text(t)) ? text(t) : '';
+      if (s.querySelector('hr')) return '';
+    }
+    return '';
+  };
+  // a box named only by its tooltip, beside the question it belongs to: Paycor's "Desired Compensation" is a currency
+  // list, then an amount box titled "Amount" (read as its "0.00" hint) and a list titled "Frequency"
+  const tooltip = c => {
+    const t = (c.title || '').trim(), row = c.closest('.gnewtonSectionClass');
+    if (!t || !row || t.length > 40) return '';
+    const before = [...row.querySelectorAll('label')].filter(l => text(l) && (l.compareDocumentPosition(c) & 4)).pop();
+    return before && text(before).toLowerCase() !== t.toLowerCase() ? text(before) + ': ' + t : t;
   };
   const out = [], done = new Set();
   all.forEach((c, n) => {
@@ -282,9 +321,19 @@ DISCOVER_JS = r"""
       if (!named) return;
       box = wide;
     }
-    let label = named || c.placeholder || c.name || '';
+    if (!named && (t === 'radio' || t === 'checkbox')) {
+      // PrismHR gives a question's <label> the id "<field name>_label" and puts it one level above the widest box looked
+      // at: eGourmet's three required questions read as raw field names, optional, and were skipped (2026-12-31)
+      const wide = wrapper(members, 9), by = c.name && document.getElementById(c.name + '_label');
+      if (by && text(by) && !by.querySelector('input, select, textarea')) { named = text(by); labelEl = by; }
+      else if (wide !== box) named = nearbyLabel(wide, members);
+      if (named && labelEl && wide.contains(labelEl)) box = wide;
+    }
+    let label = named || tooltip(c) || c.placeholder || c.name || '';
     label = label.replace(/\s+/g, ' ').trim();
     if (!label) return;
+    const row = rowTitle(c);
+    if (row) label = row + ': ' + label;
     // a question about "this requirement" names it in the text just before its box: IBM's "Can you meet this
     // requirement?" follows "This job role requires the below working arrangement:" and "Hybrid" (2026-12-25)
     if (label.length < 80 && /\b(this|that|these|the above|above) (requirement|condition|arrangement|schedule|expectation)s?\b/i.test(label)) {
@@ -334,7 +383,10 @@ DISCOVER_JS = r"""
     // Eightfold's "Country code" names no popup, only the list it controls; typed as text, it rejected the phone
     // number (Boston Scientific, 2026-12-08)
     else if (role === 'combobox' && (/^(listbox|grid)$/.test(c.getAttribute('aria-haspopup') || '')
-                                     || c.hasAttribute('aria-controls'))) listbox = true;
+                                     || c.hasAttribute('aria-controls')
+                                     // React-Select 1 says aria-haspopup="false" until it opens: eGourmet's State box
+                                     // read as text, and the typed "WA" was gone when helper left it (2026-12-31)
+                                     || !!c.closest('.Select-control'))) listbox = true;
     const required = members.some(m => m.required || m.getAttribute('aria-required') === 'true')
       || /\*|\(required\)/i.test(label) || starred(labelEl) || (box !== c && starred(box))
       || (box !== c && [...box.querySelectorAll('input[required]')].some(twin));  // the twin carries the mark
@@ -385,6 +437,7 @@ class Scan:
     questions: list[FormQuestion] = field(default_factory=list)
     delegate: Optional[str] = None  # a known applicant tracking system's posting link
     login_wall: bool = False
+    steps_first: bool = False  # the application opens with steps of its own; its form is read in the window after them
     location: Optional[str] = None
     robot_check: Optional[str] = None  # the site the Apply link led to, when it showed a robot check
 
@@ -530,7 +583,7 @@ def site_employer(site: str) -> str:
     return re.sub(r"(?i)^([a-z][\w&-]*)\.(?:jobs|careers|com|io|ai)$", r"\1", name)
 
 
-_LEGAL_TAIL_RE = re.compile(r"(?i)[,\s]+(?:inc|llc|l\.l\.c|ltd|corp|corporation|plc|lp|l\.p)\.?\s*$")
+_LEGAL_TAIL_RE = re.compile(r"(?i)[,\s]+(?:inc|incorporated|llc|l\.l\.c|ltd|corp|corporation|plc|lp|l\.p)\.?\s*$")
 
 
 def employer_brand(company: str, url: str, text: str) -> str:
@@ -656,6 +709,26 @@ def adp_title(title: str, text: str) -> str:
             return line
     m = re.search(r"(?im)^[ \t]*job title:[ \t]*(\S[^\n]*?)[ \t]*$", text)
     return m.group(1) if m else title
+
+
+_SF_PAGE_TITLE_RE = re.compile(r"(?i)\bJob Details \| (\S.{1,60}?)\s*$")
+
+
+def sf_site_company(page_title: str, company: str) -> str:
+    """SuccessFactors' career sites end the page's title with the employer: "Firmware Software Intern Job Details | CNH"
+    on join.cnh.com, read as "Join" from its address, and gainwelltechnologies.com as "Gainwelltechnologies"
+    (2026-12-31). Only such a stray or run-together name is replaced; any other stays the name the tracker knows."""
+    m = _SF_PAGE_TITLE_RE.search(page_title or "")
+    if not m:
+        return company
+    full = m.group(1).strip()
+    named = _LEGAL_TAIL_RE.sub("", full).strip(" ,.")
+    flat = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())  # noqa: E731
+    for proper in (named, full):
+        if flat(proper) == flat(company):
+            return proper
+    stray = re.fullmatch(r"(?i)\W*(join|work|apply|talent|people|hiring|jobs?|careers?|\w{1,2})\W*", company or "")
+    return named if stray and not re.search(rf"(?i)(?<!\w){re.escape(company.strip())}(?!\w)", named) else company
 
 
 def sf_classic_title(url: str, title: str, company: str, text: str) -> tuple[str, str]:
@@ -808,6 +881,7 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
             title = paycor_role_line(data["text"])  # (OpenBots, 2026-12-26: listed as "Careers | OpenBots Inc.")
     if re.match(r"career\d*\.successfactors\.|career\d*\.sapsf\.|career[\w-]*\.ns2cloud\.com$", host):
         title, company = sf_classic_title(page.url, title, company, data["text"])
+    company = sf_site_company(data["title"], company)
     if host.endswith(("workforcenow.adp.com", "myjobs.adp.com")):  # ADP is the hiring site: its host and title name
         title, company = adp_title(title, data["text"]), ""  # no employer or role: the list's (or --company's) stands
         # (MyJobs read as the employer "Myjobs" for Brady, Shape and Hendrickson, 2026-12-25)
@@ -886,6 +960,9 @@ def readable(title: str, description: str) -> bool:
 
 
 def _frames(page: Any) -> list[Any]:
+    paycor = paycor_application(page)
+    if paycor is not None:  # never the company page's own contact form beside it (Fishbeck, 2026-12-26)
+        return [paycor]
     return [page.main_frame] + [f for f in page.frames if f is not page.main_frame]
 
 
@@ -973,6 +1050,67 @@ def paycor_frame(urls: list[str]) -> str:
     return ""
 
 
+# Paycor's pages that show postings, not an application
+_PAYCOR_POSTINGS = re.compile(r"/career/(CareerHome|CareerHomeSearch|JobIntroduction)\.action$", re.I)
+
+
+def paycor_application(page: Any) -> Optional[Any]:
+    """The frame of a company page that holds its Paycor application, whichever step it shows. None on Paycor's own
+    pages, where the page itself is the application, and everywhere else."""
+    try:
+        main, frames = page.main_frame, page.frames
+    except Exception:
+        return None
+    for f in frames:
+        p = urlparse(getattr(f, "url", "") or "")
+        if f is not main and (p.hostname or "").endswith("recruitingbypaycor.com") and p.path.startswith("/career/") \
+                and not _PAYCOR_POSTINGS.search(p.path):
+            return f
+    return None
+
+
+# An employer with U.S. government contracts has Paycor open its application with a page that only explains what comes
+# ("Because we do business with the US Government...", Continue), then a voluntary page each for gender and race and for
+# veteran status (Fishbeck, 2026-12-31). None of them has an email or resume box, so helper found no form there.
+_PAYCOR_STEP_JS = r"""() => {
+  const f = document.querySelector('#gnewton-vevraa-form');
+  if (!f) return document.readyState === 'loading' ? 'loading' : '';
+  return [...f.querySelectorAll('input, select, textarea')].some(e => e.type !== 'hidden' && e.getClientRects().length)
+    ? 'asks' : 'intro';
+}"""
+
+
+def paycor_steps(page: Any, timeout_ms: int = 15000) -> Optional[Any]:
+    """Paycor's self-identification steps before its form: helper continues past the page that only explains them and
+    returns the frame (or Paycor's own page) at the first step that asks something, which is filled like any page of a
+    form, then Continue. None when the application has no such steps."""
+    def here() -> Optional[Any]:
+        found = paycor_application(page)
+        if found is None and (urlparse(page.url or "").hostname or "").endswith("recruitingbypaycor.com"):
+            return page.main_frame
+        return found
+
+    deadline = time.monotonic() + timeout_ms / 1000
+    embedded = bool(re.search(r"[?&]gnk=apply\b", getattr(page, "url", "") or ""))
+    clicked = False
+    while True:
+        root = here()
+        if root is None and not embedded:
+            return None
+        try:
+            step = root.evaluate(_PAYCOR_STEP_JS) if root is not None else "loading"
+            if step == "intro" and not clicked:
+                clicked = True
+                root.locator("#gnewton-vevraa-form #gnewton-submit").click(timeout=5000)
+        except Exception:
+            step = "loading"  # between two steps
+        if step == "asks":
+            return root
+        if step == "" or time.monotonic() > deadline:
+            return None
+        page.wait_for_timeout(300)
+
+
 def _embedded_paycor(page: Any, scan: Scan) -> bool:
     """A company page that embeds its Paycor application: the application is the frame, never the page's own form."""
     if not re.search(r"[?&]gnk=apply\b", page.url or ""):
@@ -988,6 +1126,10 @@ def _embedded_paycor(page: Any, scan: Scan) -> bool:
     scan.apply_url = link
     frame = next((f for f in page.frames if paycor_frame([f.url]) == link), None)
     scan.questions = discover(frame) if frame is not None and _has_form(frame) else []
+    try:  # its self-identification steps come first, and only a fill goes through them
+        scan.steps_first = not scan.questions and frame is not None and bool(frame.evaluate(_PAYCOR_STEP_JS))
+    except Exception:
+        pass
     return True
 
 
@@ -1209,6 +1351,41 @@ def workable_job(url: str, session: Optional[Any] = None) -> Optional[Job]:
                apply_url=f"https://apply.workable.com/{account}/j/{code}/apply")
 
 
+# Dover hosts startups' postings (app.dover.io/apply/job/<id>, app.dover.com/apply/<company>/<id>). JavaScript draws them
+# into a page titled "Dover", so three of them read as company "Dover", title "Dover" (Avary.ai, Zingage, 2026-12-31)
+_DOVER_RE = re.compile(r"^https?://(app\.dover\.(?:io|com))/apply/[^/?#]+/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", re.I)
+
+
+def dover_job(url: str, session: Optional[Any] = None) -> Optional[Job]:
+    """A Dover posting from the public data its own page asks for: the employer, the title, the places and any pay."""
+    import requests
+
+    m = _DOVER_RE.match(url or "")
+    if not m:
+        return None
+    session = session or requests.Session()
+    try:
+        r = session.get(f"https://{m.group(1)}/api/v1/inbound/application-portal-job/{m.group(2)}", timeout=30)
+        data = r.json() if r.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("title") or data.get("active") is False:
+        return None
+    places = []
+    for p in data.get("locations") or []:
+        name = p.get("name") or (p.get("location_option") or {}).get("display_name") or ""
+        places.append(f"Remote ({name})" if name and p.get("location_type") == "REMOTE" else name or "Remote")
+    body = html_to_text(data.get("user_provided_description") or "")
+    pay = data.get("compensation") or {}
+    if pay.get("open_to_sharing_comp") and pay.get("lower_bound"):
+        per = {"YEARLY": "per year", "HOURLY": "per hour", "MONTHLY": "per month"}.get(pay.get("salary_range_type") or "", "")
+        top = f" - ${pay['upper_bound']:,.0f}" if pay.get("upper_bound") else ""
+        body += f"\n\nPay range: ${pay['lower_bound']:,.0f}{top} {per}".rstrip()
+    return Job(url=url, ats="dover", company=data.get("client_name") or "Unknown",
+               role_title=re.sub(r"^\W+", "", data["title"]).strip(), location="; ".join(dict.fromkeys(places)) or None,
+               description_text=body, source="dover_api", fetched_at=now_iso(), apply_url=url)
+
+
 # A Breezy link that goes straight to the form (".../p/<id>/apply", from the SimplifyJobs list) shows the form alone:
 # the posting is its page without "/apply", and its "Apply To Position" button leads to the form (NationsBenefits,
 # 2026-12-17)
@@ -1293,7 +1470,9 @@ def fetch_job(url: str, session: Optional[Any] = None, scan: Callable[[str], Sca
     from ..ats import detect_ats
     from ..errors import HelperError, NeedsUser
 
-    if _WORKABLE_RE.match(url or "") and (job := workable_job(url, session)) is not None:
+    for site, read in (("Workable", workable_job), ("Dover", dover_job)):
+        if (job := read(url, session)) is None:
+            continue
         # the questions still come from the form itself: without them the plan was empty and the fill typed nothing
         # (Serko, 2026-11-24)
         try:
@@ -1301,7 +1480,7 @@ def fetch_job(url: str, session: Optional[Any] = None, scan: Callable[[str], Sca
         except Exception:
             form = None
         if form is not None and form.robot_check:
-            raise NeedsUser(f"Workable showed a \"check you are not a robot\" page for {url}, and helper never gets past "
+            raise NeedsUser(f"{site} showed a \"check you are not a robot\" page for {url}, and helper never gets past "
                             "those (rule 6). Apply in your own browser (`helper assist <run_id>`).")
         return job.model_copy(update={"questions": form.questions if form is not None else []})
     if (link := eightfold_apply_link(url, session)) and (job := _handed_over(link)) is not None:
@@ -1612,6 +1791,9 @@ def _profile_form(page: Any) -> Optional[Any]:
 def find_form(page: Any, timeout_ms: int = 15000) -> Optional[Any]:
     decline_cookies(page)
     jobvite_consent(page)
+    step = paycor_steps(page, timeout_ms)
+    if step is not None:
+        return step
     form = _anchored_form(page, timeout_ms)
     if form is None and eightfold_manual_entry(page):
         form = _anchored_form(page, min(timeout_ms, 5000)) or _profile_form(page)
@@ -1647,7 +1829,8 @@ def fill_form(root: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
         # currently require Visa Sponsorship?" when planned and "Will you require ... in the future?" in the window,
         # so that one got both answers and the first stayed empty (apexanalytix, 2026-12-11)
         # only a name numbered by position: elsewhere a planned label can differ from the page's for the same box
-        positional = bool(re.match(r"generic:(?:input|field)-\d+$", a.field))
+        # (BambooHR's "Date Available" was FabricTextField-76 on one load and -86 on the next, 2026-12-31)
+        positional = bool(re.match(r"generic:(?:input|field|FabricTextField)-\d+$", a.field))
         shown = label_of.get(a.field, wanted)
         # a numbered key on another step of the form: Cornerstone numbers each step's boxes from field-0 again, so a
         # refill typed the later steps' "Full Legal Name:" and "Decline to self identify" into step 1's First Name,

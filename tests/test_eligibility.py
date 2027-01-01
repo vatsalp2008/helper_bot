@@ -866,6 +866,11 @@ def test_a_phd_only_posting_pauses() -> None:  # ASML, 2026-11-16
     assert az.blocked and levels(az)["phd_only"] == "blocker"
     assert levels(check("Open to PhD-level candidates in Statistics.", title="Data Intern"))["phd_only"] == "blocker"
     assert "phd_only" not in levels(check("Master's or PhD level students in Computer Science.", title="ML Intern"))
+    intuitive = check("Current enrollment in an Engineering (e.g., Biomedical, Electrical), Robotics, Computer Science, or "
+                      "related degree-seeking program at the Doctorate level.", title="Reinforcement Learning Engineer Intern")
+    assert intuitive.blocked and levels(intuitive)["phd_only"] == "blocker"  # Intuitive, 2026-12-31
+    assert "phd_only" not in levels(check("Enrolled in a Computer Science program at the Master's or Doctorate level.",
+                                          title="ML Intern"))
     # Intuitive, 2026-12-22: a pay sentence listing degrees doesn't open a PhD posting to master's students
     intuitive = check("Required Education and Training\n- Currently enrolled as a Ph.D Student in one of the computer "
                       "science, electrical engineering, biomedical engineering or equivalent.\nThe actual pay will be "

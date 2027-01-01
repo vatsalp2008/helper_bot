@@ -20,11 +20,11 @@ from urllib.parse import urlparse
 from pydantic import ValidationError
 
 from .adapters.common import asks_for_emailed_code, visible_errors
-from .answers import (NOTE_STYLE, PRIVATE_KEYS, AnswerContext, AnswerPlan, PlannedAnswer, format_plan, match_option,
-                      plan_answers)
+from .answers import (FOLLOW_UP_RE, NOTE_STYLE, PRIVATE_KEYS, AnswerContext, AnswerPlan, PlannedAnswer, format_plan,
+                      is_blank_follow_up, match_option, plan_answers)
 from .autosubmit import (REVIEW_ONLY, SECTION_ENTRIES, Gate, after_vatsal_said_submit, blockers, clean_review_runs,
                          record_fill_run, run_problems, site_kind)
-from .browser import browser_session, captcha_visible, checkbox_captcha, make_pause
+from .browser import browser_session, captcha_visible, check_beside_form, checkbox_captcha, make_pause
 from . import mailcodes
 from .config import Paths, env_value, load_yaml
 from .errors import HelperError, NeedsUser, WaitingForClaude, problems, window_closed
@@ -162,10 +162,27 @@ def _needed(plan: AnswerPlan, job: Job, state_options: dict[str, Any], paths: Pa
         "questions": [
             {"field": a.field, "label": a.label, "type": a.type, "required": a.required, "options": a.options,
              "max_length": a.max_length, "description": a.description, "kind": a.kind, "suggested": a.value,
-             "note": a.note, **({"style": NOTE_STYLE} if a.key == "hiring_manager_note" else {})}
+             "note": a.note, **({"style": NOTE_STYLE} if a.key == "hiring_manager_note" else {}),
+             **({"if_yes": {"field": f.field, "label": f.label, "note": "when your answer is Yes, answer this too"}}
+                if (f := _follow_up(plan, a)) else {}),
+             **({"about": {"label": above.label, "answer": above.value}} if (above := _explained(plan, a)) else {})}
             for a in plan.open_items()
         ],
     }
+
+
+def _follow_up(plan: AnswerPlan, a: PlannedAnswer) -> Optional[PlannedAnswer]:
+    """The blank "If yes, ..." box right after this question. An answer to it was refused, so Claude's Yes to Dalio
+    Family Office's recruiting question would have gone out unexplained (2026-12-31)."""
+    fields = [x.field for x in plan.answers]
+    i = fields.index(a.field) + 1
+    return plan.answers[i] if i < len(fields) and is_blank_follow_up(plan.answers[i]) else None
+
+
+def _explained(plan: AnswerPlan, a: PlannedAnswer) -> Optional[PlannedAnswer]:
+    """The question whose Yes this "If yes, ..." box explains (answers._explain_yes)."""
+    i = [x.field for x in plan.answers].index(a.field)
+    return plan.answers[i - 1] if i and a.kind == "free_text" and FOLLOW_UP_RE.match(a.label or "") else None
 
 
 def _merge(plan: AnswerPlan, provided: dict[str, Any]) -> list[str]:
@@ -178,7 +195,7 @@ def _merge(plan: AnswerPlan, provided: dict[str, Any]) -> list[str]:
             raw = "; ".join(str(x) for x in raw if x is not None)
         name, text = item.get("field"), ("" if raw is None else str(raw)).strip()
         a = plan.get(name or "")
-        if a is None or name not in open_fields:
+        if a is None or (name not in open_fields and not is_blank_follow_up(a)):
             problems.append(f"{name}: not a question that needed an answer")
             continue
         if not text:
@@ -482,7 +499,7 @@ def rescan(paths: Paths, cfg: Config, run_id: str, scan: Optional[Any] = None) -
     elif adapter is generic:
         result = (scan or generic.scan_posting)(link)
         questions, apply_url = result.questions, result.apply_url
-        wall = bool(getattr(result, "login_wall", False))
+        wall = bool(getattr(result, "login_wall", False) or getattr(result, "steps_first", False))
     else:
         raise HelperError(f"--rescan is for company-site and Ashby forms; {job.ats} forms are read from the site's own "
                           "data.")
@@ -744,6 +761,8 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
         if site_kind(job.ats) == "generic" and any(not r.ok for r in results):
             try:  # the page as a field failed, for tuning (Disney's reasons pick-list showed nothing, 2026-12-18)
                 (folder / "form_page_failed.html").write_text(page.content(), encoding="utf-8")
+                if form is not None and form not in (page, page.main_frame):  # a form in a frame isn't in the page's
+                    (folder / "form_frame_failed.html").write_text(form.content(), encoding="utf-8")  # own markup
             except Exception:
                 pass
         failed_required = [r for r in results if not r.ok and (_required(plan, r.field)
@@ -1534,6 +1553,12 @@ _BARE_OPTION_RE = re.compile(r"(?i)^\W*(?:yes|no|none(?: of the above)?|other|n/
                              r"[\w\s/]*\d{4}|\d{4}(?: or (?:later|earlier))?)\W*$")
 
 
+def _offers(a: PlannedAnswer, answer: str) -> bool:
+    """Whether this question's choices include a remembered answer, every part of it for a pick-several question."""
+    parts = [p.strip() for p in answer.split(";") if p.strip()] if a.type == "multi_select" else [answer]
+    return not a.options or all(match_option(p, a.options)[1] >= 0.8 for p in parts)
+
+
 def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
     """Save answers to choice questions (dropdowns, radios, checkboxes) in data/answers.yaml, so the same question
     is answered the same way on later postings (Vatsal, 2026-11-15). Returns how many were added or changed."""
@@ -1548,7 +1573,7 @@ def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
     for a in answers:
         if a.type not in CHOICE_TYPES or not a.value or a.key in NEVER_REMEMBERED or _GENERIC_LABEL_RE.search(a.label):
             continue
-        if _ONE_ROW_RE.search(a.label):
+        if _ONE_ROW_RE.search(a.label) or _row_title(a):
             # one school's or job's box: NYPA's "School - Did you graduate?" No is true of his master's, not of the
             # Bachelor's a later form's row may ask about (2026-12-26)
             continue
@@ -1570,7 +1595,9 @@ def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
         hit = next((e for e in current.answers if any(re.search(p, a.label, re.IGNORECASE)
                                                        for p in e.question_patterns)), None)
         if hit is not None:
-            if hit.answer != a.value:
+            # the best of a shorter list doesn't replace it: Elevance's class standing offered "Post Graduate" until
+            # its form of 2026-12-31 stopped at Senior
+            if hit.answer != a.value and _offers(a, hit.answer):
                 hit.answer, hit.approved_on = a.value, date.today().isoformat()
                 changed += 1
             continue
@@ -1601,7 +1628,8 @@ _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "Augu
 
 
 def _resume_jobs(paths: Paths, cfg: Config, run_id: str) -> list[dict[str, Any]]:
-    """The tailored resume's jobs, in its order: company, title, start and end ("January 1, 2026"), current."""
+    """The tailored resume's jobs, in its order: company, title, start and end ("January 1, 2026"), current, and
+    location ("Seattle, WA")."""
     from .validate import load_context
 
     folder = run_dir(paths, run_id)
@@ -1620,9 +1648,11 @@ def _resume_jobs(paths: Paths, cfg: Config, run_id: str) -> list[dict[str, Any]]
     for e in tailor.get("experience", []):
         item = ctx.master.item(e["entry_id"])
         dates = item.dates
+        meta = ctx.meta.experience.get(e["entry_id"])
         jobs.append({"company": item.organization or "", "title": e["title"], "start": day(dates.start if dates else None),
                      "end": day(dates.end if dates else None),
-                     "current": bool(dates and (dates.end or "").lower() == "present")})
+                     "current": bool(dates and (dates.end or "").lower() == "present"),
+                     "location": (meta.location if meta else None) or item.location or ""})
     return jobs
 
 
@@ -1630,6 +1660,7 @@ def _job_rows(paths: Paths, cfg: Config, run_id: str, answers: list[PlannedAnswe
     """A company form's numbered job rows (IBM's Avature: Company, Position title, Start date, End date, "Is current
     position?" as <id>-<column>-<row>) get the tailored resume's jobs in order. Their "Start date" took his
     availability date, January 1, 2027, and IBM refused the page: "The date must be before 26-Dec-2026" (2026-12-25)."""
+    _titled_rows(paths, cfg, run_id, answers)
     groups: dict[str, list[tuple[int, PlannedAnswer]]] = {}
     for a in answers:
         m = _ROW_FIELD_RE.match(a.field) or _PAYLOCITY_ROW_RE.match(a.field)
@@ -1664,7 +1695,113 @@ def _job_rows(paths: Paths, cfg: Config, run_id: str, answers: list[PlannedAnswe
                 a.confidence, a.note = 1.0, None
 
 
-_SCHOOL_LABEL_RE = re.compile(r"(?i)\s*(university|school|college|institution)\b")
+# Paycor's rows, named by their section's title: "2nd Previous Employer: Start Date", "Graduate School: Major"
+_ROW_TITLE_RE = re.compile(r"(?i)^([^:]*\b(?:employer|school|college|university|reference)\b[^:]*): (.+)$")
+
+
+def _row_title(a: PlannedAnswer) -> Optional[re.Match[str]]:
+    return _ROW_TITLE_RE.match(a.label) if a.field.startswith("generic:gnewton_section_") else None
+
+
+def _titled_rows(paths: Paths, cfg: Config, run_id: str, answers: list[PlannedAnswer]) -> None:
+    """Paycor's employer rows get the tailored resume's jobs in order, and its school rows the profile's schools by
+    level. Every other box there stays empty: a job or school he doesn't have, pay, supervisors, reasons for leaving, and
+    the references, who are other people. The rules had filled them with his own name, home city and availability
+    (Fishbeck, 2026-12-31). A required one nobody can derive (the high school's name) is left to him."""
+    rows: dict[str, list[tuple[str, PlannedAnswer]]] = {}
+    for a in answers:
+        if m := _row_title(a):
+            rows.setdefault(" ".join(m.group(1).split()), []).append((m.group(2).strip(), a))
+    if not rows:
+        return
+    jobs = _resume_jobs(paths, cfg, run_id) if any(re.search(r"(?i)\bemployer\b", t) for t in rows) else []
+    employer = 0
+    for title, boxes in rows.items():
+        if re.search(r"(?i)\breference\b", title):
+            for _, a in boxes:
+                _set_row(a, None, "")
+        elif re.search(r"(?i)\bemployer\b", title):
+            job = jobs[employer] if employer < len(jobs) else None
+            employer += 1
+            for label, a in boxes:
+                _set_row(a, _job_value(label, a, job) if job else None, "the tailored resume's jobs")
+    _titled_schools(paths, run_id, {t: b for t, b in rows.items()
+                                    if not re.search(r"(?i)\b(employer|reference)\b", t)})
+
+
+def _set_row(a: PlannedAnswer, value: Optional[str], source: str) -> None:
+    """One row box's answer; without one it stays empty, and a required one is left to Vatsal."""
+    a.key, a.value, a.status, a.note = None, value, "ready", None
+    a.kind = "auto" if value else "unknown" if a.required else "skip"
+    a.source, a.confidence = (source, 1.0) if value else ("", 0.0)
+
+
+def _job_value(label: str, a: PlannedAnswer, job: dict[str, Any]) -> Optional[str]:
+    """What one of Paycor's employer boxes holds for a job on the resume; None leaves it empty."""
+    from .answers import us_state_name
+
+    place = [p.strip() for p in job["location"].split(",") if p.strip()]
+    state = us_state_name(place[1]) if len(place) == 2 else None
+    low = label.lower()
+    if re.search(r"\b(job|position) title\b|^title\b", low):
+        return job["title"] or None
+    if re.search(r"\b(employer|company)( name)?\W*$", low):
+        return job["company"] or None
+    if low.startswith("country"):
+        country = "United States" if state else place[-1] if len(place) > 1 else ""
+        return next((o for o in a.options if country and o.strip().lower().startswith(country.lower())), None) \
+            if a.options else country or None
+    if low.startswith("city"):
+        return place[0] if place else None
+    if low.startswith("state"):  # a job abroad keeps the page's own list, which names no state of his
+        want = {state.lower(), place[1].lower()} if state else set()
+        return next((o for o in a.options if o.strip().lower() in want), None) if a.options else state
+    if "start date" in low:
+        return job["start"]
+    if "end date" in low:
+        return None if job["current"] else job["end"]
+    if "current" in low:  # a lone checkbox: unticked says no
+        return _option(a, "Yes") if job["current"] else None
+    return None
+
+
+def _titled_schools(paths: Paths, run_id: str, rows: dict[str, list[tuple[str, PlannedAnswer]]]) -> None:
+    if not rows:
+        return
+    schools, grad_date = _profile_schools(paths, run_id)
+    graduate = [e for e in schools if re.match(r"(?i)\s*(master|doctor|ph\.?\s?d|m\.?s\b|mba)", e.degree or "")]
+    college = [e for e in schools if e not in graduate]
+    separate = any(re.search(r"(?i)\bgraduate\b", t) for t in rows)
+    for title, boxes in rows.items():
+        if re.search(r"(?i)\bhigh school\b", title):
+            for label, a in boxes:  # a degree needs one; its name and town aren't in the profile
+                finished = schools and re.search(r"(?i)\bgraduated?\b|\bGED\b|\bdiploma\b", label)
+                _set_row(a, _option(a, "Yes") if finished else None, "rule: he holds a college degree")
+            continue
+        if re.search(r"(?i)\b(trade|technical|vocational|business school)\b", title):
+            here = []
+        elif re.search(r"(?i)(?<!under)(?<!under-)\bgraduate\b", title):
+            here = graduate[:1]
+        else:  # with a Graduate School section beside it, "College or University" is the Bachelor's
+            here = college[:1] if separate else schools[:1]
+        for label, a in boxes:
+            whole, a.source = a.label, ""
+            if here:
+                a.label = label
+                _fill_school_rows([[(0, a)]], here, grad_date)
+                a.label = whole
+            if not a.source:
+                _set_row(a, None, "")
+
+
+def _option(a: PlannedAnswer, want: str) -> Optional[str]:
+    """The choice that says just this, or the word itself in a box without choices."""
+    if not a.options:
+        return want
+    return next((o for o in a.options if re.sub(r"\W", "", o).lower() == want.lower()), None)
+
+
+_SCHOOL_LABEL_RE = re.compile(r"(?i)\s*(?:name of (?:the )?)?(university|school|college|institution)\b")
 
 
 def _school_rows(paths: Paths, run_id: str, groups: list[list[tuple[int, PlannedAnswer]]]) -> None:
@@ -1674,12 +1811,19 @@ def _school_rows(paths: Paths, run_id: str, groups: list[list[tuple[int, Planned
     University" (2026-12-25)."""
     if not groups:
         return
+    schools, grad_date = _profile_schools(paths, run_id)
+    if schools:
+        _fill_school_rows(groups, schools, grad_date)
+
+
+def _profile_schools(paths: Paths, run_id: str) -> tuple[list[Any], str]:
+    """The profile's schools and this run's graduation date; none when either can't be read."""
     try:
         profile = Profile.model_validate(load_yaml(paths.profile))
         run = RunOptions.model_validate(load_state(paths, run_id).options["run"])
     except Exception:
-        return
-    _fill_school_rows(groups, profile.education, run.grad_date)
+        return [], ""
+    return list(profile.education), run.grad_date
 
 
 def _fill_school_rows(groups: list[list[tuple[int, PlannedAnswer]]], schools: list[Any], grad_date: str) -> None:
@@ -1721,6 +1865,9 @@ def _fill_school_rows(groups: list[list[tuple[int, PlannedAnswer]]], schools: li
                     value = (option(a.options, rf"^\s*{re.escape(name)}\s*$", rf"^\s*{re.escape(place[1])}\s*$")
                              if a.options else place[1]) if name else None
                     skip = value is None  # a school abroad keeps what the page put there
+                elif re.match(r"\s*city\s*(and|,|/|&)\s*state\b", label):
+                    value = ", ".join(place) or None
+                    skip = value is None
                 elif re.match(r"\s*city\b", label):
                     value = place[0] if place else None
                     skip = value is None
@@ -1742,7 +1889,7 @@ def _fill_school_rows(groups: list[list[tuple[int, PlannedAnswer]]], schools: li
                     value, skip = month(ed.start), True
                 elif re.search(r"\b(end|graduation|completion)\s+date\b", label):
                     value, skip = month(end, short), True
-                elif re.search(r"\bcompleted\b|\bdid you graduate\b", label):
+                elif re.search(r"\bcompleted\b|\bdid you graduate\b|^\W*graduated?\W*$", label):
                     want = "yes" if done else "no"
                     value = next((o for o in a.options if o.strip().lower() == want), None) if a.options else want.title()
             else:
@@ -2247,6 +2394,14 @@ def _open_form(page: Any, adapter: Any, url: str, wait: float, poll: float, seen
             page.wait_for_load_state("networkidle", timeout=20000)
         except Exception:
             pass
+        if check_beside_form(page):
+            # Dover's forms hold Cloudflare's check above Submit, and it stays there once passed: helper waited for it
+            # to go away and filled nothing (Zingage, 2026-12-31)
+            form = adapter.find_form(page)
+            if form is not None:
+                _say("This form has Cloudflare's human check in it. helper fills the form first; the check and Submit "
+                     "are yours (rule 6).")
+                return form
         seen["captcha"] = _wait_out_captcha(page, wait, poll) or seen.get("captcha", False)
         form = adapter.find_form(page)
         if form is not None:

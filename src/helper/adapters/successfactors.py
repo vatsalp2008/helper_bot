@@ -851,7 +851,12 @@ _FIELDS_JS = r"""() => {
   // a single checkbox question, SAP's fd checkbox hidden behind its label (SPX's "Do you agree to these terms?",
   // 2026-12-26: never read, so Quick Apply showed "is required")
   const ticks = 'input[type=checkbox][name^="tor__f"]';
-  document.querySelectorAll(`[ui5-date-picker], input[placeholder="MM/DD/YYYY"], input[id$="_txtFld"], input[name^="VFLD"], ${plain}, ${ticks}, textarea, input[id$="_input"], [role=radiogroup]`).forEach(e => {
+  // the ordinary application page's own checkboxes: only a required one is a question (Acuity's "By submitting your
+  // application, you agree to this process.", 2026-12-31: never read, and SuccessFactors refused Apply). Optional ones
+  // stay as they are: BMW's veteran categories, Apex Tool Group's shifts
+  const agree = '.checkBoxField input[type=checkbox]';
+  const needed = e => { const b = fieldBox(e); return e.getAttribute('aria-required') === 'true' || !!(b && b.querySelector('.requiredField')); };
+  document.querySelectorAll(`[ui5-date-picker], input[placeholder="MM/DD/YYYY"], input[id$="_txtFld"], input[name^="VFLD"], ${plain}, ${ticks}, ${agree}, textarea, input[id$="_input"], [role=radiogroup]`).forEach(e => {
     if (e.getAttribute('role') === 'radiogroup') {
       // plain radio inputs in a <fieldset role=radiogroup> too (ENGIE's Quick Apply questions, 2026-12-27: "Are you
       // willing to work at the required location?" was never read, and Apply was refused as unanswered)
@@ -862,7 +867,7 @@ _FIELDS_JS = r"""() => {
       const options = radios.map(radioText);
       const checked = radios.find(r => r.getAttribute('aria-checked') === 'true' || r.checked === true);
       add(e, 'radio', {options, value: checked ? radioText(checked) : ''});
-    } else if (e.type === 'checkbox') add(e, 'checkbox', {value: e.checked ? 'Yes' : ''});
+    } else if (e.type === 'checkbox') { if (e.matches(ticks) || needed(e)) add(e, 'checkbox', {value: e.checked ? 'Yes' : ''}); }
     else if (e.hasAttribute('ui5-date-picker')) add(e, 'date', {value: e.getAttribute('value') || ''});
     else if (e.getAttribute('placeholder') === 'MM/DD/YYYY' && !e.getRootNode().host) add(e, 'date');
     else if (e.tagName === 'TEXTAREA') add(e, 'textarea');
@@ -882,11 +887,17 @@ _FIELDS_JS = r"""() => {
 # provide the 3 most recent employers" (2026-12-09), Westinghouse's "Previous Employment - List a minimum of 5 years
 # beginning with the most recent." (2026-12-09); the schools': "Formal Education", Armstrong's "Please provide your
 # formal education", Westinghouse's plain "Education"
+# Amtrak's "What is your professional experience?" (its job rows were left out without a word, found 2026-12-31)
 _WORK_SECTION_RE = re.compile(r"(?i)\b(employment history|(previous|prior|past) employment|work (experience|history)"
-                              r"|employers)\b")
+                              r"|professional experience|employers)\b")
 # Yazaki asks "What is your educational background?" (2026-12-23: both schools were "no row for it"), Ventura Foods
-# "What is your education background? (Starting with your highest level of education)" (2026-12-29: the same)
-_SCHOOL_SECTION_RE = re.compile(r"(?i)\bformal education\b|\beducation(?:al)? background\b|^\s*education\s*$")
+# "What is your education background? (Starting with your highest level of education)" (2026-12-29: the same). So did
+# Amtrak's "What is your educational history?", Wagner's "Education (optional)", Tractor Supply's "Please tell us about
+# your Education", CGNA's "Please list your education history" and Fiery's "Academic qualification" (from the saved pages
+# of all 18 runs that left the schools unfinished, 2026-12-31)
+_SCHOOL_SECTION_RE = re.compile(
+    r"(?i)(?<!continuing )\beducation(?:al)?\b(?=\W*(?:$|\(|(?:background|history|details?|information|qualifications?|"
+    r"records?|summary)\b))|\bacademic (?:qualifications?|background|history|details?|information|records?)\b")
 _SKIP_SECTIONS = ("My Documents", "Certifications/Licenses", "Language Skills")
 
 
@@ -1231,14 +1242,21 @@ def _upload(page: Any, label: str, path: Path) -> Optional[bool]:
         if not root.evaluate(_ATTACH_JS, label):
             return None
         before = root.locator("input[type=file]").count()
-        try:
-            root.locator("[data-sf-attach='1']").first.click(timeout=5000)
-        except Exception:
-            # the letter's click timed out right after the resume went up, and the letter stayed off (Wagner, Knights
-            # of Columbus, Gallo, Ingersoll Rand, 2026-12-28; a refill attached it): close what's over it, wait, once more
-            _close_popups(page)
-            page.wait_for_timeout(3000)
-            root.locator("[data-sf-attach='1']").first.click(timeout=15000)
+        for tries_left in (2, 1, 0):
+            try:
+                root.locator("[data-sf-attach='1']").first.click(timeout=5000 if tries_left else 15000)
+                break
+            except Exception:
+                if not tries_left:
+                    raise
+                # the letter's click timed out right after the resume went up, and the letter stayed off (Wagner, Knights
+                # of Columbus, Gallo, Ingersoll Rand, 2026-12-28; a refill attached it): close what's over it and wait.
+                # The form redraws as SuccessFactors reads the resume, which takes the mark off the button, so it's
+                # marked again: until 2026-12-31 the second click waited for a button that was gone (Fiery)
+                _close_popups(page)
+                page.wait_for_timeout(3000)
+                root.evaluate(_ATTACH_JS, label)
+                before = root.locator("input[type=file]").count()
         # the letter's dialog can take longer than the resume's to add its file box (Acuity, Churchill Downs, BMW,
         # 2026-12-21): waiting 1.2 seconds left the letter unattached, or set it on the resume's old box
         inputs = root.locator("input[type=file]")
@@ -1441,6 +1459,7 @@ def _fill_work(page: Any, ctx: FlowContext) -> list[Any]:
         _set_text(page, _field(row, r"^city\b"), _city(entry.location), results, "City")  # Westinghouse
         current = _field(row, r"current|present employer")
         _set_pick(page, current, _current_choice(page, current, entry.current), results, "Is this current position?")
+        _confirm_row(page, row, results)
         for f in row:  # dates, when the company asks for them
             when = None
             if f["kind"] == "date" and re.search(r"(?i)\b(start|from|begin)", f["label"]):
@@ -1452,6 +1471,12 @@ def _fill_work(page: Any, ctx: FlowContext) -> list[Any]:
                 ok = _type(page, f["key"], text, slow=True)
                 results.append(common.FieldResult(f"sf:{f['key']}", f["label"], ok, text, "" if ok else "not taken"))
     return results
+
+
+def _confirm_row(page: Any, row: list[dict[str, Any]], results: list[Any]) -> None:
+    """A row that ends with "I confirm that the details updated by me are accurate and true to the best of my knowledge"
+    (each job and school at Fiery, 2026-12-31): its one choice is Yes."""
+    _set_pick(page, _field(row, r"^i (?:hereby )?(?:confirm|certify|declare)\b"), "Yes", results, "Confirmation")
 
 
 def _level(degree: str, options: list[str]) -> Optional[str]:
@@ -1472,10 +1497,11 @@ def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
         # one school asked in the form's own questions, which the answers fill: NYPA's Job-Specific "School Name",
         # "School - Major"... (2026-12-26) has no rows, and both schools were reported as "couldn't finish"
         return results
-    if section is None and heads:
-        section = "Formal Education"
-    if section is None:  # no sections at all, so no school rows: McDonald's Quick Apply (2026-12-17) reported both
-        return results   # schools as "couldn't finish"
+    if section is None:
+        # no school rows on this form: McDonald's Quick Apply has no sections at all (2026-12-17), and Quality AI's,
+        # Franke's and Scotiabank's have none for schools. Both schools were reported as "couldn't finish", which
+        # kept helper from clicking Apply on a finished draft (2026-12-31)
+        return results
     for entry in ctx.schools:
         rows = _rows(_read(page).get("fields", []), section)
 
@@ -1557,6 +1583,7 @@ def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
             _set_text(page, major, entry.field_of_study, results, "Major", True)
         _set_pick(page, _field(row, r"^status"), "Completed" if finished else "In Progress", results, "Status")
         _set_pick(page, _field(row, r"^degree completed"), "Yes" if finished else "No", results, "Degree Completed")
+        _confirm_row(page, row, results)
         # Seagate's Current Student and "Did you graduate?" (Yes, No or Current Student), and the dates
         _set_pick(page, _field(row, r"^current student"), "No" if finished else "Yes", results, "Current Student")
         graduated = _field(row, r"^did you graduate")
@@ -1661,6 +1688,7 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
             return False
         refused = _refusal(page) if clicked else []
         if refused:
+            _dump(page, "refused")
             ctx.say("SuccessFactors refused Apply, so nothing was sent. The page shows: " + "; ".join(refused[:3]) + "."
                     " Apply is yours now (helper clicked it once).")
     else:

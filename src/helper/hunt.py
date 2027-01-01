@@ -115,7 +115,7 @@ def find_command(paths: Paths, cfg: Any, hours: float, limit: int, check: bool =
                     continue
                 f.eligibility["blockers"] = [f"not a fit for the search: {f.title}"]
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = find.save(paths.runs / f"find-{stamp}", found)
+    path = find.save(paths.runs / f"find-{stamp}", found, sources.near)
     conn = _open(paths, cfg)
     try:
         for f in found:

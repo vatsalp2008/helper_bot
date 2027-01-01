@@ -326,7 +326,7 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # (2026-11-30)
     # SuccessFactors' "Home telephone" and "Day time telephone" (Yazaki, 2026-12-26)
     ("phone", r"^(?!\s*(do|are|can|will|have|would)\b)(?!.*\bwork from home\b).*(\b(tele)?phone\b|(?<!t-)\bmobile\b"
-              r"|\bcell\b)", 0.9),
+              r"|\bcell(?: ?phone)?\b)", 0.9),  # "Cellphone:" as one word (Fiery, 2026-12-31)
     ("linkedin_url", r"\blinked ?in\b", 0.95),
     ("github_url", r"\bgit ?hub\b", 0.95),
     ("portfolio_url", r"\bportfolio\b|\bpersonal (web)?site\b|\bwebsite\b|\bweb ?site\b|\bblog\b", 0.88),
@@ -425,7 +425,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("work_authorization", r"\b(legally )?(authori[sz]ed|eligible|permitted) to (lawfully |legally )?work\b"
                            r"|\bwork authori[sz]ation\b|\bright to (live and )?work\b"
                            # "Are you legally eligible for employment in the United States?" (Siemens, 2026-12-20)
-                           r"|\blegally (eligible|authori[sz]ed) for employment\b", 0.95),
+                           r"|\blegally (eligible|authori[sz]ed) for employment\b"
+                           # "Are you eligible for employment in the U.S.?" (eGourmet's PrismHR form, 2026-12-31)
+                           r"|^\W*are you (currently )?(eligible|authori[sz]ed) for employment in the "
+                           r"(u\.?\s?s\.?(\s?a\.?)?|united states)\b", 0.95),
     ("us_citizen", r"\bcitizen\b|\bpermanent resident\b|\bgreen card\b|\bU\.?\s?S\.? persons?\b", 0.9),
     # "Please confirm the number of hours per week you can work and be present in the office..." (Snowflake,
     # 2026-11-19) asks for a number: the on-site rule's "Yes" went into a numbers-only box, which refused it
@@ -587,6 +590,11 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # link." (one choice, "Thank you") is an instruction, not this question
     ("military_service", r"^(?!.*\bveteran).*(\b(any|your)\s+military service\b|\bmilitary service (experience|history)\b"
                          r"|\bbranch of (the )?(military|armed forces)\b)", 0.95),
+    # which kind of job this posting is, never an earlier posting's answer: Cisco's "Are you applying for an
+    # Internship/Co-Op?" was remembered as No from a full-time role (2026-12-08), and Paycor's "Are you applying for:" as
+    # Internship (Fishbeck, 2026-12-31)
+    ("applying_for", r"^\W*are you applying for\W*$"
+                     r"|^\W*are you applying for (?:an? )?(?:intern(?:ship)?|co-?op|full[- ]?time)\b.{0,30}$", 0.95),
     # Vatsal, 2026-11-16: counted from the master list; and full-time from May 2027 on (graduating then)
     ("full_time_start", r"\b(able to|available to|can you|could you)\b.{0,30}\b(begin|start)\b.{0,40}\bfull[- ]time\b", 0.9),
     # "When will you be available to work as a full-time, permanent employee?" with seasons to pick (Roblox, 2026-12-17)
@@ -594,6 +602,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                          r"|\bwhen\b[^?]{0,60}\bfull[- ]time,? (?:permanent )?(?:employee|employment|position|role|hire)\b",
      0.9),
     ("start_date", r"\bstart date\b|\bwhen (can|could|would|will) you (be able to |be available to )?(start|begin)\b"
+                   # BambooHR's required "Date Available" came to Claude each time (Overwatch Imaging, 2026-12-31)
+                   r"|^\W*(?:date available|date of availability|available (?:start )?date)"
+                   r"(?: (?:for|to) (?:work|employment|start|begin(?: work)?))?\W*$"
                    r"|\bavailab\w* to (start|begin)\b"
                    # "Date you could start" (The Clearing House's Workday, 2026-12-23)
                    r"|\bdate (you|I) (can|could|would|will) (start|begin)\b"
@@ -611,7 +622,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
      0.9),
     # "Is required rate hourly or annually?" (Thorlabs, 2026-12-08): which unit his pay answer is in
     ("pay_period", r"\b(hourly|per hour)\b.{0,25}\bor\b.{0,25}\b(annual(ly)?|yearly|salary|per year)\b"
-                   r"|\b(annual(ly)?|yearly|per year)\b.{0,25}\bor\b.{0,25}\b(hourly|per hour)\b", 0.9),
+                   r"|\b(annual(ly)?|yearly|per year)\b.{0,25}\bor\b.{0,25}\b(hourly|per hour)\b"
+                   # Paycor's list beside the amount (Fishbeck, 2026-12-31)
+                   r"|\b(compensation|salary|pay|wage)\b.{0,20}\bfrequency\W*$", 0.9),
     # "Notice Period" (Thorlabs, 2026-12-08): what he owes a current employer; he has none
     ("notice_period", r"^\W*notice period\W*$|\bhow much notice\b|\bwhat is your notice period\b", 0.9),
     ("salary", r"\bsalary\b|\bcompensation\b|\bpay (expectation|range)s?\b|\bwages?\b|"
@@ -847,9 +860,13 @@ def _hispanic_choices_only(options: list[str]) -> bool:
 
 
 _ACKNOWLEDGE_ONLY_RE = re.compile(
-    r"(?i)\W*(?:yes,?\s+)?(?:I\s+)?(?:have read and\s+)?(?:agree|acknowledge|understand|accept|consent|confirm)d?"
+    # "I confirm that I have read, understand and agree to the above statement." (eGourmet's PrismHR form, 2026-12-31)
+    r"(?i)\W*(?:yes,?\s+)?(?:I\s+(?:confirm|certify|acknowledge)\s+that\s+)?(?:I\s+)?(?:have read(?:,|\s+and)\s+)?"
+    r"(?:agree|acknowledge|understand|accept|consent|confirm)d?"
     r"(?:\s*(?:/|,|and|&)\s*(?:I\s+)?(?:agree|acknowledge|understand|accept|consent|confirm)d?)*"
-    r"(?:\s+(?:to\s+)?(?:this|the)\s+(?:statement|above|policy|terms|acknowledg(?:e)?ment))?\W*")
+    # "I agree with the statements above" (Apex Tool Group's SuccessFactors box, found 2026-12-31)
+    r"(?:\s+(?:(?:to|with)\s+)?(?:this|these|the)\s+(?:above\s+)?(?:statements?|above|policy|terms|acknowledg(?:e)?ment)"
+    r"(?:\s+above)?)?\W*")
 
 
 def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
@@ -895,6 +912,8 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
         # an optional box that only says "I have read and understand this statement." is an acknowledgment too: helper
         # ticks those itself (Vatsal, 2026-11-28; KIPP DC's was left empty, 2026-12-23)
         return "terms_consent", 0.9
+    if q.required and q.type == "boolean" and not q.options and _ACKNOWLEDGE_ONLY_RE.fullmatch(text):
+        return "terms_consent", 0.9  # a required box whose whole label acknowledges, with no choices of its own
     if q.required and q.options and len(q.options) == 1 and q.type not in ("text", "textarea") and \
             _ACKNOWLEDGE_ONLY_RE.fullmatch(q.options[0]):
         # EXL's Oracle form (2026-12-17): four required statements (restricted work locations, background and I-9
@@ -959,10 +978,12 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             continue  # Careers@Trimble.com" (Trimble's AI consent) and "your work email address" (Atlanta Fed), 2026-12-01
         if key == "attestation" and not (q.type == "boolean" or q.options):
             continue  # "By typing my name below, I certify that..." is the signature box
-        if key in ("major", "major_fits") and not q.options and re.search(r"(?i)\b(why|describe|explain)\b", text):
+        if key in ("major", "major_fits") and not q.options and re.search(
+                r"(?i)\b(why|describe|explain)\b|\btell us about\b|\bcareer goals?\b", text):
             # "What is your major? Please describe why you feel it is applicable to our summer internship."
             # (NinjaHoldings, 2026-12-17) asks for a reason too: the bare "Computer Science" left it unanswered on a
-            # form that auto-submits, so Claude drafts it
+            # form that auto-submits, so Claude drafts it. So does "Tell us about your current education, including your
+            # major, areas of interest, and future career goals." (Overwatch Imaging, 2026-12-31)
             continue
         if key == "keep_for_other_roles" and re.search(r"(?i)\bsecurity (clearance|prescreen)", text):
             # "...are you willing to complete a Security Prescreen Questionnaire? Your No answer has no bearing on
@@ -1080,12 +1101,27 @@ class Pay:
         return (self.low + self.high) / 2 * {"hour": 2080, "week": 52, "month": 12, "year": 1}[self.period]
 
 
-# "$75,000.00 to $90,000.00 annually" read as $75,000 alone: the cents stopped the range (Northmarq, 2026-12-07)
-_MONEY = r"\$\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*([kK])?"
-_PAY_RE = re.compile(_MONEY + r"(?:\s*(?:-|\u2013|\u2014|to|and)\s*" + _MONEY + r")?")
+# "$75,000.00 to $90,000.00 annually" read as $75,000 alone: the cents stopped the range (Northmarq, 2026-12-07).
+# Millions and billions are no one's pay: T-Mobile's "$100M incremental revenue every year" and "$6B in annual
+# compensation" read as $100 and $6 an hour (2026-12-31)
+_MONEY = (r"\$\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?(?!\d|[.,]\d))(?![MBTmbt]\b|MM\b|\s?(?i:[mb]n|[mbt]r?illion)\b)"
+          r"\s*([kK])?")
+# a unit can stand between the two amounts: "$27/hour to $50/hour" (T-Mobile) and "$80,625.00 USD - $134,375.00 USD"
+# (Manulife) read as the low end alone, and five forms got it as his salary answer (2026-12-31)
+_PAY_UNIT = (r"(?i:\s*(?:USD|(?:/|per\b|an?\b)\s*(?:hour|hr|week|wk|month|mo|year|yr|annum)|hourly|weekly|monthly|yearly|"
+             r"annually)\b\.?)")
+_TO = r"\s*(?:-{1,2}|\u2013|\u2014|(?i:to)\b"
+_PAY_RE = re.compile(_MONEY + r"(?:(?:" + _TO + r"|(?i:and)\b)|" + _PAY_UNIT + "{1,2}" + _TO + r"))\s*"
+                     r"(?i:(?:USD|max(?:imum|\.)?)\s*)?" + _MONEY + r")?")  # "$29.00- USD $34.00" (Zebra)
 # Rippling writes the range without a dollar sign: "20 - 20 USD per hour" (GreenLancer, 2026-12-17)
 _BARE_MONEY = r"(?<![\d.,$])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*([kK])?"
 _PAY_USD_RE = re.compile(_BARE_MONEY + r"\s*(?:-|\u2013|\u2014|to)\s*" + _BARE_MONEY + r"\s*USD\b")
+
+
+# What a posting can pay for each period. Under it is a perk ("$132/month commuter benefit") or a company's revenue
+# ("$1.2 billion in annual revenues" gave Apex Tool Group a desired salary of 2000, 2026-12-28); over it is a budget
+# ("Manage $400,000+ monthly procurement budget", Atoms)
+_PLAUSIBLE = {"hour": (7.25, 500), "week": (250, 15_000), "month": (1_000, 50_000), "year": (10_000, 1_000_000)}
 
 
 def _pay_period(context: str, low: float) -> Optional[str]:
@@ -1108,7 +1144,7 @@ def _own_line(text: str, start: int, end: int) -> str:
 
 
 def _attached(text: str, start: int, end: int) -> str:
-    """What an amount is for: its own sentence up to the amount, and the words after it up to a "+", ";" or "plus".
+    """What an amount is for: its own sentence, up to a "+", ";" or "plus" after the amount.
     "Pay Rate: $55.00 per hour + relocation stipend and transportation stipend" is pay, and the stipends after the "+"
     are other amounts (iCapital, 2026-12-07); "Tuition reimbursement up to $5,250/year" and "a $5,000 sign-on bonus"
     are benefits."""
@@ -1117,17 +1153,33 @@ def _attached(text: str, start: int, end: int) -> str:
     if at < 0:
         return line
     before = re.split(r"(?<=[.!?])\s+", line[:at])[-1]
-    after = re.split(r"\+|;|\bplus\b", line[at + end - start:], maxsplit=1)[0]
+    # its sentence ends there too: "$35/hour to $55/hour. U.S. interns currently receive a $500-per-week housing/
+    # relocation stipend" is pay (Astera Labs, 2026-12-31)
+    after = re.split(r"\+|;|\bplus\b|(?<=[.!?])\s", line[at + end - start:], maxsplit=1)[0]
     return before + line[at:at + end - start] + after
 
 
 def _pay_level(line: str) -> Optional[str]:
     """The degree level a pay line is for: "Undergraduate: $23.15-$29.18" / "Graduate: $39.07 - $40.22"."""
+    if re.search(r"(?i)\bearned an? bachelor", line):  # his: "for individuals who have earned a bachelor's degree"
+        return "graduate"
     if re.search(r"(?i)\bunder\s*-?\s*grad\w*|\bbachelor", line):
         return "undergraduate"
     if re.search(r"(?i)\bgrad(uate)?\b|\bmaster|\bph\.?\s?d\b|\bdoctor|\bmba\b", line):
         return "graduate"
     return None
+
+
+def _amount_level(text: str, start: int, end: int) -> Optional[str]:
+    """The degree level one amount is for, by the words beside it: Skydio's "$47/hr for Undergrad, $53/hr for Masters,
+    and $70/hr for PhD students" is one line, and its first rate became the answer (2026-12-31). The words follow the
+    amount after "for" or "(", or come before it ("Undergraduate Interns: $23.41/hr; Graduate Interns: $28.32/hr")."""
+    line = _own_line(text, start, end)
+    at = line.find(text[start:end].lower())
+    if at < 0:
+        return _pay_level(line)
+    after = re.match(r"(?:\s*(?:per|an?|/)?\s*\w+)?\s*(?:for\b|\()([^$]*)", line[at + end - start:])
+    return _pay_level(after.group(1) if after else line[:at].rsplit("$", 1)[-1]) or _pay_level(line)
 
 
 def posted_pay(text: str, level: Optional[str] = None) -> Optional[Pay]:
@@ -1154,7 +1206,7 @@ def posted_pay(text: str, level: Optional[str] = None) -> Optional[Pay]:
         # the amount's own line says the period first: Voya's "$75,000-$90,000 USD" followed a sentence about
         # prorating "hours", which read as an hourly rate and dropped it (2026-11-30)
         period = _pay_period(_own_line(text, m.start(), m.end()), low) or _pay_period(around, low)
-        if period is None and re.search(r"\b(hiring|pay|salary|wage|compensation)\s+(range|statement|rate)\b", around):
+        if period is None and re.search(r"\b(hiring|pay(?: or shift)?|salary|wage|compensation)\s+(range|statement|rate)\b", around):
             # "Hiring Range\n$16.00 - $18.00" names no period: cents under $200 are an hourly rate (Arkansas Blue
             # Cross, 2026-12-02); so is Greenhouse's "Compensation Statement\n\n$23—$23 USD" (Sharp Electronics,
             # 2026-12-29: its salary dropdown was about to get the $70,000 fallback)
@@ -1164,13 +1216,11 @@ def posted_pay(text: str, level: Optional[str] = None) -> Optional[Pay]:
         if period == "year" and high < 200:
             # "the annual base salary range for this role is $25.00 - $34.00" is an hourly rate (Insulet, 2026-12-02)
             period = "hour"
-        # too small to be anyone's pay for that period: a perk ("$132/month commuter benefit")
-        if period == "hour" and low >= 500 or period == "year" and low < 10000 or period == "month" and low < 1000 \
-                or period == "week" and low < 250:
+        if not _PLAUSIBLE[period][0] <= low < _PLAUSIBLE[period][1]:
             continue
         if level is None:
             return Pay(low, high, period)
-        found.append((Pay(low, high, period), _pay_level(_own_line(text, m.start(), m.end()))))
+        found.append((Pay(low, high, period), _amount_level(text, m.start(), m.end())))
     return next((p for p, lv in found if lv == level), found[0][0] if found else None)
 
 
@@ -2006,6 +2056,19 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         if bucket:
             return Value(bucket, f"master list: {n} {what}")
         return Value(str(n), f"master list: {n} {what}", candidates=(str(n), f"{n}+", "4+" if n >= 4 else str(n)))
+    if key == "applying_for":
+        why = "rule: this posting's own job type"
+        words = {"internship": r"(?i)\bintern(ship|s)?\b", "co_op": r"(?i)\bco-?op\b",
+                 "full_time": r"(?i)\bfull[- ]?time\b"}
+        if not q.options or _yes_no(q.options):
+            asked = {kind for kind, word in words.items() if re.search(word, q.label)}
+            if "internship" in asked or "co_op" in asked:  # one early-career program, whichever the form calls it
+                asked |= {"internship", "co_op"}
+            if ctx.employment in words and asked and not asked >= set(words):
+                return Value("Yes" if ctx.employment in asked else "No", why)
+            return Value(None, why, note="Claude picks the answer for this posting's job type")
+        picks = [o for o in q.options if ctx.employment in words and re.search(words[ctx.employment], o)]
+        return Value(picks[0], why) if len(picks) == 1 else Value(None, why, note="no single choice for this job type")
     if key == "full_time_season":
         # seasons to pick ("Fall 2026, Winter 2026, Spring 2027, ..."): the one holding the month after this run's
         # graduation. Roblox's got "Summer 2027", remembered from the May 2027 early-career runs, on an internship run
@@ -2270,12 +2333,46 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
         value = value_for(key, q, ctx)
         planned = _decide(q, value, label_conf, cfg, key)
         answers.append(PlannedAnswer(**base, **planned))
+    _autofill_uploads(answers)
     _generic_uploads(answers, questions, ctx)
     _split_street(answers, ctx)
     _lone_address(answers, ctx)
     _address_hint(answers, ctx)
     _apply_remembered(answers, ctx)
+    _explain_yes(answers)
     return AnswerPlan(answers=answers)
+
+
+# "If "Yes", please elaborate." under a question: no rule fills it, so it's planned blank
+FOLLOW_UP_RE = re.compile(r"(?i)^\W*if\W+(?:yes|so)\b")
+
+
+def is_blank_follow_up(a: PlannedAnswer) -> bool:
+    return a.kind == "skip" and a.value is None and not a.options and bool(FOLLOW_UP_RE.match(a.label or ""))
+
+
+def _explain_yes(answers: list[PlannedAnswer]) -> None:
+    """The blank "If yes" box under a Yes helper filled itself goes to Claude. Dalio Family Office's recruiting question
+    got its Yes from an earlier posting's answer, so nothing was open and the Yes would have gone out unexplained
+    (2026-12-31)."""
+    for above, box in zip(answers, answers[1:]):
+        if above.kind == "auto" and re.match(r"(?i)\W*yes\b", above.value or "") and is_blank_follow_up(box):
+            box.kind, box.note = "free_text", "the question above is answered Yes: explain it"
+
+
+_AUTOFILL_UPLOAD = re.compile(r"(?i)^\W*(auto-?\s?fill|pre-?\s?fill)\b.{0,60}\b(resume|cv|upload)\b")
+
+
+def _autofill_uploads(answers: list[PlannedAnswer]) -> None:
+    """An optional "Autofill from resume" box beside the form's own Resume box stays empty: helper fills the form itself,
+    and the site's reading of the resume could replace what helper typed (Dover's form, 2026-12-31)."""
+    boxes = [a for a in answers if a.type == "file" and a.key == "resume"]
+    autofill = [a for a in boxes if not a.required and _AUTOFILL_UPLOAD.search(a.label or "")]
+    if len(autofill) == len(boxes):
+        return  # the only box that takes the resume
+    for a in autofill:
+        a.key, a.kind, a.confidence, a.source = None, "skip", 0.0, ""
+        a.note = "the form's own autofill: helper fills the form itself"
 
 
 _GENERIC_UPLOAD = re.compile(r"(?i)^\W*(file|upload( a)?( file)?|attach(ment)?( a)?( file)?|choose (a )?file|browse)\W*$"
@@ -2312,7 +2409,9 @@ def _generic_uploads(answers: list[PlannedAnswer], questions: list[FormQuestion]
 
 
 CHOICE_TYPES = ("select", "radio", "multi_select", "yesno", "boolean", "prompt")
-NEVER_REMEMBERED = ("gpa", "resume", "cover_letter", "transcript", "file")
+NEVER_REMEMBERED = ("gpa", "resume", "cover_letter", "transcript", "file",
+                    # the posting's job type decides these: "90 days" of notice was a full-time role's answer (Fiery)
+                    "applying_for", "notice_period")
 
 
 def _apply_remembered(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:

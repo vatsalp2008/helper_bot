@@ -98,3 +98,11 @@ def test_yc_and_wellfound_postings_have_one_link_each() -> None:  # Vatsal, 2026
     assert detect_ats("https://www.ycombinator.com/companies/quillo") == "yc"
     assert clean_url("https://www.ycombinator.com/companies/quillo?tab=jobs") == \
         "https://www.ycombinator.com/companies/quillo?tab=jobs"
+
+
+def test_a_dover_job_is_named_by_its_id_under_every_link() -> None:  # Avary.ai, Zingage, 2026-12-31
+    from helper.ats import job_id_from_url
+
+    job = "11111111-2222-3333-4444-555555555555"
+    for url in (f"https://app.dover.io/apply/job/{job}/", f"https://app.dover.com/apply/Acme%20Voice/{job}?rs=42706078"):
+        assert (detect_ats(url), job_id_from_url(url)) == ("dover", job), url

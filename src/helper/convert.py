@@ -171,7 +171,7 @@ KNOWN_RULES: dict[str, list[KnownRule]] = {
                 id="experimentiq_simulated",
                 source="spec 7.4",
                 description="The 10M+ events are simulated, so say so.",
-                require=[RequireRule(when=r"(?i)\b10\s?M\+?|\b10,000,000\b|\bten million\b", must=r"(?i)\bsimulat")],
+                require=[RequireRule(when=r"(?i)\b10\s?M\b|\b10,000,000\b|\bten million\b", must=r"(?i)\bsimulat")],
             ),
             note_hint=None,
         ),

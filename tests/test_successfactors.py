@@ -420,6 +420,9 @@ def test_armstrong_s_sections_get_their_rows_added(page: Any, tmp_path: Path) ->
     assert (f["sch1level"], f["sch1school"], f["sch1other"]) == ("Bachelors", "Others", "Mock Institute of Technology")
     assert "no row for it" not in [r.detail for r in result.results]
     assert sf._row_section("Please provide your formal education") and sf._row_section("Work History")
+    assert sf._row_section("What is your professional experience?")  # Amtrak, found in its saved page 2026-12-31
+    assert not any(sf._row_section(s) for s in ("Functional Experience", "Management Experience",
+                                                "Do you have any professional/work references?"))
     assert not any(sf._row_section(s) for s in ("Please indicate your current career interest", "Certifications/Licenses",
                                                 "Please provide your geographic mobility", "Job-Specific Information"))
 
@@ -437,6 +440,36 @@ def test_teradyne_s_present_employer_and_country_in_job_rows(page: Any, tmp_path
     f = _recorded(page)["form"]
     assert (f["job0co"], f["job0cur"], f["job0loc"]) == ("Example Corp", "Prior", "United States")
     assert (f["job1co"], f["job1cur"], f["job1loc"]) == ("Mock Labs", "Prior", "India")
+
+
+def test_fiery_s_academic_qualification_rows_and_their_confirmations(page: Any, tmp_path: Path) -> None:
+    # Fiery (2026-12-31): "Academic qualification" wasn't known, so both schools were "no row for it", and each row's
+    # required "I confirm that the details updated by me are accurate..." was left for him
+    pdf = _files(tmp_path)
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); localStorage.setItem('fiery', '1'); }")
+    said: list[str] = []
+    page.goto(POSTING)
+    result = sf.run_flow(page, flow(said, pdf, has_account=True))
+    f = _recorded(page)["form"]
+    assert (f["job0co"], f["job0sure"], f["job0cur"], f["job1co"], f["job1sure"]) == ("Example Corp", "Yes", "No",
+                                                                                      "Mock Labs", "Yes")
+    assert (f["sch0school"], f["sch0level"], f["sch0sure"]) == ("Example University", "Master's Degree", "Yes")
+    assert (f["sch1school"], f["sch1level"], f["sch1sure"]) == ("Mock Institute of Technology", "Bachelor's Degree", "Yes")
+    assert "no row for it" not in [r.detail for r in result.results]
+
+
+def test_a_form_without_a_school_section_leaves_no_school_unfinished(page: Any) -> None:
+    # Quality AI (2026-12-30): its sections are My Documents, Profile Information and Job-Specific Information, and both
+    # schools were reported as "couldn't finish", so helper left a finished draft at Apply
+    from types import SimpleNamespace
+
+    page.set_content("""<html><body><div id="d_topBar">My Documents</div><div id="p_topBar">Profile Information</div>
+      <label for="1:_txtFld">* City</label><input id="1:_txtFld" value="Seattle">
+      <div id="q_topBar">Job-Specific Information</div></body></html>""")
+    school = SimpleNamespace(school="Example University", degree="Master of Science", field_of_study="Computer Science",
+                             start=None, end=None, location="Seattle, WA")
+    assert sf._fill_schools(page, SimpleNamespace(schools=[school])) == []
 
 
 def test_westinghouse_s_previous_employment_and_education_rows(page: Any, tmp_path: Path) -> None:
@@ -719,6 +752,23 @@ def test_the_letter_is_attached_once_a_layer_over_it_clears(page: Any, tmp_path:
                    document.body.appendChild(i);">+</span></div></div>
       <div id="layer" style="position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:9"></div>
       <script>setTimeout(() => document.getElementById('layer').remove(), 6000)</script>""")
+    assert sf._upload(page, "Cover Letter", letter) is True
+
+
+def test_the_letter_is_attached_after_the_form_redraws_its_button(page: Any, tmp_path: Path) -> None:  # Fiery, 2026-12-31
+    """The form redraws while SuccessFactors reads the resume, so the button helper marked for its click is gone, and the
+    second click waited for it in vain. It's found again before every try."""
+    pdf = _files(tmp_path)
+    letter = pdf.with_name(pdf.name.replace("_Resume", "_CoverLetter"))
+    page.set_content("""<div id="area"><div><span id="72:_ariaAttachLabel">Attach a Cover Letter</span>
+        <div id="72:_attachLabel"><span id="clname">Attach a Cover Letter</span></div>
+        <div class="attachActions"><span role="button" id="72:_attachIcon"
+          onclick="const i = document.createElement('input'); i.type = 'file';
+                   i.onchange = () => { document.getElementById('clname').textContent = i.files[0].name; };
+                   document.body.appendChild(i);">+</span></div></div></div>
+      <div id="layer" style="position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:9"></div>
+      <script>const drawn = document.getElementById('area').innerHTML;
+        setTimeout(() => { document.getElementById('area').innerHTML = drawn; document.getElementById('layer').remove(); }, 6000)</script>""")
     assert sf._upload(page, "Cover Letter", letter) is True
 
 
@@ -1134,6 +1184,35 @@ def test_a_terms_checkbox_hidden_behind_its_label_is_read_and_ticked(page: Any, 
     assert results[0].ok and page.locator("#tor__fCandidateAcknowledgement").is_checked()
 
 
+def test_required_checkboxes_on_the_ordinary_form_are_read_and_ticked(page: Any, tmp_path: Path) -> None:
+    # Acuity (2026-12-31): two required statements at the bottom of its application page, drawn unlike Quick Apply's,
+    # were never read, so helper said nothing was missing and SuccessFactors refused Apply. BMW's veteran categories
+    # and Apex Tool Group's shifts are optional boxes in the same markup: they aren't questions and stay as they are
+    def box(n: int, name: str, text: str, required: bool) -> str:
+        star = "<span class='requiredField' aria-hidden='true'>*</span>&nbsp;" if required else ""
+        return (f"<div class='RCMFormField rcmFormElement checkBoxField'><label id='{n}3:' for='' class='rcmFormFieldLabel'>"
+                f"{star}{text}</label><div class='fieldComponentInput'><input type='CHECKBOX' name='{name}' id='{n}0:'"
+                f"{' aria-required=true' if required else ''}><label id='{n}1:' for='{n}0:'>{star}{text}</label></div></div>")
+
+    page.goto(SF_HOME)
+    page.set_content(
+        box(1, "custHiringProcess", "The hiring process may consist of phone interview(s), virtual and/or in-person "
+            "interview(s), drug screen, background check, reference checks and potential employment assessment. By "
+            "submitting your application, you agree to this process.", True)
+        + box(2, "custHiringDeclaration", "I certify that all information I have provided to Mockco or its affiliates in "
+              "support of my application for employment is true and accurate.", True)
+        + box(3, "applicantConfirmation", "I agree with the statements above", True)
+        + box(4, "cust_disabledVeteran", "Disabled Veteran", False) + box(5, "cust2ndShift", "2nd shift", False))
+    questions, fields, _ = sf._questions(page)
+    assert [(q.type, q.required) for q in questions] == [("boolean", True)] * 3
+    said: list[str] = []
+    ctx = flow(said, _files(tmp_path))
+    answers = ctx.plan(questions)
+    assert [(a.kind, a.value) for a in answers] == [("auto", "Yes")] * 3
+    assert all(r.ok for r in sf._fill(page, answers, fields, ctx))
+    assert [b.is_checked() for b in page.locator("input[type=checkbox]").all()] == [True, True, True, False, False]
+
+
 def test_an_account_made_with_the_long_password_signs_in_with_it_in_the_same_run(page: Any) -> None:
     # 2026-12-26: the account step typed the long password (its rules asked for 13+), and a sign-in that follows in
     # the same window would have typed the usual one
@@ -1263,9 +1342,14 @@ def test_school_sections_by_their_titles() -> None:
     # Yazaki (2026-12-23): "What is your educational background?" had no rows and both schools were "no row for it"
     for title in ("Formal Education", "Education", "What is your educational background?",
                   "Please provide your formal education",
-                  "What is your education background? (Starting with your highest level of education)"):  # Ventura
-        assert sf._SCHOOL_SECTION_RE.search(title)
-    assert not sf._SCHOOL_SECTION_RE.search("What professional development courses have you taken?")
+                  "What is your education background? (Starting with your highest level of education)",  # Ventura
+                  # from the saved pages, 2026-12-31: Amtrak, Wagner, Fiery and two others
+                  "What is your educational history?", "Education (optional)", "Academic qualification",
+                  "Please tell us about your Education", "Please list your education history"):
+        assert sf._SCHOOL_SECTION_RE.search(title), title
+    for title in ("What professional development courses have you taken?", "High School/GED", "Continuing Education",
+                  "Technical Degree/Certification", "Other Qualifications/Certificates", "Job-Specific Information"):
+        assert not sf._SCHOOL_SECTION_RE.search(title), title
 
 
 def test_a_question_whose_key_changed_while_claude_answered_is_found_by_its_label(page: Any) -> None:

@@ -434,6 +434,9 @@ _PHD_ONLY_RE = re.compile(
     # (NBME, 2026-12-23: read as "graduate students are considered")
     r"|\b(?:years?|semesters?)\s+of\s+(?:your|a|their)\s+(?:Ph\.?D|doctoral)\.?\s+(?:program|studies)\b"
     # "We are looking for PhD level students majoring Computer Science, Data Science..." (AstraZeneca, 2026-12-10)
+    # "Current enrollment in an Engineering ..., Computer Science, or related degree-seeking program at the Doctorate
+    # level" (Intuitive's Reinforcement Learning Engineer Intern, 2026-12-31: read as open to him)
+    r"|\bat the (?:doctora(?:l|te)|Ph\.?D\.?)[- ]level\b"
 )
 # "must not have an advanced degree in field relevant to the role/project" (Allen Institute's ASPIRE year, 2026-12-26):
 # his MS in Computer Science, finished before such a program starts, rules him out

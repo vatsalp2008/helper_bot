@@ -20,6 +20,7 @@ import html
 import json
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
@@ -57,7 +58,19 @@ FIELD = re.compile(r"(?i)software|developer|programmer|\bdata\b|analytics|machin
                    # "Summer Internship - Business Intelligence" (Lifeway, 2026-11-23) was dropped by the title
                    r"business intelligence|\bBI\b|"
                    # "Engineering Intern, Architecture Platform" / "..., Security Platforms" (Illumio, 2026-11-23)
-                   r"engineering intern\W.{0,40}\bplatforms?\b")
+                   r"engineering intern\W.{0,40}\bplatforms?\b|"
+                   # dropped by the title until 2026-12-31: "Engineering Applications Development Co-op" (Kinetic
+                   # Vision), "Digital Technology Intern" (United, Oshkosh), "Technology Solutions Intern" (Brown &
+                   # Brown), "Systems Analyst Intern" (HCSC), "Knowledge Engineer Intern" (AI agents over documents,
+                   # Dalio) and "Summer Intern, Innovation" (DC Water's AI and Python internship)
+                   r"\bapp(?:lication)?s? development\b|digital technology|technology solutions|systems? analyst|"
+                   r"knowledge engineer|\binnovation\b|"
+                   # left out by their titles on 2026-12-31: "Predictive Modeler Intern" (Auto-Owners), "Marketing
+                   # Operations & Digital Transformation" (Haemonetics) and "Technology Sourcing & Vendor Management
+                   # Intern" (Elevance: supply chain work, which he wants; not a recruiter's talent sourcing)
+                   r"predictive model|digital transformation|information systems|procurement|(?<!talent )sourcing\b|"
+                   # AI by its other names ("Reinforcement Learning Engineer Intern", Intuitive, 2026-12-31)
+                   r"(?:deep|reinforcement) learning|\bgen ?ai\b|generative|\bllms?\b")
 NOT_FIELD = re.compile(r"(?i)mechanical|electrical|civil|chemical|environmental|technician|propulsion|"
                        # manufacturing engineers, not Veolia's "Manufacturing Software Engineer Intern" (2026-11-24)
                        r"manufactur(?!ing (?:software|data|analytics|it)\b)|"
@@ -70,12 +83,16 @@ NOT_FIELD = re.compile(r"(?i)mechanical|electrical|civil|chemical|environmental|
                        r"water resources|plant engineer|business development|clinical|photonics|laser|electro-optic|"
                        r"displays engineer|watchlist|technical support|help ?desk|customer success|"
                        # research roles: Vatsal doesn't apply to them (2026-11-17, TRI's "Machine Learning Research")
-                       r"\bresearch(er|ers)?\b")
+                       # not the department in "Quality Data Analytics Intern, Research and Development" (Keurig Dr
+                       # Pepper, 2026-12-31); a posting that calls itself research is still blocked by eligibility
+                       r"\bresearch(er|ers)?\b(?!\s*(?:and|&)\s*development\b)")
 # "(?<!product )manager": an associate product manager or product manager intern is early career (2026-11-23)
+# "manager(?! intern)": so is NVIDIA's "Developer Relations Manager Intern" (2026-12-31)
 # "(?<!rising )senior": "SWE Intern, Autonomy - Rising Senior" is an internship, not a senior role; postings for rising
-# seniors are applied to anyway (Vatsal, 2026-11-25; Cobot, 2026-12-16)
-SENIOR = re.compile(r"(?i)\b((?<!rising )senior|sr\.?|staff|principal|lead|(?<!product )manager|director|head of|vp|architect|ii|iii|iv|"
-                    r"phd|ph\.d|postdoc|post[- ]doc|high school|mba|bachelors?|undergrad(uate)?|secret|clearance|"
+# seniors are applied to anyway (Vatsal, 2026-11-25; Cobot, 2026-12-16). So are the ones that say "Undergraduate" or
+# "Bachelor's", which this rule hid until 2026-12-31
+SENIOR = re.compile(r"(?i)\b((?<!rising )senior|sr\.?|staff|principal|lead|(?<!product )manager(?!\s+(?:intern(?:ship)?s?|co-?op)\b)|director|head of|vp|architect|ii|iii|iv|"
+                    r"phd|ph\.d|postdoc|post[- ]doc|high school|mba|secret|clearance|"
                     r"ts/sci|polygraph)\b")
 _STATES = ("AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|"
            "OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC")
@@ -112,10 +129,19 @@ NOT_US = re.compile(r"(?i)\b(canada|toronto|vancouver|montreal|ottawa|united kin
                     r"south africa|cape town|johannesburg|nigeria|lagos|kenya|nairobi|pakistan|karachi|lahore|"
                     r"bangladesh|dhaka|sri lanka|colombo|nepal|indonesia|jakarta|thailand|bangkok|hong kong|"
                     r"new zealand|argentina|chile|colombia|medellin|peru|uruguay|montevideo|saudi arabia|riyadh|"
-                    r"qatar|doha|kazakhstan|almaty)\b")
+                    r"qatar|doha|kazakhstan|almaty|"
+                    # places that follow a state-like code in Workday's links: DE-Frankfurt, IL-Haifa, IN-Kochi
+                    # (2026-12-31). Names a U.S. town shares (Stuttgart, Hamburg, Waterloo) stay out
+                    r"frankfurt|d(?:ü|ue?)sseldorf|darmstadt|walldorf|nuremberg|haifa|yokneam|jerusalem|herzliya|"
+                    r"ra'?anana|petah|calgary|edmonton|mississauga|quebec|winnipeg|ahmedabad|kochi|coimbatore|"
+                    r"trivandrum|thiruvananthapuram|jaipur|indore|chandigarh)\b")
 # a Workday link names its location first: /job/GB---Edinburgh/..., /job/CA-ON---Toronto/..., /job/IND-Hyderabad/...
-NOT_US_PATH = re.compile(r"(?i)/job/(GB|UK|IN|IND|CN|CHN|DE|FR|IE|PL|SG|JP|IL|NL|MX|BR|AU|CA|CR|PH|MY|RO|HU|CZ|ES|IT|"
-                         r"KR|TW|VN|CH|SE|DK|AE|ARG|COL|CHL)[-_]")
+# IL, IN, CA and DE are states too, so after those only the place itself tells (a Canadian province here, a city in
+# NOT_US): HCSC's /job/IL---Chicago/... read as Israel, and every Illinois, Indiana, California and Delaware posting at
+# such a site was dropped unseen (2026-12-31). A place has to follow the code: /job/IT-Analyst-Intern_R1 is no Italy
+NOT_US_PATH = re.compile(r"(?i)/job/(?:(?:GB|UK|IND|CN|CHN|FR|IE|PL|SG|JP|NL|MX|BR|AU|CR|PH|MY|RO|HU|CZ|ES|IT|"
+                         r"KR|TW|VN|CH|SE|DK|AE|ARG|COL|CHL)[-_]"
+                         r"|CA[-_]+(?:ON|BC|QC|AB|MB|SK|NS|NB|NL|PE)(?![a-z]))[^/]*/")
 # Gender tags that German, Austrian, Swiss and French postings put in titles: "(m/f/d)", "(m/w/d)", "(H/F)"
 NOT_US_TITLE = re.compile(r"(?i)\((?:[mwfdhx]\s*/\s*){1,3}[mwfdhx]\)|\(all genders\)")
 # Errors that say nothing about the posting: it stays unchecked (not skipped) and the next search finds it again
@@ -124,12 +150,14 @@ NOT_US_TITLE = re.compile(r"(?i)\((?:[mwfdhx]\s*/\s*){1,3}[mwfdhx]\)|\(all gende
 TRANSIENT = re.compile(r"(?i)couldn't reach|connection|ssl|timed? ?out|timeout|temporar|try again|too many requests"
                        r"|\b429\b|\b50[0-4]\b|net::ERR_(?:INTERNET_DISCONNECTED|NETWORK_\w+|NAME_NOT_RESOLVED"
                        r"|ADDRESS_UNREACHABLE|PROXY_\w+)")
+NEAR_FILE = "left_out_by_title.json"  # beside candidates.json: Sources.near
 REUSED_AFTER_DAYS = 180  # a Greenhouse posting first published this long ago and refreshed today was reused (Octaura)
 WORKDAY_TERMS = ("intern", "new grad", "early career", "entry level", "university")  # ~5 searches a company site
 SMARTRECRUITERS_TERMS = ("intern", "graduate", "entry", "associate")
 YOU_APPLY = {"smartrecruiters", "taleo", "ukg", "ibm",  # helper never fills these (rule 8): `helper assist`
              "adp",  # ADP's page form is its talent community sign-up, not the application (2026-12-20)
              "clearcompany",  # its three-page wizard's questions aren't read yet (2026-12-26)
+             "dayforce",  # an account before the form, at every company (2026-12-31)
              "lever",  # Lever's bot check rejects submits from helper's window (TRI, Quest; Vatsal, 2026-11-17)
              "yc", "wellfound"}  # never signed in to or filled (Vatsal, 2026-12-29): resume, founder note, assist
 # The public job feeds the scanners read, by company slug (YC companies' boards are found through them too)
@@ -152,7 +180,7 @@ class Found:
     eligibility: dict[str, Any] = field(default_factory=dict)
     error: str = ""  # why it couldn't be read this time (a network hiccup): left unchecked, so it comes back
     # the source itself says it's early career: YC's "Any (new grads ok)" or an internship, under a plain "Software
-    # Engineer" title with no early-career word (2026-12-29)
+    # Engineer" title with no early-career word (2026-12-29), or a new-grad list (read_list)
     early: bool = False
 
 
@@ -166,6 +194,8 @@ class Sources:
     lists: list[str] = field(default_factory=list)
     remembered: int = 0  # feeds read only because an earlier search learned them from a list
     yc: str = ""  # what the YC part read (find_yc.YcPart.counts), when it ran
+    unanswered: int = 0  # sites that didn't answer, even on a second try (Http.unanswered)
+    near: list[dict[str, str]] = field(default_factory=list)  # early-career postings only a title rule left out
 
     def add_link(self, url: str) -> None:
         """Learn a company's feed from one of its posting links."""
@@ -189,7 +219,8 @@ class Sources:
         text = (f"{len(self.greenhouse)} Greenhouse boards, {len(self.lever)} Lever, {len(self.ashby)} Ashby, "
                 f"{len(self.workday)} Workday sites, {len(self.smartrecruiters)} SmartRecruiters, {len(self.lists)} lists")
         text += f"; {self.remembered} of the sites remembered from earlier lists" if self.remembered else ""
-        return text + (f"; {self.yc}" if self.yc else "")
+        text += f"; {self.yc}" if self.yc else ""
+        return text + (f"; {self.unanswered} site(s) didn't answer, even on a second try" if self.unanswered else "")
 
 
 def load_sources(paths: Paths, tracker_urls: Iterable[str]) -> Sources:
@@ -277,12 +308,22 @@ def save_learned(paths: Paths, learned: dict[str, dict[str, dict[str, str]]]) ->
 _MASTERS_OR_PHD = re.compile(r"(?i)\b(?:master[’']?s?|ms|m\.s\.)\s*(?:/|,|&|\bor\b|\band\b)\s*(?:ph\.?\s?d\.?|doctoral)"
                              r"|\bph\.?\s?d\.?\s*(?:/|,|&|\bor\b|\band\b)\s*(?:master[’']?s?\b|ms\b|m\.s\.)")
 
+# one posting for several levels, the first of them entry level: "Provider Operations Business Analyst I/II/III"
+# (Lifetime, 2026-12-31) and "Software Development Engineer I, II & III" are open to a new graduate
+_LEVEL_SEP = r"\s*(?:[/,&]|-|\u2013|\band\b|\bor\b|\bto\b|\s)+\s*"
+_FROM_LEVEL_ONE = re.compile(rf"(?i)\b(i|1){_LEVEL_SEP}(?:ii|2)\b(?:{_LEVEL_SEP}(?:iii|iv|3|4)\b)*")
+
+
+def _blocking_word(title: str) -> str:
+    """The word in a title that rules the posting out: seniority or a degree level, another discipline, a non-U.S.
+    gender tag. '' when nothing does."""
+    title = _FROM_LEVEL_ONE.sub(r"\1 ", _MASTERS_OR_PHD.sub(" master's ", title))
+    word = next((m for rule in (SENIOR, NOT_FIELD, NOT_US_TITLE) if (m := rule.search(title))), None)
+    return (word.group(0).strip().lower() or "?") if word else ""
+
 
 def title_blocked(title: str) -> bool:
-    """A word in the title that rules the posting out: seniority or a degree level, another discipline, a non-U.S.
-    gender tag."""
-    title = _MASTERS_OR_PHD.sub(" master's ", title)
-    return bool(SENIOR.search(title) or NOT_FIELD.search(title) or NOT_US_TITLE.search(title))
+    return bool(_blocking_word(title))
 
 
 def wanted(title: str, location: str, url: str = "", early: bool = False) -> bool:
@@ -290,9 +331,20 @@ def wanted(title: str, location: str, url: str = "", early: bool = False) -> boo
     ruled out by a title word, in the U.S."""
     if not title or title_blocked(title):
         return False
+    return bool((early or EARLY.search(title)) and FIELD.search(title)) and _in_us(location, url)
+
+
+def dropped_by(title: str, early: bool = False) -> str:
+    """The title rule that leaves an early-career posting out of the search: the word that blocks it, or "no field
+    word". '' for a title the search wants, and for one that isn't early career (most of every feed)."""
+    if not (early or EARLY.search(title)):
+        return ""
+    word = _blocking_word(title)
+    return f"blocked: {word}" if word else "" if FIELD.search(title) else "no field word"
+
+
+def _in_us(location: str, url: str) -> bool:
     if url and (NOT_US_PATH.search(url) or NOT_US.search(urlparse(url).path.replace("-", " "))):
-        return False
-    if not ((early or EARLY.search(title)) and FIELD.search(title)):
         return False
     # a list of places is in the U.S. when one of them is: Proofpoint's "Draper, UT; Toronto, Canada; Pittsburgh, PA"
     # was dropped for its Toronto (2026-12-07)
@@ -625,19 +677,37 @@ def _safe_locate(locate: Callable[[str], Optional[str]], url: str) -> Optional[s
 
 
 class Http:
-    """Plain, honest requests (helper never disguises itself), with failures read as 'nothing there'."""
+    """Plain, honest requests (helper never disguises itself), with failures read as 'nothing there'. A read that fails
+    for a passing reason (no connection, a 429, a 5xx) is tried once more after a pause, and one that fails again is
+    counted, so the search says how many sites it missed: one scan lost 123 working Workday sites of 842 for a while,
+    without a word (2026-12-31), and "0 new postings" reads the same as a search that saw nothing."""
+
+    PAUSE = 3.0  # seconds before the one retry; a site's own Retry-After counts up to 20
 
     def __init__(self) -> None:
         import requests
 
         self.session = requests.Session()
+        self.unanswered: set[str] = set()  # sites (links without their query) that failed twice
+
+    def _send(self, method: str, url: str, **options: Any) -> Any:
+        """The response, or None when it still can't be had."""
+        for last in (False, True):
+            try:
+                r = self.session.request(method, url, **options)
+            except Exception:
+                r = None
+            if r is not None and r.status_code != 429 and r.status_code < 500:
+                return r
+            if not last:
+                asked = str(r.headers.get("Retry-After") or "") if r is not None else ""
+                time.sleep(min(float(asked), 20) if asked.isdigit() else self.PAUSE)
+        self.unanswered.add(url.partition("?")[0])
+        return None
 
     def get(self, url: str) -> Any:
-        try:
-            r = self.session.get(url, timeout=25)
-        except Exception:
-            return None
-        if r.status_code != 200:
+        r = self._send("GET", url, timeout=25)
+        if r is None or r.status_code != 200:
             return None
         try:
             return r.json()
@@ -645,7 +715,8 @@ class Http:
             return r.text
 
     def fetch(self, url: str) -> tuple[int, Any]:
-        """The HTTP status with the JSON (or text), so a caller can stop at a 429; status 0 when unreachable."""
+        """The HTTP status with the JSON (or text), so a caller can stop at a 429 (never tried again here); status 0
+        when unreachable."""
         try:
             r = self.session.get(url, timeout=25)
         except Exception:
@@ -658,18 +729,12 @@ class Http:
             return 200, r.text
 
     def post(self, url: str, payload: dict[str, Any]) -> Any:
-        try:
-            r = self.session.post(url, json=payload, headers={"Accept": "application/json"}, timeout=25)
-        except Exception:
-            return None
-        return r.json() if r.status_code == 200 else None
+        r = self._send("POST", url, json=payload, headers={"Accept": "application/json"}, timeout=25)
+        return r.json() if r is not None and r.status_code == 200 else None
 
     def text(self, url: str) -> Optional[str]:
-        try:
-            r = self.session.get(url, timeout=40)
-        except Exception:
-            return None
-        return r.text if r.status_code == 200 else None
+        r = self._send("GET", url, timeout=40)
+        return r.text if r is not None and r.status_code == 200 else None
 
     def location(self, url: str) -> Optional[str]:
         """Where a short link points: its redirect's Location, one hop, never followed further."""
@@ -679,6 +744,22 @@ class Http:
             return None
         where = r.headers.get("Location") if r.status_code in (301, 302, 303, 307, 308) else None
         return urljoin(url, where) if where else None
+
+
+# Lists that hold only new-grad postings, by repository name: SimplifyJobs/New-Grad-Positions, vanshb03/New-Grad-2027.
+# A plain "Software Engineer" there is early career: Fiery's, written for "a motivated new graduate" with a Master's in
+# Computer Science, was dropped because its title has no such word (2026-12-31)
+NEW_GRAD_LIST = re.compile(r"(?i)/new-?grad")
+
+
+def read_list(url: str, text: str, today: Optional[date] = None) -> tuple[list[Found], list[str]]:
+    """One of the lists in sources.yaml: its fresh rows and every link."""
+    source = "list: " + "/".join(urlparse(url).path.split("/")[1:3])
+    rows, links = parse_list(text, source) if "<tr>" in text else parse_md_list(text, source, today)
+    if NEW_GRAD_LIST.search(url):
+        for f in rows:
+            f.early = True
+    return rows, links
 
 
 def search(paths: Paths, hours: float, known_urls: set[str], known_ids: set[str], tracker_urls: Iterable[str],
@@ -694,8 +775,7 @@ def search(paths: Paths, hours: float, known_urls: set[str], known_ids: set[str]
         text = http.text(url)
         if not text:
             continue
-        source = "list: " + "/".join(urlparse(url).path.split("/")[1:3])
-        parsed.append(parse_list(text, source) if "<tr>" in text else parse_md_list(text, source, today))
+        parsed.append(read_list(url, text, today))
     from_lists = Sources()
     for rows, links in resolve_short_links(parsed, learned, getattr(http, "location", lambda u: None), today):
         found += rows
@@ -728,7 +808,19 @@ def search(paths: Paths, hours: float, known_urls: set[str], known_ids: set[str]
         found += _safe(yc_found.result)
         yc_pool.shutdown()
         sources.yc = yc.counts()
+    sources.unanswered = len(getattr(http, "unanswered", ()))
+    sources.near = near_misses(found, known_urls, known_ids)
     return dedupe([f for f in found if wanted(f.title, f.location, f.url, f.early)], known_urls, known_ids), sources
+
+
+def near_misses(found: list[Found], known_urls: set[str], known_ids: set[str]) -> list[dict[str, str]]:
+    """The fresh early-career postings in the U.S. that only a title rule left out, with the rule, so the session can
+    see what the search hid: a night with 0 new postings had 22 good ones behind these rules (2026-12-31)."""
+    kept = dedupe([f for f in found if dropped_by(f.title, f.early) and _in_us(f.location, f.url)], known_urls,
+                  known_ids)
+    rows = [{"why": dropped_by(f.title, f.early), "company": f.company, "title": f.title, "location": f.location,
+             "posted_at": str(f.posted_at or ""), "source": f.source, "url": f.url} for f in kept]
+    return sorted(rows, key=lambda r: (r["why"], r["company"].lower(), r["title"].lower()))
 
 
 def _yc_part(paths: Paths, sources: Sources, http: Any) -> Any:
@@ -886,10 +978,11 @@ def check_all(paths: Paths, cfg: Any, found: list[Found], limit: int = 100) -> N
         one(f)
 
 
-def save(folder: Path, found: list[Found]) -> Path:
+def save(folder: Path, found: list[Found], near: Iterable[dict[str, str]] = ()) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "candidates.json"
-    path.write_text(json.dumps([asdict(f) for f in found], indent=1, ensure_ascii=False), encoding="utf-8")
+    for name, rows in ((path.name, [asdict(f) for f in found]), (NEAR_FILE, list(near))):
+        (folder / name).write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
     return path
 
 
@@ -924,4 +1017,6 @@ def summary(found: list[Found], sources: Sources, hours: float, path: str) -> st
             n += 1
             out.append(line(n, f) + (f"\n      couldn't read it: {f.error}" if f.error else ""))
     out.append(f"\nSaved: {path}")
+    if sources.near:
+        out.append(f"Left out by their titles only: {len(sources.near)} early-career postings ({NEAR_FILE}, beside it)")
     return "\n".join(out)

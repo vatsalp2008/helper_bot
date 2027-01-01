@@ -168,9 +168,9 @@ def checkbox_captcha(page: Any) -> bool:
     return False
 
 
-def captcha_visible(page: Any) -> bool:
-    """A CAPTCHA challenge showing anywhere on the page, including inside an embedded application frame (iCIMS puts
-    its hCaptcha inside its own frame)."""
+def _challenges(page: Any) -> list[tuple[str, dict[str, float]]]:
+    """Every human check showing on the page or in a frame of it: its address and its box."""
+    found = []
     for selector in CAPTCHA_SELECTORS:
         frames = page.locator(selector)
         for i in range(frames.count()):
@@ -178,7 +178,7 @@ def captcha_visible(page: Any) -> bool:
                 frame = frames.nth(i)
                 box = frame.bounding_box()
                 if box and box["width"] > 60 and box["height"] > 60 and frame.is_visible():
-                    return True
+                    found.append((frame.get_attribute("src") or "", box))
             except Exception:
                 continue
     for frame in getattr(page, "frames", []):
@@ -188,7 +188,21 @@ def captcha_visible(page: Any) -> bool:
             element = frame.frame_element()
             box = element.bounding_box()
             if box and box["width"] > 60 and box["height"] > 60 and element.is_visible():
-                return True
+                found.append((frame.url, box))
         except Exception:
             continue
-    return False
+    return found
+
+
+def captcha_visible(page: Any) -> bool:
+    """A CAPTCHA challenge showing anywhere on the page, including inside an embedded application frame (iCIMS puts
+    its hCaptcha inside its own frame)."""
+    return bool(_challenges(page))
+
+
+def check_beside_form(page: Any) -> bool:
+    """The only human check showing is Cloudflare's small box, which sits in a form like one of its fields and stays
+    there once it's passed (Dover's forms have it above Submit: Zingage, 2026-12-31). A picture challenge laid over the
+    page, or a full-page check, isn't one."""
+    found = _challenges(page)
+    return bool(found) and all("challenges.cloudflare.com" in url and box["height"] <= 160 for url, box in found)

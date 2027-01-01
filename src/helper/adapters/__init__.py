@@ -10,6 +10,8 @@ from ..errors import NeedsUser
 # SuccessFactors left this list on 2026-12-03 (Vatsal: "yes build successfactors support")
 MANUAL = {"smartrecruiters": "SmartRecruiters", "taleo": "Taleo",
           "ukg": "UKG",  # UKG Pro (recruiting.ultipro.com): Apply needs an account (CAS, Melaleuca, 2026-11-20)
+          # its Apply asks to sign in or register first (Twenty-Six Defense, WoodmenLife, Hightower, Forj, 2026-12-31)
+          "dayforce": "Dayforce",
           # the form on ADP's job page is its "Join Our Talent Community" sign-up, not the application, and helper
           # doesn't know its Apply steps yet (Milwaukee Bucks, Maya Hotels, 2026-12-20)
           "adp": "ADP Workforce Now",
