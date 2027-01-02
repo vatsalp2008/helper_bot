@@ -6,15 +6,16 @@ profile". So at a company whose site already holds his profile, the resume is wr
 his other open roles there too. The fill puts it on the profile in place of the old one (SuccessFactors and Oracle do
 that themselves); where he applies himself, `helper assist` says to.
 
-A resume written for one posting named 48% of the keywords of his other open roles on the same profile, and sometimes
-none (28 companies, 2027-01-01).
+"make sure almost all keywords are included (more than 70-75%)": a resume written for one posting named 48% of the
+keywords of his other open roles on the same profile, and sometimes none (28 companies, 2027-01-01). About ten more words
+bring every role to 75%, and a page usually has room for them.
 """
 
 from __future__ import annotations
 
 import re
 import sqlite3
-from collections import Counter
+import tempfile
 from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
@@ -27,14 +28,16 @@ from .ats import detect_ats, job_id_key, normalize_url, oracle_job_key
 from .companies import same_company
 from .config import Paths
 from .eligibility import CompanyApplication, find_duplicates
+from .latex import compile_tex
 from .models import Config, Job, StrictModel, TailorOutput
+from .render import ResumeContent, SkillsLineContent, render_tex, write_tex
 from .runs import read_json, run_dir, write_json
 from .validate import Context, Report, RunOptions, in_text, load_context, resume_text
 
 INPUT, OUTPUT = "tailor_input.json", "tailor_output.json"
 DAYS = 120  # an application older than this is for a season that has passed
 UNSENT_DAYS = 14  # a resume built longer ago and still not sent isn't on its way there
-SHARE = 0.5  # of each open role's keywords
+SHARE = 0.75  # of each open role's keywords
 
 # Workday isn't one of these: each application there carries its own files. UKG saves what an application was given in a
 # "Presence", and starts the next one from it.
@@ -55,7 +58,10 @@ _STAGE = {"interview": 0, "phone_screen": 1, "oa": 2}  # someone there is readin
 _UNSENT = ("drafted", "filled")
 _LISTED = ("queued", "applying", "needs_you", "apply_manually", "ready_for_you")
 RULE = "One profile, one resume:"
-_FLAG_RE = re.compile(r"(?i)^\s*profile:\s*(?P<refs>[^:]+?)\s*:\s*\S")
+_FLAG_RE = re.compile(r"(?i)^\s*profile:\s*(?P<refs>[^:]+?)\s*:\s*(?P<why>\S.*)$")
+# one printed line of skills, for trying whether the page has room for another
+_LINE = SkillsLineContent(label="More", items=["Data Integration", "Data Visualization", "Statistical Analysis",
+                                               "Process Improvement", "Technical Writing"])
 
 
 class Site(NamedTuple):
@@ -76,7 +82,8 @@ class SharedProfile(StrictModel):
     site: str
     company: str
     roles: list[OpenRole]
-    most_asked: list[dict[str, Any]]  # {"term", "roles"}: skills this posting doesn't name, by how many roles do
+    add: list[dict[str, Any]] = Field(default_factory=list)  # {"term", "kind", "roles", "needed"}, the most useful first
+    bullets: list[dict[str, Any]] = Field(default_factory=list)  # {"item", "bullet", "names"}: they name "wording" terms
 
 
 def site_of(url: Optional[str], ats: Optional[str] = None) -> Optional[Site]:
@@ -198,11 +205,14 @@ def find(paths: Paths, cfg: Config, job: Job, run_id: str, ctx: Context,
         job.location, job.description_text) if d.kind == "exact"}
     seen: set[str] = set()
     roles: list[tuple[int, OpenRole]] = []
+    built: list[Path] = []
     for i, r in enumerate(rows):
         posting = {normalize_url(r["url"]) or "", oracle_job_key(r["url"]), job_id_key(r["job_id"])} - {""}
         if i in itself or posting & seen:  # this posting, or one already counted
             continue
         seen |= posting
+        if r["id"] and r["run_id"]:
+            built.append(run_dir(paths, r["run_id"]))
         unsent = r["status"] not in _SENT
         grad = ((_json(run_dir(paths, r["run_id"]) / "state.json").get("options") or {}).get("run") or {}).get("grad_date") \
             if r["run_id"] else None
@@ -213,25 +223,72 @@ def find(paths: Paths, cfg: Config, job: Job, run_id: str, ctx: Context,
     if not roles:
         return None
     ordered = [role for _, role in sorted(roles, key=lambda x: x[0])]  # a stable sort: newest first within a stage
-    return SharedProfile(site=here.name, company=job.company, roles=ordered,
-                         most_asked=_most_asked(ordered, job.description_text, ctx))
+    add = _to_add(ordered, job.description_text, ctx)  # this posting's own words are on the resume anyway
+    return SharedProfile(site=here.name, company=job.company, roles=ordered, add=add, bullets=_earlier_bullets(
+        built, [a["term"] for a in add if a["kind"] == "wording"]))
 
 
-def _most_asked(roles: list[OpenRole], posting: str, ctx: Context) -> list[dict[str, Any]]:
-    """Skills for the lines: what the other roles ask for and this posting doesn't name, the most asked first. Real skills
-    only: "customers" and "accuracy" are keywords of a posting too, and belong in a bullet."""
-    named = _canonicals(posting, ctx)
-    skills = {s.lower() for s in (*ctx.skill_canonicals, *ctx.all_tech, *ctx.synonyms.approved_terms())}
-    count: Counter[str] = Counter()
-    shown: dict[str, str] = {}
-    for role in roles:
-        keys = {key: t for t in role.keywords for key in [(ctx.canonical_of(t) or t).lower()]
-                if key in skills or t.lower() in skills}
-        count.update(list(keys))
-        for key, term in keys.items():
-            shown.setdefault(key, term)
-    return [{"term": shown[key], "roles": n} for key, n in count.most_common()
-            if not in_text(shown[key], posting) and key not in named][:40]
+def _asked(role: OpenRole, ctx: Context) -> dict[str, str]:
+    """The role's keywords by the name helper knows them under: "Postgres" and "PostgreSQL" are one."""
+    terms: dict[str, str] = {}
+    for term in role.keywords:
+        terms.setdefault((ctx.canonical_of(term) or term).lower(), term)
+    return terms
+
+
+def _missing(asked: dict[str, str], text: str, ctx: Context) -> dict[str, str]:
+    named = _canonicals(text, ctx)
+    return {key: term for key, term in asked.items() if key not in named and not in_text(term, text)}
+
+
+def _to_add(roles: list[OpenRole], text: str, ctx: Context, extra: int = 15) -> list[dict[str, Any]]:
+    """What to name beyond `text` so that each role has SHARE of its keywords, the most useful first. Each role still short
+    votes for its keywords, and the closer it is the more its vote counts: when the page fills up before the list ends, more
+    roles are there (after eight terms 70 of his 99 such roles, against 55 by plain votes, 2027-01-01). A skill comes before
+    a word like "accuracy". Then the most asked of the other skills."""
+    asked = [_asked(role, ctx) for role in roles]
+    left = [_missing(terms, text, ctx) for terms in asked]
+    terms = {key: term for missing in left for key, term in missing.items()}
+    known = {s.lower() for s in (*ctx.skill_canonicals, *ctx.all_tech, *ctx.synonyms.approved_terms())}
+    skills = {key for key, term in terms.items() if key in known or term.lower() in known}
+    names = {key: {k for k, t in terms.items() if k == key or in_text(t, term)} for key, term in terms.items()}
+    wanted = {key: sum(bool(names[key] & missing.keys()) for missing in left) for key in terms}
+    out: list[dict[str, Any]] = []
+    while True:
+        needs = [(m, SHARE * len(of) - (len(of) - len(m))) for m, of in zip(left, asked)]
+        short = [(m, 1 / n) for m, n in needs if n > 0]
+        pool = [key for key in terms if short or key in skills]
+        gain = {key: round(sum(len(names[key] & m.keys()) * vote for m, vote in short or [(m, 1) for m in left]), 6)
+                for key in pool}
+        best = max(pool, key=lambda key: (gain[key], key in skills), default="")
+        if not gain.get(best) or not short and sum(not a["needed"] for a in out) == extra:
+            return out
+        out.append({"term": terms[best], "kind": "skill" if best in skills else "wording", "roles": wanted[best],
+                    "needed": bool(short)})
+        for missing in left:
+            for key in names[best]:
+                missing.pop(key, None)
+
+
+def _earlier_bullets(folders: list[Path], terms: list[str]) -> list[dict[str, Any]]:
+    """Bullets of the resumes his open roles there were built with that name these terms, the fewest that name the most. Each
+    was checked against the master list then."""
+    found: dict[str, tuple[str, set[str]]] = {}
+    for folder in folders:
+        data = _json(folder / OUTPUT)
+        for item in (*(data.get("experience") or []), *(data.get("projects") or [])):
+            for bullet in item.get("bullets") or []:
+                names = {t for t in terms if in_text(t, bullet.replace("**", ""))}
+                found.setdefault(bullet, (item.get("entry_id") or item.get("project_id") or "", names))
+    out: list[dict[str, Any]] = []
+    left = set(terms)
+    while found:
+        bullet, (item_id, names) = max(found.items(), key=lambda x: len(x[1][1] & left))
+        if not names & left:
+            break
+        out.append({"item": item_id, "bullet": bullet, "names": [t for t in terms if t in names]})
+        left -= names
+    return out
 
 
 def _canonicals(text: str, ctx: Context) -> set[str]:
@@ -240,11 +297,16 @@ def _canonicals(text: str, ctx: Context) -> set[str]:
 
 def rule(shared: SharedProfile) -> str:
     return (f"{RULE} {shared.company} keeps one profile, with one resume, for all of Vatsal's applications there, and this "
-            "resume replaces the one on it. Write it for this posting first, then so that it also fits his other open "
-            "roles, in shared_profile.roles: choose projects, bullets and skills that name what they ask for too, "
-            "shared_profile.most_asked first. Never drop one of this posting's own keywords for another role's. At least "
-            "half of each role's keywords must be on the resume; for the ones one page can't fit, add the flag "
-            "'profile: #<number>, #<number>: <why>'. keyword_audit stays about this posting only.")
+            "resume replaces the one on it. Write it for this posting first, with every one of its own keywords that is true. "
+            f"Then name at least {SHARE:.0%} of the keywords of each of his other open roles too, in shared_profile.roles. To "
+            "make room, drop skills no role asks for and cut bullets to one printed line. "
+            "shared_profile.add lists what gets every role there soonest, in that order, and the ones after that are worth "
+            "having while the page has room. A 'skill' goes on the skills lines, which may run over several printed lines, or "
+            "in a project that used it. A 'wording' term goes where it is true: a practice (data analysis, process "
+            "improvement) on a skills line, any other word in a bullet; shared_profile.bullets are bullets of his earlier "
+            "resumes there that already name some. Never drop one of this posting's own keywords for another role's. Only when "
+            "the page is full, leave a role short with the flag 'profile: #<number>, #<number>: <why>': helper tries the page "
+            "with one more line of skills, and refuses the flag while it fits. keyword_audit stays about this posting only.")
 
 
 def put(data: dict[str, Any], shared: Optional[SharedProfile]) -> dict[str, Any]:
@@ -294,23 +356,52 @@ def load(folder: Path) -> Optional[SharedProfile]:
 
 
 def check(out: TailorOutput, ctx: Context, shared: Optional[SharedProfile], report: Report) -> None:
-    """Each open role's keywords on this resume: at least half, or a flag that says why not."""
+    """Each open role's keywords on this resume: at least SHARE of them, or a flag that says why not."""
     if shared is None:
         return
     text = resume_text(out, ctx)
-    named = _canonicals(text, ctx)
-    excused = {ref.strip().lower() for flag in out.flags if (m := _FLAG_RE.match(flag))
-               for ref in re.split(r"[,\s]+(?:and\s+)?", m.group("refs")) if ref.strip()}
+    why = {ref.strip().lower(): m.group("why") for flag in out.flags if (m := _FLAG_RE.match(flag))
+           for ref in re.split(r"[,\s]+(?:and\s+)?", m.group("refs")) if ref.strip()}
+    known = {s.lower() for s in (*ctx.skill_canonicals, *ctx.all_tech, *ctx.synonyms.approved_terms())}
+    short: list[OpenRole] = []
     for role in shared.roles:
-        if not role.keywords:
+        asked = _asked(role, ctx)
+        if not asked:
             continue
-        missing = [t for t in role.keywords if not (in_text(t, text) or (ctx.canonical_of(t) or "").lower() in named)]
-        have, of = len(role.keywords) - len(missing), len(role.keywords)
-        report.shared_profile.append({"ref": role.ref, "role": role.role_title, "status": role.status, "have": have, "of": of})
-        if have < SHARE * of and role.ref.lower() not in excused:
-            report.error("profile", f"{role.ref} {role.role_title}", (
-                f"{have} of its {of} keywords are on this resume, which replaces the one {shared.company} keeps for it. "
-                f"Name more of them ({', '.join(missing[:12])}), or flag 'profile: {role.ref}: <why>'"))
+        missing = _missing(asked, text, ctx)
+        have, of = len(asked) - len(missing), len(asked)
+        row: dict[str, Any] = {"ref": role.ref, "role": role.role_title, "status": role.status, "have": have, "of": of,
+                               "missing": list(missing.values())}
+        report.shared_profile.append(row)
+        if have >= SHARE * of:
+            continue
+        if role.ref.lower() in why:
+            row["why"] = why[role.ref.lower()]
+            row["skills"] = [t for key, t in missing.items() if key in known or t.lower() in known]
+            continue
+        short.append(role)
+        report.error("profile", f"{role.ref} {role.role_title}", (
+            f"{have} of its {of} keywords are on this resume, which replaces the one {shared.company} keeps for it; at least "
+            f"{SHARE:.0%} have to be. Missing: {', '.join(missing.values())}"))
+    if short:
+        add = ", ".join(f"{a['term']} ({a['roles']})" for a in _to_add(short, text, ctx, extra=0))
+        report.warn("profile", "shared_profile", f"the soonest way there, with how many of these roles ask for each: {add}")
+
+
+def check_page(content: ResumeContent, template: Path, engine: str, report: Report) -> None:
+    """A role is left short only because the page is full. So the same resume is tried with one more line of skills, and
+    while that still fits on the page, the role's missing skills go there."""
+    left = [row for row in report.shared_profile if row.get("why") and row["skills"]]
+    if not left:
+        return
+    longer = content.model_copy(update={"skills_lines": [*content.skills_lines, _LINE]})
+    with tempfile.TemporaryDirectory() as folder:
+        tried = compile_tex(write_tex(render_tex(longer, template), Path(folder) / "trial.tex"), engine=engine)
+    if tried.ok and tried.pages == 1:
+        for row in left:
+            report.error("profile", f"{row['ref']} {row['role']}", (
+                f"{row['have']} of its {row['of']} keywords, and the page still has room for another printed line of skills. "
+                f"Name more of these on the skills lines before leaving it short: {', '.join(row['skills'])}"))
 
 
 def lines(shared: Optional[SharedProfile], report: Report, grad_date: str) -> list[str]:
@@ -323,8 +414,9 @@ def lines(shared: Optional[SharedProfile], report: Report, grad_date: str) -> li
            f"also written for your {n} other open role{'s' if n != 1 else ''}:"]
     for role in shared.roles:
         r = fit.get(role.ref)
-        share = f"{r['have']} of {r['of']} keywords" if r else "only its title is known"
+        share = f"{r['have']} of {r['of']} keywords ({100 * r['have'] // r['of']}%)" if r else "only its title is known"
         out.append(f"  {share}: {role.role_title} ({role.ref}, {role.status.replace('_', ' ')})"
+                   + (f"; under {SHARE:.0%}: {r['why']}" if r and r.get("why") else "")
                    + (f"; its own resume said {role.graduation}, this one says {grad_date}" if role.graduation else ""))
     return out
 

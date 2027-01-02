@@ -15,7 +15,7 @@ from typing import Optional
 
 from pydantic import ValidationError
 
-from . import shared_profile
+from . import ats_check, shared_profile
 from .ats import detect_ats, job_id_from_url, text_job_id
 from .config import Paths, load_yaml
 from .eligibility import Eligibility, Flag, check_eligibility, format_eligibility, load_applications
@@ -245,6 +245,10 @@ def continue_run(paths: Paths, cfg: Config, run_id: str, build_anyway: bool = Fa
     tex_path = write_tex(tex_source, folder / f"{base}.tex")
     compiled = compile_tex(tex_path, engine=cfg.latex_engine)
     check_compiled(compiled, tex_source, content, report)
+    if compiled.ok and compiled.pdf:
+        ats_check.check(compiled.pdf, content, [*out.keyword_audit.matched, *out.keyword_audit.skills_only], report)
+        if report.ok:
+            shared_profile.check_page(content, paths.resume_template, cfg.latex_engine, report)
     if not compiled.ok:
         write_json(folder / VALIDATION, report.to_json())
         raise HelperError(f"LaTeX failed on {rel(paths, tex_path)}: {'; '.join(compiled.errors[:3])}. "
@@ -398,6 +402,7 @@ def format_finished(paths: Paths, done: Finished) -> str:
     lines.append(f"Genuine gaps not forced in: {', '.join(audit.gaps)}" if audit.gaps else "No meaningful gaps.")
     if report.keyword_match_pct is not None:
         lines.append(f"Keyword match: {report.keyword_match_pct:g}%")
+    lines += ats_check.lines(report)
     lines += shared_profile.lines(shared_profile.load(run_dir(paths, done.state.run_id)), report, out.grad_date)
     track = done.role_label
     kalini = next((e.title for e in out.experience if e.entry_id in KALINI), "?")

@@ -103,10 +103,11 @@ Claude runs helper and does the writing. Here is what happens and when you step 
    duplicates. A blocker, such as a named F-1/OPT exclusion, pauses the run and says why. You decide whether to skip it
    or build anyway.
 3. **Resume.** Claude picks the projects and writes the bullets. helper checks every fact, number and tool against
-   the master list, then checks the PDF: one page, nothing past the margin, at most two lines per bullet. Anything
-   wrong goes back to Claude until it passes. The file is `resumes/<run_id>/VatsalPatel_Resume.pdf`. Where a career site
-   keeps one resume on your profile for every application (Oracle, SuccessFactors, Amazon and others), the resume is
-   written for your other open roles there too. `shared_profile_resume: false` in `config.yaml` turns that off.
+   the master list, then checks the PDF: one page, nothing past the margin, at most two lines per bullet, and every
+   line and keyword readable by an applicant tracking system (ATS). Anything wrong goes back to Claude until it passes.
+   The file is `resumes/<run_id>/VatsalPatel_Resume.pdf`. Where a career site keeps one resume on your profile for every
+   application (Oracle, SuccessFactors, Amazon and others), the resume also names at least 75% of the keywords of each
+   of your other open roles there. `shared_profile_resume: false` in `config.yaml` turns that off.
 4. **Cover letter.** Claude writes four paragraphs from the same projects. helper checks each sentence against the
    project it names and saves `<Name>_CoverLetter.pdf` next to the resume.
 5. **Answers.** Most questions are answered from your profile. Claude drafts the rest from the master list and the

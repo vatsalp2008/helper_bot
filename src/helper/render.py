@@ -160,7 +160,7 @@ class ProjectContent(StrictModel):
 class ResumeContent(StrictModel):
     """Exactly what the template prints, already in display form."""
 
-    header: Header  # phone as printed, e.g. "(206) 280--0258"
+    header: Header  # phone as printed
     grad_date_display: str  # "May 2027" or "Dec. 2027"
     skills_lines: list[SkillsLineContent]
     experience: list[ExperienceContent]
@@ -177,8 +177,9 @@ class ResumeContent(StrictModel):
 
 
 def display_phone(phone: str) -> str:
-    """The reference resume prints the phone's hyphen as an en dash: (206) 280--0258."""
-    return re.sub(r"(?<=\d)-(?=\d)", "--", phone)
+    """The phone with a plain hyphen. The reference resume prints a longer dash there, which a parser's phone pattern can
+    miss (see ats_check.py; 2027-01-01)."""
+    return re.sub(r"(?<=\d)(?:-{2,3}|[\u2010-\u2015])(?=\d)", "-", phone)
 
 
 def display_header(header: Header) -> Header:

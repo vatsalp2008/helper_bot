@@ -14,11 +14,12 @@ from typer.testing import CliRunner
 from helper import shared_profile as sp
 from helper.assist import assist
 from helper.cli import app
-from helper.config import Paths, load_config
+from helper.config import Paths, load_config, load_yaml
 from helper.convert import run_convert
 from helper.errors import EXIT_WAITING_FOR_CLAUDE
 from helper.latex import find_binary
-from helper.models import Job, TailorOutput
+from helper.models import Job, Profile, TailorOutput
+from helper.render import build_content
 from helper.tracker import queue
 from helper.tracker.commands import open_db
 from helper.tracker.repo import insert
@@ -45,7 +46,7 @@ def ready(repo: Path, sample_profile_text: str) -> Path:
 
 def role(root: Path, title: str, url: Optional[str], keywords: list[str], *, status: str = "applied", days: int = 10,
          company: str = COMPANY, ats: Optional[str] = None, listed: Optional[str] = None, grad: str = "May 2027",
-         built: bool = True) -> str:
+         built: bool = True, bullets: tuple[str, ...] = ()) -> str:
     """An application on the tracker, with the run its resume came from. Returns its "#<number>"."""
     paths = Paths(root)
     day = str(date.today() - timedelta(days=days))
@@ -54,7 +55,8 @@ def role(root: Path, title: str, url: Optional[str], keywords: list[str], *, sta
         folder = paths.runs / run
         folder.mkdir(parents=True)
         (folder / "tailor_output.json").write_text(json.dumps(
-            {"keyword_audit": {"matched": keywords, "missing_but_true": [], "missing_not_claimable": []}}), encoding="utf-8")
+            {"keyword_audit": {"matched": keywords, "skills_only": [], "gaps": ["Scala"]},
+             "projects": [{"project_id": "pnwer", "bullets": list(bullets)}]}), encoding="utf-8")
         (folder / "state.json").write_text(json.dumps({"options": {"run": {"grad_date": grad}}}), encoding="utf-8")
     conn = open_db(paths, load_config(paths))
     try:
@@ -125,7 +127,8 @@ def test_which_sites_keep_one_resume(url: Optional[str], ats: Optional[str], exp
 
 
 def test_the_handoff_lists_his_other_open_roles_there(ready: Path) -> None:
-    data = role(ready, "Data Intern", SF.format(11), ["Tableau", "Terraform", "SQL", "customers"], grad="December 2027")
+    data = role(ready, "Data Intern", SF.format(11), ["Tableau", "Terraform", "SQL", "customers"], grad="December 2027",
+                bullets=("Presented it to **customers**.", "Another one."))
     talked = role(ready, "Analyst Intern", DIRECT.format(12), ["Tableau", "Excel"], status="phone_screen", days=40)
     unsent = role(ready, "Web Intern", SF.format(13), ["React", "Terraform"], status="drafted", days=3, listed="needs_you")
     his = role(ready, "Platform Intern", SF.format(14), [], days=20, built=False)  # he applied to this one himself
@@ -144,11 +147,30 @@ def test_the_handoff_lists_his_other_open_roles_there(ready: Path) -> None:
     assert by_ref[data]["keywords"] == ["Tableau", "Terraform", "SQL", "customers"]
     assert by_ref[his]["keywords"] == [] and by_ref[unsent]["status"] == "not sent yet" and not by_ref[unsent]["applied"]
     assert by_ref[data]["graduation"] is None and by_ref[talked]["graduation"] == "May 2027"  # this one says December 2027
-    asked = {m["term"]: m["roles"] for m in shared["most_asked"]}
-    assert asked["Tableau"] == 2 and asked["Terraform"] == 2 and asked["React"] == 1
-    assert "SQL" not in asked and "customers" not in asked  # this posting asks for SQL itself; the other isn't a skill
+    # SQL is on the resume anyway, since this posting asks for it: so the data role needs two more of its four. After
+    # Tableau one word brings the analyst role there, so that one goes before Terraform, which brings no role there alone
+    assert [(a["term"], a["kind"], a["roles"], a["needed"]) for a in shared["add"]] == [
+        ("Tableau", "skill", 2, True), ("Excel", "skill", 1, True), ("Terraform", "skill", 2, True), ("React", "skill", 1, True)]
+    assert shared["bullets"] == []  # no role needs a word that only a bullet can say
     (rule,) = [r for r in given["rules"] if r.startswith(sp.RULE)]
-    assert "this posting first" in rule and "profile: #<number>" in rule
+    assert "this posting first" in rule and "at least 75%" in rule and "profile: #<number>" in rule
+
+
+def test_what_to_add_is_the_soonest_way_to_every_role(ready: Path) -> None:
+    role(ready, "Data Intern", SF.format(11), ["Tableau", "Excel", "customers", "sales forecasts"], bullets=(
+        "Checked the **sales forecasts** nightly.", "Showed **customers** a dashboard over the sales forecasts."))
+    role(ready, "Analyst Intern", SF.format(12), ["Tableau", "customers", "forecasts", "accuracy"], days=12, bullets=(
+        "Checked the **accuracy** of every figure.", "Showed customers the results."))
+    role(ready, "Web Intern", SF.format(13), ["React", "Tableau", "Angular", "Vue.js"], days=14)
+    shared = handoff(start(ready, SF.format(1)))["shared_profile"]
+    needed = [(a["term"], a["roles"]) for a in shared["add"] if a["needed"]]
+    # all three ask for Tableau; "sales forecasts" says "forecasts" too; then only the web role is still short, by two
+    assert needed[:3] == [("Tableau", 3), ("customers", 2), ("sales forecasts", 2)] and len(needed) == 5
+    assert {t for t, _ in needed[3:]} < {"React", "Angular", "Vue.js"}
+    extra = [a["term"] for a in shared["add"] if not a["needed"]]
+    assert "Excel" in extra and "accuracy" not in extra  # worth having with room left: skills, not words
+    assert shared["bullets"] == [{"item": "pnwer", "bullet": "Showed **customers** a dashboard over the sales forecasts.",
+                                  "names": ["customers", "sales forecasts"]}]  # one bullet says both
 
 
 @pytest.mark.parametrize("url", ["https://job-boards.greenhouse.io/northwind/jobs/1",
@@ -224,17 +246,17 @@ def test_postings_found_together_list_each_other(ready: Path) -> None:
 
 
 def _shared(*roles: tuple[str, list[str]]) -> sp.SharedProfile:
-    return sp.SharedProfile(site="Oracle", company=COMPANY, most_asked=[], roles=[
+    return sp.SharedProfile(site="Oracle", company=COMPANY, roles=[
         sp.OpenRole(ref=ref, role_title=f"Role {ref}", status="applied", keywords=words) for ref, words in roles])
 
 
-def test_half_of_each_open_roles_keywords_or_a_flag(ready: Path) -> None:
+def test_three_quarters_of_each_open_roles_keywords_or_a_flag(ready: Path) -> None:
     paths, cfg = Paths(ready), load_config(Paths(ready))
     data = json.loads((FIXTURES / "tailor_output_northwind.json").read_text(encoding="utf-8"))
     ctx = load_context(paths, cfg, RUN)
     # "Postgres" and "k8s" are PostgreSQL and Kubernetes, which the sample names; "#3" has only its title
-    shared = _shared(("#1", ["Postgres", "k8s", "Tableau"]), ("#2", ["Tableau", "Excel", "Kafka"]), ("#3", []),
-                     ("run-4", ["Tableau"]))
+    shared = _shared(("#1", ["Postgres", "k8s", "Kafka", "Tableau", "PostgreSQL"]), ("#2", ["Tableau", "Excel", "Kafka"]),
+                     ("#3", []), ("run-4", ["Tableau", "accuracy", "Java"]))
 
     def checked(*flags: str) -> Report:
         report = Report()
@@ -242,12 +264,18 @@ def test_half_of_each_open_roles_keywords_or_a_flag(ready: Path) -> None:
         return report
 
     report = checked()
-    assert [(r["ref"], r["have"], r["of"]) for r in report.shared_profile] == [("#1", 2, 3), ("#2", 1, 3), ("run-4", 0, 1)]
+    assert [(r["ref"], r["have"], r["of"]) for r in report.shared_profile] == [("#1", 3, 4), ("#2", 1, 3), ("run-4", 1, 3)]
     assert [i.where for i in report.errors] == ["#2 Role #2", "run-4 Role run-4"] and not report.ok
-    assert "1 of its 3 keywords" in report.errors[0].message and "Tableau, Excel" in report.errors[0].message
-    assert [i.where for i in checked("profile: #2: an analyst role; one page can't hold both").errors] == ["run-4 Role run-4"]
+    assert "1 of its 3 keywords" in report.errors[0].message and "Missing: Tableau, Excel" in report.errors[0].message
+    (soonest,) = report.warnings
+    assert soonest.message.endswith("Tableau (2), Excel (1), accuracy (1)")
+    flagged = checked("profile: #2: an analyst role; one page can't hold both")
+    assert [i.where for i in flagged.errors] == ["run-4 Role run-4"]
+    assert flagged.shared_profile[1]["why"] == "an analyst role; one page can't hold both"
     assert checked("Profile: #2 and run-4: analyst roles").ok
-    assert checked("profile: #2, run-4: analyst roles").ok
+    both = checked("profile: #2, run-4: analyst roles")
+    assert both.ok and not both.warnings
+    assert [r.get("skills") for r in both.shared_profile] == [None, ["Tableau", "Excel"], ["Tableau"]]
     assert not checked("profile: #2, run-4").ok  # no reason
     assert not checked("qualitative: pulsetrader bullet 1: #2, run-4").ok
     assert json.loads(json.dumps(report.to_json()))["shared_profile"][0]["ref"] == "#1"
@@ -263,26 +291,57 @@ def test_no_shared_profile_checks_nothing(ready: Path) -> None:
 
 
 @needs_tex
-def test_a_resume_for_a_shared_profile_from_start_to_paste_sheet(ready: Path) -> None:
-    fits = role(ready, "Data Platform Intern", ORACLE.format("eabc", 11), ["Kafka", "Java", "Tableau"], grad="May 2027")
-    far = role(ready, "Sales Analyst Intern", ORACLE.format("eabc", 12), ["Tableau", "Excel", "Power BI"], days=20)
+def test_a_resume_for_a_shared_profile_from_start_to_paste_sheet(ready: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fits = role(ready, "Data Platform Intern", ORACLE.format("eabc", 11), ["Kafka", "Java", "Redis", "Tableau"], grad="May 2027")
+    far = role(ready, "Sales Analyst Intern", ORACLE.format("eabc", 12), ["Tableau", "Excel", "Power BI", "accuracy"], days=20)
     folder = start(ready, ORACLE.format("eabc", 1))
     data = resume_for(folder)
-    (folder / "tailor_output.json").write_text(json.dumps(data), encoding="utf-8")
-    refused = runner.invoke(app, ["continue", folder.name])
-    assert refused.exit_code == EXIT_WAITING_FOR_CLAUDE
-    assert f"[profile] {far} Sales Analyst Intern" in refused.output and fits not in refused.output
+
+    def build(**changes: Any) -> str:
+        (folder / "tailor_output.json").write_text(json.dumps({**data, **changes}), encoding="utf-8")
+        result = runner.invoke(app, ["continue", folder.name])
+        assert result.exit_code == EXIT_WAITING_FOR_CLAUDE, result.output  # a fix, or the cover letter
+        return result.output
+
+    refused = build()
+    assert f"[profile] {far} Sales Analyst Intern: 0 of its 4 keywords" in refused and fits not in refused
     assert not (ready / "resumes" / folder.name).exists()
 
-    data["flags"] = [*data.get("flags", []), f"profile: {far}: a sales role, and this one is backend work"]
-    (folder / "tailor_output.json").write_text(json.dumps(data), encoding="utf-8")
-    built = runner.invoke(app, ["continue", folder.name])
-    assert built.exit_code == EXIT_WAITING_FOR_CLAUDE, built.output  # the cover letter comes next
-    assert f"One profile: {COMPANY} keeps one resume for all your applications there (Oracle)" in built.output
-    assert f"2 of 3 keywords: Data Platform Intern ({fits}, applied)" in built.output
-    assert "its own resume said May 2027, this one says December 2027" in built.output
-    assert f"0 of 3 keywords: Sales Analyst Intern ({far}, applied)" in built.output
+    flags = [*data.get("flags", []), f"profile: {far}: a sales role, and this one is backend work"]
+    room = build(flags=flags)  # the sample's page isn't full
+    assert "still has room for another printed line of skills" in room and "leaving it short: Tableau, Excel, Power BI" in room
+    assert not (ready / "resumes" / folder.name).exists()
+
+    *first, last = data["skills_lines"]
+    named = [*first, {**last, "items": [*last["items"], "Tableau", "Excel", "Power BI"]}]
+    monkeypatch.setattr(sp, "compile_tex", lambda *a, **k: pytest.fail("no role is short, so the page isn't tried"))
+    built = build(skills_lines=named)
+    assert f"One profile: {COMPANY} keeps one resume for all your applications there (Oracle)" in built
+    assert f"4 of 4 keywords (100%): Data Platform Intern ({fits}, applied)" in built
+    assert "its own resume said May 2027, this one says December 2027" in built
+    assert f"3 of 4 keywords (75%): Sales Analyst Intern ({far}, applied)" in built and "ATS check passed" in built
     result = json.loads((folder / "state.json").read_text(encoding="utf-8"))["options"]["result"]
     assert result["shared_profile"] == {"site": "Oracle", "company": COMPANY, "roles": [fits, far]}
     sheet = assist(Paths(ready), folder.name, open_browser=False)
     assert "Your profile:" in sheet and "your 2 other open roles there" in sheet
+
+
+@needs_tex
+def test_a_role_is_left_short_only_when_the_page_is_full(ready: Path) -> None:
+    """The page is tried with one more line of skills: the sample has room for some, and a fuller one has none."""
+    paths, cfg = Paths(ready), load_config(Paths(ready))
+    data = json.loads((FIXTURES / "tailor_output_northwind.json").read_text(encoding="utf-8"))
+    header = Profile.model_validate(load_yaml(paths.profile)).header
+    ctx = load_context(paths, cfg, RUN)
+    content = build_content(TailorOutput.model_validate(data), ctx.master, ctx.meta, header)
+
+    def tried(more_lines: int, skills: list[str], why: str = "a sales role") -> Report:
+        report = Report(shared_profile=[{"ref": "#2", "role": "Analyst", "have": 1, "of": 3, "why": why, "skills": skills}])
+        full = content.model_copy(update={"skills_lines": [*content.skills_lines, *[sp._LINE] * more_lines]})
+        sp.check_page(full, paths.resume_template, cfg.latex_engine, report)
+        return report
+
+    assert not tried(0, ["Tableau"]).ok
+    assert tried(12, ["Tableau"]).ok
+    assert tried(0, []).ok  # only words are missing, and a skills line can't say those
+    assert tried(0, ["Tableau"], why="").ok  # not short

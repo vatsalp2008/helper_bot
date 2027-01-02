@@ -111,8 +111,9 @@ def test_url_escapes_only_percent_and_hash() -> None:
 
 
 def test_display_phone_and_file_names() -> None:
-    assert display_phone("(206) 555-0100") == "(206) 555--0100"
-    assert display_phone("+1 206-555-0100") == "+1 206--555--0100"
+    # a plain hyphen: a parser's phone pattern can miss the longer dash the reference resume has there
+    assert display_phone("(206) 555-0100") == "(206) 555-0100" == display_phone("(206) 555--0100")
+    assert display_phone("+1 206\u2013555\u20130100") == "+1 206-555-0100"
     assert resume_basename("Vatsal Patel") == "VatsalPatel_Resume"  # never a company or role (Vatsal, 2026-11-14)
     with pytest.raises(RenderError):
         resume_basename("  ")
