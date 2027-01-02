@@ -7,6 +7,7 @@ import json
 import os
 import random
 import re
+import shutil
 import socket
 import time
 from contextlib import contextmanager
@@ -83,6 +84,32 @@ def claim_profile(base: Path, slots: int = PROFILE_SLOTS) -> Path:
     raise HelperError(f"{slots} helper fills are already open. Finish or close one, then try again.")
 
 
+# What the windows saved of pages they showed, which Chromium builds again. Nothing ever cleared it: 41 profiles held
+# 6.2 GB when the Mac's disk ran full (2027-01-01). Sign-ins, cookies and sites' own data are in other files.
+_CACHES = ("Default/Cache", "Default/Code Cache", "Default/GPUCache", "Default/DawnGraphiteCache",
+           "Default/DawnWebGPUCache", "GraphiteDawnCache")
+CACHE_LIMIT = 50 * 1024 * 1024  # bytes, for one profile
+
+
+def trim_cache(profile: Path, limit: int = CACHE_LIMIT) -> bool:
+    """Clear a profile's page cache once it's over the limit. Only for a profile this process has claimed, so no window
+    is using it."""
+    folders = [profile / name for name in _CACHES]
+    size = 0
+    for folder in folders:
+        for root, _, names in os.walk(folder):
+            for name in names:
+                try:
+                    size += os.lstat(os.path.join(root, name)).st_size
+                except OSError:
+                    continue
+    if size <= limit:
+        return False
+    for folder in folders:
+        shutil.rmtree(folder, ignore_errors=True)
+    return True
+
+
 def release_profile(profile: Path) -> None:
     try:
         if (profile / _CLAIM).read_text(encoding="utf-8").strip() == str(os.getpid()):
@@ -105,6 +132,7 @@ def browser_session(paths: Paths, cfg: Config, *, headless: Optional[bool] = Non
     profile = claim_profile(paths.browser_profile(cfg), cfg.max_browser_windows)
     try:
         no_password_saving(profile)
+        trim_cache(profile)
         with sync_playwright() as pw:
             context = pw.chromium.launch_persistent_context(
                 str(profile), headless=cfg.headless if headless is None else headless,
