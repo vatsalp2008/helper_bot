@@ -1338,6 +1338,13 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
         # whose resume and letter the account last got: the next application starts with them (BMW, CORSAIR, 2027-01-01)
         flow.is_own_file = lambda account, kind, path: _is_own_file(paths, cfg, state.run_id, account, kind, path)
         flow.note_file = lambda account, kind, path: _note_file(paths, cfg, state.run_id, account, kind, path)
+        def his_answers(answers: list[PlannedAnswer]) -> None:  # the next form that asks the same gets his answer
+            write_json(folder / PLAN, AnswerPlan(answers=planned).model_dump(mode="json"))
+            if remember(paths, answers):
+                _say("helper remembers what you answered in the window, for the next form that asks: "
+                     + "; ".join(a.label for a in answers))
+
+        flow.his_answers = his_answers
         # SuccessFactors clicks Apply itself once the draft is saved and nothing is missing (Vatsal, 2026-12-23: "if
         # the draft is saved successfully, click apply automatically without waiting for me"); once per run (rule 10:
         # mode is "review" when an earlier fill already clicked)

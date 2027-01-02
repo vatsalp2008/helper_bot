@@ -1034,6 +1034,26 @@ def test_rules_from_the_first_job_hunt_night() -> None:  # 2026-11-17
     assert one(salary).value is None  # "Negotiable" can't go in a numbers-only box: Vatsal decides
 
 
+def test_his_answers_to_bmw_s_co_op_questions_are_reused(repo: Path) -> None:
+    from helper.apply import _approved, remember
+    from helper.config import Paths
+
+    paths = Paths(repo)
+    labels = ("Are you able to commit to three (3) co-op rotations?",
+              "If you are supposed to graduate prior to the end of your three co-op rotations, would you be willing to defer "
+              "your graduation to maintain your eligibility in our student programs?")
+    asked = [FormQuestion(label=label, field_name=f"q{i}", type="radio", required=True, options=["Yes", "No"])
+             for i, label in enumerate(labels)]
+    left = plan_answers(asked, ctx()).answers
+    assert [a.value for a in left] == [None, None]  # his to answer
+    for a, pick in zip(left, ("No", "Yes")):
+        a.value, a.kind, a.status, a.source = pick, "auto", "approved", "Vatsal, in the window"
+    assert remember(paths, left) == 2
+    again = ctx()
+    again.approved = _approved(paths)
+    assert [a.value for a in plan_answers(asked, again).answers] == ["No", "Yes"]
+
+
 def test_remembered_written_answers_never_beat_a_rule() -> None:  # a remembered "Winter '27", 2026-11-17
     remembered = AnswersFile(answers=[ApprovedAnswer(id="grad", question_patterns=[r"anticipated graduation date"],
                                                      answer="Winter '27", approved_on="2026-11-16")])

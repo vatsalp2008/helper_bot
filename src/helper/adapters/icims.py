@@ -174,6 +174,8 @@ class FlowContext:  # the same shape as Workday's, so apply.py drives both
     note_file: Callable[[str, str, Path], None] = lambda account, kind, path: None
     attached: dict[str, str] = field(default_factory=dict)
     replaced: dict[str, str] = field(default_factory=dict)  # the date SuccessFactors showed on each file taken out
+    # the choice questions helper left blank and Vatsal answered in the window, once the application is sent
+    his_answers: Callable[[list[Any]], None] = lambda answers: None
 
 
 def app_frame(page: Any) -> Optional[Any]:

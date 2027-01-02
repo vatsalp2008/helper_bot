@@ -24,12 +24,12 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, urljoin, urlparse
 
 from ..browser import captcha_visible, checkbox_captcha
 from ..errors import HelperError
-from ..answers import us_state_name
+from ..answers import PlannedAnswer, match_option, us_state_name
 from ..models import FormQuestion, Job
 from .. import mailcodes
 from . import common, generic
@@ -1999,7 +1999,14 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
                     " helper clicks Apply itself only after a saved draft with nothing missing.")
         ctx.say("helper stops here: review the application in the window and click 'Apply' yourself."
                 f"{note}{held}")
-    result = _wait_at_apply(page, ctx)
+    his = [a for a in answers if a.value is None and a.options]
+    held = {a.field: (fields.get(a.field) or more_fields.get(a.field) or {}).get("value") or "" for a in his}
+    result = _wait_at_apply(page, ctx, (lambda: _his_picks(page, his, held)) if his else None)
+    if result == "confirmed" and any(a.value for a in his):
+        try:
+            ctx.his_answers([a for a in his if a.value])
+        except Exception:
+            pass  # the application is sent: logging it matters more
     if quick and result == "confirmed":
         # Quick Apply's Apply made the account, whoever clicked it (SPX's, behind its robot box, was his): the
         # company's next window signs in (2026-12-26)
@@ -2099,7 +2106,23 @@ def _save_draft(page: Any) -> tuple[bool, list[str]]:
     return False, []
 
 
-def _wait_at_apply(page: Any, ctx: FlowContext) -> str:
+def _his_picks(page: Any, his: list[PlannedAnswer], held: dict[str, str]) -> None:
+    """What Vatsal has chosen so far in the choice questions helper left to him. BMW's four co-op forms asked the same
+    two questions, and helper left them to him on each (2027-01-01). `held` is what each box showed when helper read the
+    form: the site's own default isn't his choice."""
+    fields = _current_fields(page)
+    for a in his:
+        box = fields.get(a.field.removeprefix("sf:"))
+        if box is None:
+            continue  # sent: the page has moved on
+        best, score = match_option(box.get("value") or "", a.options)
+        if (box.get("value") or "") == held[a.field]:
+            a.value = None  # as it was
+        elif best and score >= 0.8:
+            a.value, a.kind, a.status, a.source, a.note = best, "auto", "approved", "Vatsal, in the window", None
+
+
+def _wait_at_apply(page: Any, ctx: FlowContext, look: Optional[Callable[[], None]] = None) -> str:
     """At Apply, Vatsal reviews and applies: 'confirmed', 'changed' (he left the page) or 'timeout'."""
     path, start = urlparse(page.url).path, _stage(page)
     deadline = time.monotonic() + ctx.wait_seconds
@@ -2112,11 +2135,14 @@ def _wait_at_apply(page: Any, ctx: FlowContext) -> str:
             return "confirmed"
         if ctx.go_on():
             return "changed"
+        if look:
+            look()
         stage = _stage(page)
         # another step on the same address counts too: Landis+Gyr's Quick Apply Apply led to its passcode page at
         # /careers, the form's own path, and the window waited instead of reading the code (2026-12-26)
         if (urlparse(page.url).path != path and stage != "form") or stage not in (start, "form", "unknown"):
             page.wait_for_timeout(2000)
             return "confirmed" if is_confirmation(page) else "changed"
-        page.wait_for_timeout(int(ctx.poll_seconds * 1000))
+        # a pick and his Apply click can be a second apart
+        page.wait_for_timeout(int((min(ctx.poll_seconds, 1) if look else ctx.poll_seconds) * 1000))
     return "timeout"

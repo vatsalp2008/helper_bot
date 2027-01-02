@@ -996,6 +996,59 @@ def test_an_optional_box_that_takes_only_a_number_is_emptied_without_one(page: A
     assert [a.value for a in answers] == [None, "Negotiable"]
 
 
+def test_his_own_answers_in_the_window_are_remembered_once_it_s_sent(page: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    """BMW's four co-op forms asked the same two questions (2027-01-01): helper left them to him in every window."""
+    page.goto(SF_HOME)
+    page.evaluate("() => { localStorage.clear(); localStorage.setItem('account', '1'); }")
+    said: list[str] = []
+    ctx = flow(said, _files(tmp_path), has_account=True)
+    ctx.wait_seconds = 20
+    plan, kept = ctx.plan, []
+
+    def left_to_him(questions: list[Any]) -> list[Any]:
+        answers = plan(questions)
+        for a in answers:
+            if "sponsorship" in a.label:
+                assert a.options == ["Yes", "No"]
+                a.kind, a.value, a.note = "unknown", None, "his"
+        return answers
+
+    def he_answers_and_applies(page: Any, ctx: Any, look: Any) -> str:
+        page.evaluate("""() => { const pick = (word, after) => setTimeout(() => {
+            const group = [...document.querySelectorAll('[role=radiogroup]')].find(g => /sponsorship/.test(g.parentElement.innerText));
+            [...group.querySelectorAll('label')].find(l => l.textContent === word).parentElement.click(); }, after);
+          pick('Yes', 200); pick('No', 2500);  // he changes his mind
+          setTimeout(() => document.querySelector('[id$="_submitBtn"]').click(), 5000); }""")
+        return wait(page, ctx, look)
+
+    wait = sf._wait_at_apply
+    monkeypatch.setattr(sf, "_wait_at_apply", he_answers_and_applies)
+    ctx.plan, ctx.his_answers = left_to_him, kept.extend
+    page.goto("https://career8.successfactors.com/portalcareer?company=mockco")
+    sf.run_flow(page, ctx)
+    assert _recorded(page)["applied"] is True
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('form')).sponsor") == "No"
+    assert [(a.value, a.source, a.status) for a in kept] == [("No", "Vatsal, in the window", "approved")]
+
+
+def test_a_form_s_own_default_isn_t_his_answer(monkeypatch: Any) -> None:
+    his = [PlannedAnswer(field=f"sf:{k}", label=k, type="select", options=["USD", "EUR"], required=False, kind="skip")
+           for k in ("lbl:currency", "lbl:paid in")]
+    shown = {"lbl:currency": {"value": "USD"}, "lbl:paid in": {"value": ""}}
+    monkeypatch.setattr(sf, "_current_fields", lambda page: shown)
+    held = {"sf:lbl:currency": "USD", "sf:lbl:paid in": ""}
+    sf._his_picks(None, his, held)
+    assert [a.value for a in his] == [None, None]
+    shown["lbl:currency"], shown["lbl:paid in"] = {"value": "EUR"}, {"value": "EUR"}
+    sf._his_picks(None, his, held)
+    assert [a.value for a in his] == ["EUR", "EUR"]
+    shown["lbl:currency"] = {"value": "USD"}  # back to what the form had
+    sf._his_picks(None, his, held)
+    shown.clear()  # the thank-you page has no boxes
+    sf._his_picks(None, his, held)
+    assert [a.value for a in his] == [None, "EUR"]
+
+
 def test_a_refused_apply_is_reported_with_the_page_s_words(page: Any) -> None:  # ENGIE, 2026-12-27
     page.set_content("<div class='globalMessage error' role='alert'>Please enter an answer that is 1 characters or "
                      "less.</div><button id='fbqa_apply'>Apply</button>")
