@@ -798,12 +798,12 @@ document.getElementById('next').onclick = () => {
   document.getElementById('f').innerHTML = '<div>References</div>' + row('references.name.0', 'Name', 1)
     + row('references.email.0', 'Email Address', 1) + row('references.phone.0', 'Phone Number', 0)
     + '<button type="button" id="next2">Next Step</button>';
-  // someone else fills the reference a moment later, as he would in the window
-  setTimeout(() => { document.getElementById('references.name.0').value = 'Ada Example';
+  // he fills the reference and clicks Next a moment after helper asks him to
+  window.he_fills_it = () => setTimeout(() => { document.getElementById('references.name.0').value = 'Ada Example';
     document.getElementById('references.email.0').value = 'ada@example.com';
     window.before = [...document.querySelectorAll('input')].map(i => i.value);
     document.getElementById('f').innerHTML = '<label for="t">Team *</label><input id="t" name="team" required>'
-      + '<button type="submit">Submit</button>'; }, 1500);
+      + '<button type="submit">Submit</button>'; }, 300);
 };
 </script>"""
 
@@ -826,7 +826,13 @@ def test_a_reference_is_left_to_vatsal(monkeypatch: Any, tmp_path: Path) -> None
 
     asked: list[str] = []
     said: list[str] = []
-    monkeypatch.setattr(ap, "_say", said.append)
+
+    def say(line: str) -> None:
+        said.append(line)
+        if "Answer these yourself" in line:  # not on a clock of its own: a busy Mac reached this after 1.5 seconds
+            page.evaluate("() => window.he_fills_it()")
+
+    monkeypatch.setattr(ap, "_say", say)
     monkeypatch.setattr(ap, "_context", lambda *a, **k: ctx())
     monkeypatch.setattr(ap, "_approved", lambda paths: ctx().approved)
     monkeypatch.setattr(ap, "_ask_claude_midfill", lambda paths, state, job, current, *a, **k: asked.extend(

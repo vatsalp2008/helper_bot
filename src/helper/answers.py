@@ -1766,6 +1766,12 @@ def _yes_no(options: list[str]) -> list[str]:
     return [yes[0], no[0]] if len(yes) == 1 and len(no) == 1 and len(options) == 2 else []
 
 
+def _bachelor_names(degree: str) -> tuple[str, ...]:
+    """A list without his Bachelor of Engineering has the science degree as the closest: JazzHR's "College - Bachelor of
+    Arts", "Fine Arts" and "Science" got Arts, the first of them (Flexi Software, 2027-01-01)."""
+    return (degree, "Bachelor of Science") if re.search(r"(?i)\bbachelor of (engineering|technology)\b", degree) else ()
+
+
 def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
     t1, t2 = ctx.profile.tier1, ctx.profile.tier2
     text = f"{q.label} {q.description or ''}"
@@ -1853,7 +1859,7 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return Value(done[0].degree, "profile education (finished degree)",
                      # Merck's Workday list writes it "BA/BS/BSN" (2026-11-24)
                      aliases=("bachelor", "bachelors", "bachelor's", "undergraduate", "4 year", "ba", "bs", "bsc")
-                     if bachelor else ())
+                     if bachelor else (), candidates=_bachelor_names(done[0].degree))
     # "What did you get your undergrad degree in?" and "What was your undergraduate major?" ask about his bachelor's,
     # not the master's he's in: Wonderschool's got "Master of Science" and "Computer Science" (2026-12-18)
     if key in ("degree", "major") and re.search(r"(?i)\bunder ?grad\w*|\bbachelor", text):
@@ -1864,7 +1870,8 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             if not q.options and re.search(r"(?i)\bdegree in\b|\bin what\b|\bfield\b", text):
                 return Value(f"{bachelor.degree} in {bachelor.major}", "profile education (bachelor's degree and field)")
             return Value(bachelor.degree, "profile education (bachelor's degree)",
-                         aliases=("bachelor", "bachelors", "bachelor's", "undergraduate", "4 year", "ba", "bs", "bsc"))
+                         aliases=("bachelor", "bachelors", "bachelor's", "undergraduate", "4 year", "ba", "bs", "bsc"),
+                         candidates=_bachelor_names(bachelor.degree))
     if key == "degree":
         return Value(t1.degree, "profile degree", aliases=("master", "masters", "ms", "m s", "graduate"))
     if key == "major_fits":
@@ -2606,6 +2613,53 @@ _ASKS_FOR_WORDS_RE = re.compile(r"(?i)^\W*(?:\(\w+\)\W*)?(?:if\b[^,?]{0,60},\s*)
                                 r"specify|provide|indicate (?:which|where|what)))\b")
 
 
+# Optional questions that ask him to write about himself, his work or why he wants the job. 46 of them stayed blank on 27
+# sent applications ("Why are you interested in working for CrowdStrike?", 13 on USAble Mutual's three forms, found
+# 2027-01-01), though Claude answers everything the master list supports (Vatsal, 2026-11-16)
+_ABOUT_HIM_RE = re.compile(
+    r"(?ix)"
+    r"^\W*(?:\(\w+\)\W*|\d+[.)]\s*)?why\b(?!\s+not\b)"
+    r"|\bwhy\s+(?:you|you['’]re|you['’]d)\b[^.?!]{0,40}\b(?:interested|want|qualified|perfect|fit|suited|apply\w*|excited)\b"
+    r"|\bwhat\b[^.?!]{0,90}\b(?:interests?\s+you|attract(?:s|ed)\s+you|dr(?:ew|aws)\s+you|excites?\s+you"
+    r"|inspire[sd]?\s+you|motivates?\s+you|makes\s+you|you\s+bring|hop(?:e|ing)\s+to\s+(?:gain|learn|achieve|get)"
+    r"|interested\s+in\s+learning)\b"
+    r"|\bwhat\s+(?:are|is)\s+your\b[^.?!]{0,40}\b(?:goals?|strengths?|strongest|proudest"
+    r"|favou?rite\s+(?:\w+\s+){0,2}project)\b"
+    r"|\bwhat\s+did\s+you\s+(?:build|make|create|learn)\b"
+    r"|\b(?:describe|share|tell\s+(?:us|me)|walk\s+(?:us|me)\s+through|give\s+(?:us|me)|provide|summari[sz]e|write)\b"
+    r"[^.?!]{0,90}\b(?:projects?|(?:your|you\s+have\s+\w+|an?|other)\s+(?:\w+\s+){0,3}"
+    r"(?:experiences?|examples?|accomplishments?|challenges?)|a\s+time|about\s+yourself|(?:more|little)\s+about\s+you"
+    r"|your\s+(?:interest|background|skills|qualifications))\b"
+    r"|\bintroduce\s+yourself\b|\btechnical\s+accomplishments?\b"
+    r"|\bhow\s+(?:do|does|will|would|has|have|did)\b[^.?!]{0,60}\b(?:career|experiences?|skills|background|internship"
+    r"|approach\w*|prepared)\b"
+    r"|\b(?:do|have)\s+you\b[^.?!]{0,40}\b(?:experience\s+(?:with|using|in|developing|building|working)"
+    r"|work\s+experience|hands-on|coursework|projects?)\b")
+# a follow-up, a past job's box, a question for the record, or a trap for programs ("If you are reading this, do not
+# answer", Frost Bank) isn't one
+_NOT_ABOUT_HIM_RE = re.compile(
+    r"(?ix)^\W*if\b|\b(?:leave|leaving|left)\b|\bdo\s+not\s+answer\b|\bautomated\b|\bbot\b|accommodat|referr|relative"
+    r"|\bemployee\s+(?:id|name)\b|convict|terminat|visa|sponsor|notice\s+period|salary|\bpay\b|compensation"
+    r"|\breferences?\b|anything\s+else|\bdut(?:y|ies)\b|responsibilit|previous\s+employer|\bsearch\b|disabilit|agreement"
+    r"|\bnon-?compete\b|reason\s+for")
+ABOUT_HIM_NOTE = "optional, but it asks about Vatsal: a short answer from the master list and the posting"
+
+
+def asks_about_him(q: FormQuestion) -> bool:
+    """A written question about himself or his interest in the job, worth an answer even where the form doesn't
+    require one."""
+    return q.type in ("text", "textarea") and not q.options and bool(_ABOUT_HIM_RE.search(q.label or "")) \
+        and not _NOT_ABOUT_HIM_RE.search(q.label or "")
+
+
+def _written(q: FormQuestion, note: str) -> dict[str, Any]:
+    """What a question that needs written words becomes: Claude's to draft, or (optional, and not about him) blank."""
+    if not q.required and asks_about_him(q):
+        return {"kind": "free_text", "note": ABOUT_HIM_NOTE}
+    return {"kind": "free_text" if q.type == "textarea" and q.required else "unknown" if q.required else "skip",
+            "note": note}
+
+
 def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPlan:
     cfg = ctx.cfg
     answers = []
@@ -2669,20 +2723,20 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
                 key, label_conf = _eeo_key_from_options(q.options), 0.9
                 base["key"] = key
             else:
-                kind = "free_text" if q.type == "textarea" and q.required else ("unknown" if q.required else "skip")
-                answers.append(PlannedAnswer(**base, kind=kind, note="no profile value matches this question"))
+                answers.append(PlannedAnswer(**base, **_written(q, "no profile value matches this question")))
                 continue
         value = value_for(key, q, ctx)
         if not q.options and q.type in ("text", "textarea") and _ASKS_FOR_WORDS_RE.search(q.label) and \
                 (value.text or "").strip().lower().rstrip(".") == "yes":
             # "Why are you willing to relocate to Chicago? Please share what interests you..." got the relocation rule's
             # "Yes" (Wolverine, 2027-01-01): it wants a written answer
-            answers.append(PlannedAnswer(**base, note="asks for a written answer, not a yes", kind="free_text"
-                                         if q.type == "textarea" and q.required else "unknown" if q.required else "skip"))
+            answers.append(PlannedAnswer(**base, **_written(q, "asks for a written answer, not a yes")))
             continue
         if key in ("graduation_date", "start_date", "full_time_start"):
             value = _date_part(q, value)
         planned = _decide(q, value, label_conf, cfg, key)
+        if planned["kind"] == "skip" and asks_about_him(q):
+            planned = _written(q, str(planned.get("note") or ""))
         answers.append(PlannedAnswer(**base, **planned))
     _autofill_uploads(answers)
     _generic_uploads(answers, questions, ctx)
