@@ -2068,6 +2068,59 @@ def job_places(root: Any, jobs: Callable[[], list[dict[str, Any]]]) -> tuple[lis
     return done, missed
 
 
+def job_details(root: Any, jobs: Callable[[], list[dict[str, Any]]]) -> list[FieldResult]:
+    """Paylocity's resume reader fills each past job's company, position, dates and duties, never why it ended. PURIS
+    requires that in every row, and helper asked about the first row only (2027-01-01). A required "Reason for Leaving"
+    gets its job's own, and a required "Responsibilities" the reader left empty gets the resume's bullets. Returns what
+    went in, and as not filled: a required box without an answer, and a row that is no job on the resume."""
+    companies = root.locator("input[id^='workHistory.companyName.']")
+    if not companies.count():
+        return []
+    required = {f["key"] for f in root.evaluate(DISCOVER_JS) if f.get("required")}
+    resume, results = jobs(), []
+    for i in range(min(companies.count(), 10)):
+        row = (companies.nth(i).get_attribute("id") or "").rsplit(".", 1)[-1]
+
+        def box(column: str, row: str = row) -> Any:
+            return root.locator(f"[id='workHistory.{column}.{row}']")
+
+        try:
+            company, title = _plain(box("companyName").input_value(timeout=2000)), _plain(
+                box("position").input_value(timeout=2000))
+            if not company and not title:
+                continue  # nothing was read into this row: the form's own required marks hold it
+            job = _job_named(company, title, resume)
+            if job is None:
+                results.append(FieldResult(f"employment-row-{row}", f"Work history {int(row) + 1}", False, None,
+                                           "its company and position match no job on the resume"))
+                continue
+            for column, name in (("responsibilities", "Responsibilities"), ("reasonForLeaving", "Reason for Leaving")):
+                target, value = box(column), job.get(column) or ""
+                if f"generic:workHistory.{column}.{row}" not in required or not target.count() \
+                        or target.input_value(timeout=2000).strip():
+                    continue
+                if value:
+                    target.fill(value, timeout=5000)
+                filled = bool(value) and target.input_value(timeout=2000).strip() == value.strip()
+                results.append(FieldResult(f"employment-row-{row}-{column}", f"{name} ({job['company']})", filled,
+                                           value or None, "" if filled else "the form didn't keep it" if value else
+                                           "required, and only Vatsal knows it"))
+        except Exception as exc:
+            results.append(FieldResult(f"employment-row-{row}", f"Work history {row}", False, None, error_text(exc)))
+    return results
+
+
+def _job_named(company: str, title: str, jobs: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The resume's job a row shows, by company and position; he held two at Kalini Industries."""
+    def same(shown: str, name: str) -> bool:
+        own = _plain(name)
+        return bool(shown and own) and (own.startswith(shown) or shown.startswith(own))
+
+    there = [j for j in jobs if same(company, j["company"])]
+    titled = [j for j in there or jobs if same(title, j["title"])]
+    return titled[0] if titled else there[0] if len(there) == 1 and not title else None
+
+
 def _question_part(label: str) -> str:
     """A label without the value some widgets show after it ("country * united states" -> "country")."""
     return label.split(" * ")[0].strip(" *")

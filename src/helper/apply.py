@@ -778,6 +778,12 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
                 moved, kept = places(form, lambda: _resume_jobs(paths, cfg, state.run_id)) if places else ([], [])
                 if moved:
                     _say("The form had put these jobs in the United States; set to where they were: " + "; ".join(moved))
+                details = getattr(adapter, "job_details", None)
+                rows = details(form, lambda: _resume_jobs(paths, cfg, state.run_id)) if details else []
+                if rows:
+                    _say("The form's past jobs: " + "; ".join(f"{r.label}{'' if r.ok else f' NOT filled ({r.detail})'}"
+                                                              for r in rows))
+                    results += rows
                 if kept:  # sent like this, the application would name the wrong country: it waits for him
                     _say("The form puts these jobs in the United States and helper couldn't change it: " + "; ".join(kept))
                     results += [FieldResult(f"{SECTION_ENTRIES[1]}place", f"Country of {k.split(':')[0]}", False, None,
@@ -1043,6 +1049,8 @@ def _plan_live(paths: Paths, cfg: Config, state: Any, job: Job, page: Any, form:
     actx.approved = _approved(paths)
     current = plan_answers(found, actx).answers
     _job_rows(paths, cfg, state.run_id, current)
+    if not current:
+        return []
     _graduated_last(current)
     _keep_shown(adapter, form, current)
     here = adapter.form_signature(page)
@@ -1709,6 +1717,10 @@ _ROW_FIELD_RE = re.compile(r"^(generic:\d+)-(\d+)-(\d+)$")
 # Paylocity names a school row's boxes educationHistory.<column>.<row> (and txt-educationHistory-<column>-<row>): its
 # second row took his master's too, "Northeastern University", Computer Science, May 2027 (Midland, 2026-12-28)
 _PAYLOCITY_ROW_RE = re.compile(r"^generic:(?:txt-)?(educationHistory)[.-](\w+)[.-](\d+)$")
+# Paylocity's past jobs, workHistory.<column>.<row> and their addresses: its resume reader fills them, and
+# generic.job_places and job_details set what it can't know, so they're never questions. PURIS's first row came to Claude
+# as six (2027-01-01)
+_PAYLOCITY_JOB_RE = re.compile(r"^generic:(?:(?:txt-)?workHistory[.-]\w+[.-]\d+$|public-candidate-work-history-address-\d+-)")
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
            "November", "December")
 
@@ -1738,14 +1750,33 @@ def _resume_jobs(paths: Paths, cfg: Config, run_id: str) -> list[dict[str, Any]]
         jobs.append({"company": item.organization or "", "title": e["title"], "start": day(dates.start if dates else None),
                      "end": day(dates.end if dates else None),
                      "current": bool(dates and (dates.end or "").lower() == "present"),
-                     "location": (meta.location if meta else None) or item.location or ""})
+                     "location": (meta.location if meta else None) or item.location or "",
+                     "responsibilities": " ".join(_plain(b) for b in e["bullets"]),
+                     "reasonForLeaving": _why_it_ended(e["title"], dates.end if dates else None)})
     return jobs
+
+
+def _why_it_ended(title: str, end: Optional[str]) -> Optional[str]:
+    """A form's "Reason for Leaving" for a job on the resume: an internship ended with its term, and a teaching
+    assistant's appointment with the semester, as he answered Pennon and CoxHealth in December 2026. None for a job he
+    still has and for any other: that's his to say."""
+    ended = re.match(r"^(\d{4})-(\d{2})$", end or "")
+    if not ended:
+        return None
+    if re.search(r"(?i)\bintern(ship)?\b", title):
+        return "The internship ended as scheduled."
+    if re.search(r"(?i)\bteaching assistant\b", title):
+        term = "Spring" if int(ended.group(2)) <= 6 else "Summer" if int(ended.group(2)) <= 8 else "Fall"
+        return f"The teaching assistant appointment ended with the {term} {ended.group(1)} semester."
+    return None
 
 
 def _job_rows(paths: Paths, cfg: Config, run_id: str, answers: list[PlannedAnswer]) -> None:
     """A company form's numbered job rows (IBM's Avature: Company, Position title, Start date, End date, "Is current
     position?" as <id>-<column>-<row>) get the tailored resume's jobs in order. Their "Start date" took his
-    availability date, January 1, 2027, and IBM refused the page: "The date must be before 26-Dec-2026" (2026-12-25)."""
+    availability date, January 1, 2027, and IBM refused the page: "The date must be before 26-Dec-2026" (2026-12-25).
+    Paylocity's are left out of the plan: see _PAYLOCITY_JOB_RE."""
+    answers[:] = [a for a in answers if not _PAYLOCITY_JOB_RE.match(a.field)]
     _titled_rows(paths, cfg, run_id, answers)
     groups: dict[str, list[tuple[int, PlannedAnswer]]] = {}
     for a in answers:

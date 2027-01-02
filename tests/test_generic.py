@@ -2896,6 +2896,53 @@ def test_a_country_list_that_ignores_the_first_click_is_clicked_again(browser: A
     page.close()
 
 
+def _job_row(n: int, company: str, title: str, required: bool = True, duties: str = "", left: str = "") -> str:
+    def group(column: str, label: str, tag: str, needed: bool) -> str:
+        mark = "<span><em> (required)</em></span>" if needed else ""
+        return (f'<div class="form-group{" form-required" if needed else ""}"><label>{label}{mark}</label>'
+                + tag.format(f'id="workHistory.{column}.{n}"') + "</div>")
+    return (group("companyName", "Company Name", f'<input type="text" {{}} value="{company}">', True)
+            + group("position", "Position", f'<input type="text" {{}} value="{title}">', required)
+            + group("responsibilities", "Responsibilities", f"<textarea {{}}>{duties}</textarea>", required)
+            + group("reasonForLeaving", "Reason for Leaving", f'<input type="text" {{}} value="{left}">', required))
+
+
+def test_paylocity_s_past_jobs_say_why_they_ended_when_the_form_requires_it(browser: Any) -> None:  # PURIS, 2027-01-01
+    """The resume reader fills the rest of each row. Helper had asked about the first row only."""
+    jobs = [{"company": "Kalini Industries", "title": "Machine Learning Intern", "responsibilities": "Built models.",
+             "reasonForLeaving": "The internship ended as scheduled."},
+            {"company": "Kalini Industries", "title": "Software Development Intern", "responsibilities": "Built a dashboard.",
+             "reasonForLeaving": "Another one ended."},
+            {"company": "Khoury College, Northeastern University", "title": "Graduate Teaching Assistant, Data Structures",
+             "responsibilities": "Taught.", "reasonForLeaving": None}]
+    page = browser.new_page()
+
+    def box(column: str, n: int) -> str:
+        return page.locator(f"[id='workHistory.{column}.{n}']").input_value()
+
+    page.set_content("<html><body>" + _job_row(0, "Kalini Industries", "Software Development Intern", duties="Read from it.")
+                     + _job_row(1, "Kalini Industries", "Machine Learning Intern")
+                     + _job_row(2, "Khoury College", "Graduate Teaching Assistant")
+                     + _job_row(3, "Trading Team", "Technical Lead") + _job_row(4, "", "") + "</body></html>")
+    results = generic.job_details(page, lambda: jobs)
+    assert [(r.field, r.ok) for r in results] == [
+        ("employment-row-0-reasonForLeaving", True), ("employment-row-1-responsibilities", True),
+        ("employment-row-1-reasonForLeaving", True), ("employment-row-2-responsibilities", True),
+        ("employment-row-2-reasonForLeaving", False), ("employment-row-3", False)]  # his to say, and not on the resume
+    assert [box("reasonForLeaving", n) for n in range(5)] == ["Another one ended.", "The internship ended as scheduled.",
+                                                              "", "", ""]
+    assert [box("responsibilities", n) for n in range(5)] == ["Read from it.", "Built models.", "Taught.", "", ""]
+    # boxes the form doesn't require stay empty (SetPoint), and an answer already there stays
+    page.set_content("<html><body>" + _job_row(0, "Kalini Industries", "Machine Learning Intern", required=False)
+                     + _job_row(1, "Kalini Industries", "Machine Learning Intern", duties="Mine", left="Mine")
+                     + "</body></html>")
+    assert generic.job_details(page, lambda: jobs) == []
+    assert (box("reasonForLeaving", 0), box("responsibilities", 0), box("reasonForLeaving", 1)) == ("", "", "Mine")
+    page.set_content("<html><body><input name='first'></body></html>")
+    assert generic.job_details(page, lambda: pytest.fail("no job rows here")) == []
+    page.close()
+
+
 def test_only_a_web_address_in_a_popup_link_is_followed() -> None:
     read = lambda href: generic._popup_address(href, "https://x.test/jobs/1")  # noqa: E731
     assert read("javascript:popUp('https://x.test/apply?jid=2')") == "https://x.test/apply?jid=2"

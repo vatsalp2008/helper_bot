@@ -3203,3 +3203,40 @@ def test_a_pay_range_choice_is_never_remembered() -> None:  # Advantive's "f. $8
     from helper.answers import never_remembered
     assert never_remembered("salary", "f. $80-$90k")
     assert not never_remembered("sponsorship", "No")
+
+
+def test_a_pay_unit_list_gets_the_posting_s_own_unit() -> None:  # PURIS's Paylocity form, 2027-01-01
+    """Its internship pays $20 an hour; "Salary Range" was about to get 42000, with "Desired Salary Type" left open."""
+    from helper.models import Job
+
+    def planned(text: str, *questions: Any) -> list[Any]:
+        profile = PROFILE.model_copy(deep=True)
+        profile.tier2.salary_from_posting = True
+        job = Job(company="Foodworks", role_title="Intern", description_text=text, source="test", fetched_at="now")
+        return [a.value for a in plan_answers(list(questions), ctx(profile=profile, job=job)).answers]
+
+    unit = q("Desired Salary Type", "select", ["--", "Hourly", "Yearly"], required=False, name="type")
+    amount = q("Salary Range", required=False, name="low")
+    assert planned("Pay Rate/Range: $20.00 hourly", unit, amount) == ["Hourly", "20"]
+    assert planned("Pay Rate/Range: $20.00 hourly", amount, unit) == ["20", "Hourly"]  # whichever comes first
+    assert planned("The salary range is $90,000 - $110,000 a year.", unit, amount) == ["Yearly", "100000"]
+    # a box that names the year keeps the year's figure
+    assert planned("Pay Rate/Range: $20.00 hourly", unit, q("Desired annual salary", name="year")) == ["Hourly", "42000"]
+    # no pay in the posting: "Negotiable" needs no unit, unless the form insists
+    assert planned("Great benefits.", unit, amount) == [None, PROFILE.tier2.salary_expectation.value]
+    insists = unit.model_copy(update={"required": True})
+    assert planned("Great benefits.", insists, amount) == ["Yearly", PROFILE.tier2.salary_expectation.value]
+    assert one(unit).value == "Yearly"  # alone on its page, as before
+
+
+def test_a_house_number_box_gets_the_number_and_the_street_name_the_rest() -> None:  # BMW's SuccessFactors, 2027-01-01
+    profile = PROFILE.model_copy(deep=True)
+    profile.tier1.address.street, profile.tier1.address.unit = "1200B Example Ave NE", None
+    number, name = q("House Number", name="n"), q("Street Name", name="s")
+    both = plan_answers([name, number], ctx(profile=profile)).answers
+    assert [(a.key, a.value) for a in both] == [("address_street", "Example Ave NE"), ("address_house_number", "1200B")]
+    assert one(name, profile=profile).value == "1200B Example Ave NE"  # no box for the number: it stays
+    line = plan_answers([q("Street Address", name="l"), number], ctx(profile=profile)).answers
+    assert line[0].value == "1200B Example Ave NE"
+    profile.tier1.address.street = "Example Ave NE"
+    assert one(number, profile=profile).kind == "unknown"

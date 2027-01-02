@@ -665,8 +665,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "Is required rate hourly or annually?" (Thorlabs, 2026-12-08): which unit his pay answer is in
     ("pay_period", r"\b(hourly|per hour)\b.{0,25}\bor\b.{0,25}\b(annual(ly)?|yearly|salary|per year)\b"
                    r"|\b(annual(ly)?|yearly|per year)\b.{0,25}\bor\b.{0,25}\b(hourly|per hour)\b"
-                   # Paycor's list beside the amount (Fishbeck, 2026-12-31)
-                   r"|\b(compensation|salary|pay|wage)\b.{0,20}\bfrequency\W*$", 0.9),
+                   # Paycor's list beside the amount (Fishbeck, 2026-12-31), and Paylocity's "Desired Salary Type":
+                   # Hourly or Yearly (PURIS, 2027-01-01)
+                   r"|\b(compensation|salary|pay|wage)\b.{0,20}\b(frequency|type)\W*$", 0.9),
     # "Notice Period" (Thorlabs, 2026-12-08): what he owes a current employer; he has none
     ("notice_period", r"^\W*notice period\W*$|\bhow much notice\b|\bwhat is your notice period\b", 0.9),
     ("salary", r"\bsalary\b|\bcompensation\b|\bpay (expectation|range)s?\b|\bwages?\b|"
@@ -758,6 +759,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "Address Line 3" took the street again, a copy of line 1 (Honeywell and Fortinet on Oracle, 2026-11-20)
     ("address_line_extra", r"\baddress (line )?[3-9]\b", 0.9),
     ("address_line2", r"\baddress (line )?2\b|^\s*(apartment|apt|suite|unit)\b", 0.85),
+    # BMW's SuccessFactors asks for the "House Number" beside the "Street Name": it came to Claude in every window
+    # (2027-01-01)
+    ("address_house_number", r"^\W*(house|street) (number|no\.?|nr\.?)\W*$", 0.9),
     # "Address1" (Oracle's own site, 2026-12-01)
     # "Address1:" with its colon (Entergy's SuccessFactors, 2026-12-21: it came to Claude)
     ("address_street", r"\bstreet\b|\baddress line\b|\b(mailing|home) address\b" + _ADDRESS_PART + r"|^\s*address\s*1?\s*:?\s*$"
@@ -1425,6 +1429,17 @@ def posted_pay(text: str, level: Optional[str] = None) -> Optional[Pay]:
             return Pay(low, high, period)
         found.append((Pay(low, high, period), _amount_level(text, m.start(), m.end())))
     return next((p for p, lv in found if lv == level), found[0][0] if found else None)
+
+
+def _posting_pay(ctx: AnswerContext) -> Optional[Pay]:
+    """The pay this run's posting states, when the profile answers salary questions with it. His level picks between
+    ranges given per degree (TerraPower's undergraduate and graduate rates, 2026-12-04)."""
+    if not ctx.profile.tier2.salary_from_posting:
+        return None
+    current = next((e for e in ctx.profile.education if e.end == "per_run"), None)
+    level = "graduate" if current and re.search(r"(?i)\b(master|doctor|ph\.?\s?d|mba)", current.degree) else \
+        "undergraduate" if current else None
+    return posted_pay(ctx.job.description_text, level)
 
 
 def salary_answer(q: FormQuestion, pay: Pay) -> str:
@@ -2208,11 +2223,7 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
     if key == "current_salary":
         return Value(None, "", note="what you earn now isn't in the profile or the master list, so you answer it")
     if key == "salary":
-        # his level picks between ranges given per degree (TerraPower's undergraduate and graduate rates, 2026-12-04)
-        current = next((e for e in ctx.profile.education if e.end == "per_run"), None)
-        level = "graduate" if current and re.search(r"(?i)\b(master|doctor|ph\.?\s?d|mba)", current.degree) else \
-            "undergraduate" if current else None
-        pay = posted_pay(ctx.job.description_text, level) if t2.salary_from_posting else None
+        pay = _posting_pay(ctx)
         if pay is not None:
             amount = salary_answer(q, pay)
             if q.options:
@@ -2514,6 +2525,10 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         # an address search read as a dropdown lists only suggestions: the street is searched at fill time (First
         # Solar's Oracle Address Line 1 on a refill, 2026-12-25)
         return Value(street or None, "profile address", searched=street if q.type == "select" and street else None)
+    if key == "address_house_number":
+        number = re.match(r"\s*(\d+[A-Za-z]?)\s", t1.address.street or "")
+        return Value(number.group(1), "profile address") if number else \
+            Value(None, "", note="your street has no house number in front")
     if key == "address_line2":
         return Value(t1.address.unit, "profile address")
     if key == "address_full":  # one box for the whole address
@@ -2653,7 +2668,29 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
     _address_hint(answers, ctx)
     _apply_remembered(answers, ctx)
     _explain_yes(answers)
+    _pay_in_its_unit(answers, ctx)
     return AnswerPlan(answers=answers)
+
+
+def _pay_in_its_unit(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
+    """A list of pay units beside an amount gets the posting's own unit, and the amount in it. PURIS pays $20 an hour, and
+    its "Salary Range" box was about to get 42000 with "Desired Salary Type" (Hourly, Yearly) left open (2027-01-01).
+    Without an amount, an optional list stays as it is."""
+    amounts = [a for a in answers if a.key == "salary" and not a.options and re.fullmatch(r"\d+", a.value or "")]
+    for unit in (a for a in answers if a.key == "pay_period" and a.options):
+        if not amounts:
+            if not unit.required and unit.kind == "auto" and any(a.key == "salary" for a in answers):
+                unit.kind, unit.value, unit.source, unit.note = "skip", None, "", "no amount to give a unit for"
+            continue
+        pay = _posting_pay(ctx)
+        hourly = [o for o in unit.options if re.search(r"(?i)\b(hourly|per hour)\b|^\W*hour\W*$", o)]
+        if pay is None or pay.period != "hour" or len(hourly) != 1:
+            continue  # the amounts are a year's, and so is the unit
+        unit.kind, unit.value, unit.confidence = "auto", hourly[0], 1.0
+        unit.source, unit.note = "the posting's pay is by the hour", None
+        for a in amounts:
+            if not re.search(r"(?i)\b(annual(ly)?|year(ly)?|month(ly)?)\b", a.label):
+                a.value = str(round(pay.yearly / 2080))
 
 
 # "If "Yes", please elaborate." under a question: no rule fills it, so it's planned blank
@@ -2954,12 +2991,16 @@ def _address_hint(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
 
 
 def _split_street(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:
-    """With a separate address line 2, line 1 holds the street alone."""
+    """With a separate address line 2, line 1 holds the street alone; with a separate house number, the street's name."""
     if any(a.key == "address_line2" and a.value for a in answers):
         street = ctx.profile.tier1.address.street
         for a in answers:
             if a.key == "address_street" and a.value and street:
                 a.value = street
+    number = next((a.value for a in answers if a.key == "address_house_number" and a.value), None)
+    for a in answers:  # "Street Name" beside a "House Number" box is the name alone
+        if number and a.key == "address_street" and a.value and re.match(r"(?i)\W*street name\b", a.label):
+            a.value = re.sub(rf"^\s*{re.escape(number)}\s+", "", a.value)
 
 
 def _full_address(a: Any) -> Optional[str]:
@@ -3019,8 +3060,8 @@ def _birth_date(q: FormQuestion, iso: Optional[str]) -> Value:
 
 
 # profile values that stay out of helper's messages and notes (Disney's refill printed his phone number, 2026-12-02)
-PRIVATE_KEYS = frozenset({"phone", "email", "address_street", "address_line2", "address_full", "address_zip",
-                          "address_county", "citizenship_country", "nuid", "gpa", "birth_date"})
+PRIVATE_KEYS = frozenset({"phone", "email", "address_street", "address_house_number", "address_line2", "address_full",
+                          "address_zip", "address_county", "citizenship_country", "nuid", "gpa", "birth_date"})
 
 
 def _decide(q: FormQuestion, value: Value, label_conf: float, cfg: Config,

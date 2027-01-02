@@ -835,6 +835,34 @@ def test_a_school_row_s_city_is_asked_and_graduated_comes_last() -> None:  # Set
                                                             "didYouGraduate.0", "didYouGraduate.1"]
 
 
+def test_paylocity_s_past_jobs_are_never_questions(monkeypatch: Any) -> None:  # PURIS, 2027-01-01
+    """Its resume reader fills them and helper completes them, so Claude isn't asked for a first row's six boxes."""
+    from helper import apply as ap
+    from helper.answers import PlannedAnswer
+
+    def box(field: str) -> Any:
+        return PlannedAnswer(field=f"generic:{field}", label=field, type="text", required=True, kind="unknown")
+
+    plan = [box(f) for f in ("info.firstName", "workHistory.companyName.0", "workHistory.reasonForLeaving.0",
+                             "txt-workHistory-startDate-0", "public-candidate-work-history-address-1-us-state",
+                             "public-site-address-city", "screener-question-0-textarea")]
+    ap._job_rows(None, None, "r1", plan)  # type: ignore[arg-type]
+    assert [a.field for a in plan] == ["generic:info.firstName", "generic:public-site-address-city",
+                                       "generic:screener-question-0-textarea"]
+
+
+def test_why_a_job_on_the_resume_ended() -> None:  # Pennon and CoxHealth, December 2026; PURIS, 2027-01-01
+    from helper.apply import _why_it_ended
+
+    assert _why_it_ended("Machine Learning Intern", "2025-03") == "The internship ended as scheduled."
+    assistant = "Graduate Teaching Assistant, Data Structures and Algorithms in C"
+    assert _why_it_ended(assistant, "2026-05") == "The teaching assistant appointment ended with the Spring 2026 semester."
+    assert _why_it_ended(assistant, "2026-12") == "The teaching assistant appointment ended with the Fall 2026 semester."
+    for title, end in (("Machine Learning Intern", "present"), ("Software Development Intern", None),
+                       ("Operations Assistant", "2026-06"), ("Internal Auditor", "2026-06")):
+        assert _why_it_ended(title, end) is None, title  # a job he still has, or one only he can speak for
+
+
 def test_a_university_s_type_is_never_community_college() -> None:  # SetPoint, 2027-01-01
     from types import SimpleNamespace
 
