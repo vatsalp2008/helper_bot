@@ -105,8 +105,9 @@ def test_which_sites_helper_takes_on() -> None:
     assert adapter_for("https://job-boards.greenhouse.io/figma/jobs/1") is gh
     with pytest.raises(NeedsUser, match="never automates LinkedIn Easy Apply"):
         adapter_for("https://www.linkedin.com/jobs/view/123")
-    with pytest.raises(NeedsUser, match="Handshake"):
-        adapter_for("https://app.joinhandshake.com/jobs/123")
+    from helper.adapters import handshake
+
+    assert adapter_for("https://app.joinhandshake.com/jobs/123") is handshake  # since 2027-01-02 (tests/test_handshake.py)
     with pytest.raises(NeedsUser, match="never creates"):
         adapter_for("https://acme.taleo.net/careersection/2/jobdetail.ftl?job=1234")
     from helper.adapters import workday

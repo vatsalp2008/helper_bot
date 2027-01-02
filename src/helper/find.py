@@ -6,8 +6,9 @@ Taleo, iCIMS...). Companies come from data/sources.yaml (a public list), Vatsal'
 never written anywhere), the lists themselves, and every company an earlier search learned from the lists
 (data/learned_sources.json, git-ignored; Vatsal, 2026-12-17: a company whose postings left the lists was never
 read again). YC's hiring companies come too (find_yc, Vatsal 2026-12-29): their own boards join the feeds, and the
-postings of companies with none are read on YC's public job pages ("you apply"). LinkedIn, Indeed, Glassdoor and
-Handshake aren't searched: they turn automated readers away and their terms forbid it.
+postings of companies with none are read on YC's public job pages ("you apply"). Handshake is searched in the university
+browser Vatsal is signed in to (find_handshake; his call, 2026-12-15). LinkedIn, Indeed and Glassdoor aren't searched:
+they turn automated readers away and their terms forbid it.
 
 What comes back is filtered to early-career software, data and ML roles in the US that he hasn't applied to and that
 aren't on the job hunt's list, then checked for eligibility the same way `helper apply --dry-run` does. Picking the
@@ -116,7 +117,7 @@ US = re.compile(rf"(?i)\b(united states|usa|u\.s\.|us\b|remote|new york|nyc|san 
                 rf"\d+ locations|{_STATE_NAMES})\b|\b({_STATES})\b|US-")
 NOT_US = re.compile(r"(?i)\b(canada|toronto|vancouver|montreal|ottawa|united kingdom|\buk\b|london|ireland|dublin|"
                     r"germany|berlin|munich|poland|india|bengaluru|bangalore|hyderabad|pune|singapore|china|shanghai|"
-                    r"beijing|japan|tokyo|israel|tel aviv|netherlands|amsterdam|brazil|australia|sydney|france|"
+                    r"beijing|japan|tokyo|israel|tel aviv|netherlands|amsterdam|brazil|australia|sydney|perth|france|"
                     r"(?<!new )mexico|"  # New Mexico is a state
                     r"paris|spain|taiwan|korea|seoul|philippines|malaysia|vietnam|romania|czech|hungary|costa rica|"
                     r"switzerland|zurich|sweden|denmark|uae|dubai|edinburgh|glasgow|manchester|belfast|cork|krakow|"
@@ -154,6 +155,7 @@ TRANSIENT = re.compile(r"(?i)couldn't reach|connection|ssl|timed? ?out|timeout|t
                        r"|\b429\b|\b50[0-4]\b|net::ERR_(?:INTERNET_DISCONNECTED|NETWORK_\w+|NAME_NOT_RESOLVED"
                        r"|ADDRESS_UNREACHABLE|PROXY_\w+)")
 NEAR_FILE = "left_out_by_title.json"  # beside candidates.json: Sources.near
+HANDSHAKE = "handshake search"  # Found.source of the postings find_handshake adds
 REUSED_AFTER_DAYS = 180  # a Greenhouse posting first published this long ago and refreshed today was reused (Octaura)
 WORKDAY_TERMS = ("intern", "new grad", "early career", "entry level", "university")  # ~5 searches a company site
 SMARTRECRUITERS_TERMS = ("intern", "graduate", "entry", "associate")
@@ -185,6 +187,7 @@ class Found:
     # the source itself says it's early career: YC's "Any (new grads ok)" or an internship, under a plain "Software
     # Engineer" title with no early-career word (2026-12-29), or a new-grad list (read_list)
     early: bool = False
+    also: str = ""  # the same posting on Handshake, when `url` is the employer's own link Handshake sends applicants to
 
 
 @dataclass
@@ -197,6 +200,7 @@ class Sources:
     lists: list[str] = field(default_factory=list)
     remembered: int = 0  # feeds read only because an earlier search learned them from a list
     yc: str = ""  # what the YC part read (find_yc.YcPart.counts), when it ran
+    handshake: str = ""  # what the Handshake part read, or why it couldn't (find_handshake), when it ran
     unanswered: int = 0  # sites that didn't answer, even on a second try (Http.unanswered)
     near: list[dict[str, str]] = field(default_factory=list)  # early-career postings only a title rule left out
 
@@ -223,6 +227,7 @@ class Sources:
                 f"{len(self.workday)} Workday sites, {len(self.smartrecruiters)} SmartRecruiters, {len(self.lists)} lists")
         text += f"; {self.remembered} of the sites remembered from earlier lists" if self.remembered else ""
         text += f"; {self.yc}" if self.yc else ""
+        text += f"; {self.handshake}" if self.handshake else ""
         return text + (f"; {self.unanswered} site(s) didn't answer, even on a second try" if self.unanswered else "")
 
 
@@ -347,16 +352,62 @@ def dropped_by(title: str, early: bool = False) -> str:
 
 
 def _in_us(location: str, url: str) -> bool:
-    if url and (NOT_US_PATH.search(url) or NOT_US.search(urlparse(url).path.replace("-", " "))):
+    if url and (NOT_US_PATH.search(url) or _abroad_by_path(url)):
         return False
     # a list of places is in the U.S. when one of them is: Proofpoint's "Draper, UT; Toronto, Canada; Pittsburgh, PA"
     # was dropped for its Toronto (2026-12-07)
     return not location or any(_us_place(part) for part in re.split(r"\s*;\s*|\s+\|\s+", location) if part.strip())
 
 
+# A U.S. town with a namesake abroad, told by the state after it: "Dublin, OH", "Vienna, VA" and "Vancouver, Washington" were
+# left out of every search as abroad (2027-01-02). Another name after the state ("Milan, MI, Italy") decides instead
+_TOWN = re.compile(rf"^\s*(?:(?i:remote|hybrid)\s*[,-]\s*)?([^,;|]+?)\s*(?:,|\s[-\u2013])\s*"
+                   rf"(?:((?i:{_STATE_NAMES}|washington|new york))|({_STATES}))\b(?!\s*,\s*[^\W\d])")
+# A state's code that is also that very city's country or province says nothing: "Hyderabad, IN", "Amsterdam, NH"
+_SAME_CODE = {
+    "IN": r"india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|gurgaon|gurugram|noida|kolkata|ahmedabad|kochi|"
+          r"coimbatore|trivandrum|thiruvananthapuram|jaipur|indore|chandigarh",
+    "CA": r"canada|toronto|vancouver|montreal|ottawa|calgary|edmonton|mississauga|quebec|winnipeg",
+    "DE": r"germany|berlin|munich|frankfurt|d(?:ü|ue?)sseldorf|darmstadt|walldorf|nuremberg",
+    "IL": r"israel|tel aviv|haifa|yokneam|jerusalem|herzliya|ra'?anana|petah", "AR": r"argentina|buenos aires",
+    "CO": r"colombia|bogota|medellin|cork|dublin", "DC": r"bogota", "ID": r"indonesia|jakarta", "LA": r"lagos|paris",
+    "MA": r"krakow", "MI": r"milan", "MD": r"madrid", "CT": r"barcelona", "NH": r"amsterdam", "SD": r"karachi",
+    "TN": r"chennai|coimbatore", "WA": r"perth",
+}
+
+
+_STATE_NEXT = re.compile(rf"^\s+(?:((?i:{_STATE_NAMES}|washington|new york))|({_STATES}))\b")
+_STATE_BEFORE = re.compile(rf"(?:\b((?i:{_STATE_NAMES}|washington|new york))|\b({_STATES}))\s+$")
+
+
+def _own_code(place: str, code: Optional[str]) -> bool:
+    return bool(code and code in _SAME_CODE and re.search(_SAME_CODE[code], place, re.I))
+
+
+def _us_town(location: str) -> bool:
+    m = _TOWN.match(location)
+    return m is not None and not _own_code(m.group(1), m.group(3))
+
+
+def _abroad_by_path(url: str) -> bool:
+    """The link's own words name a place abroad: /job/Armenia-Yerevan/... Not for a U.S. town of that name, which has its
+    state or the country beside it: /job/Vienna-VA/..., /job/VA---Vienna/..., /job/US-OH-Dublin/..."""
+    for part in urlparse(url).path.replace("-", " ").split("/"):
+        for m in NOT_US.finditer(part):
+            state = _STATE_NEXT.search(part[m.end():]) or _STATE_BEFORE.search(part[:m.start()])
+            if not (re.search(r"\bUSA?\b|(?i:united states)", part) or (state and not _own_code(m.group(0), state.group(2)))):
+                return True
+    return False
+
+
+def abroad(location: str) -> bool:
+    """The location names a place outside the U.S. and none in it."""
+    return bool(NOT_US.search(location)) and not _in_us(location, "")
+
+
 def _us_place(location: str) -> bool:
     if NOT_US.search(location) and not re.search(r"(?i)united states|\bUSA\b|\bUS\b", location):
-        return False
+        return _us_town(location)
     return bool(US.search(location))
 
 
@@ -891,8 +942,10 @@ def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> lis
     out: dict[str, Found] = {}
     taken_ids: set[str] = set()
     taken_links: set[str] = set()
-    # a feed's link wins, then a list's, then YC's page (a company's own board is filled by helper; YC's is yours)
-    for f in sorted(found, key=lambda f: 2 if f.source == "yc" else 1 if f.source.startswith("list") else 0):
+    # a feed's link wins, then a list's, then YC's page (a company's own board is filled by helper; YC's is yours), then
+    # Handshake's, where at most a few applications a day are filled and the Submit click is yours
+    last = {"yc": 2, HANDSHAKE: 3}
+    for f in sorted(found, key=lambda f: last.get(f.source, 1 if f.source.startswith("list") else 0)):
         # a list's link carries no id of its own, and its ".../application?embed=true" ending hid the Ashby posting
         # the feed had already found (DriveWealth, 2026-11-18): read the id from the link and compare clean links
         key_id = job_id_key(f.job_id or job_id_from_url(f.url))
@@ -987,7 +1040,12 @@ def check_all(paths: Paths, cfg: Any, found: list[Found], limit: int = 100) -> N
 
     def one(f: Found) -> None:
         try:
-            job = fetch_job(f.url, purpose="resume" if f.how == "you apply" else "apply")
+            if f.source == HANDSHAKE:
+                from .find_handshake import read
+
+                job = read(f)
+            else:
+                job = fetch_job(f.url, purpose="resume" if f.how == "you apply" else "apply")
         except Exception as exc:
             message = (str(exc).splitlines() or [type(exc).__name__])[0][:160]
             if TRANSIENT.search(message):  # Nelnet's SSLError (2026-11-17) isn't a reason to skip the posting

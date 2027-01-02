@@ -29,9 +29,11 @@ RESUME_ONLY = ("yc", "wellfound")  # `helper apply` builds the resume and cover 
 def adapter_for(url: str, purpose: str = "apply") -> ModuleType:
     """The adapter for a posting link. `purpose` "resume" only reads the posting (no form), so sites helper never
     fills can still give their job description for a resume and cover letter."""
-    from . import ashby, generic, greenhouse, icims, lever, oracle, successfactors, workday
+    from . import ashby, generic, greenhouse, handshake, icims, lever, oracle, successfactors, workday
 
     ats = detect_ats(url)
+    if handshake.parse_ref(url):  # read and filled in the university browser he signed in to; Submit is his (2027-01-02)
+        return handshake
     if ats == "greenhouse" or greenhouse.parse_ref(url):
         return greenhouse
     if ats == "lever" and lever.parse_ref(url):
@@ -49,11 +51,13 @@ def adapter_for(url: str, purpose: str = "apply") -> ModuleType:
     if ats == "workday":
         raise NeedsUser("This Workday link isn't a job posting (it should contain /job/<location>/<title>_<id>). Open "
                         "the posting on Workday and use that link.")
-    if ats in ("linkedin", "handshake"):
-        site = "LinkedIn Easy Apply" if ats == "linkedin" else "Handshake"
-        raise NeedsUser(f"helper never automates {site} (rule 7). Find this job on the company's own careers page and "
-                        "use that link. If you want, I can read the job description from this posting so the resume "
-                        "can still be built: `helper resume --jd-file ...`.")
+    if ats == "handshake":
+        raise NeedsUser("This Handshake link isn't a job posting (it should contain /jobs/<number>). Open the posting on "
+                        "Handshake and use that link.")
+    if ats == "linkedin":
+        raise NeedsUser("helper never automates LinkedIn Easy Apply (rule 7). Find this job on the company's own careers "
+                        "page and use that link. If you want, I can read the job description from this posting so the "
+                        "resume can still be built: `helper resume --jd-file ...`.")
     if ats in MANUAL:
         if purpose == "resume" and ats in RESUME_ONLY:  # plain requests, never a browser
             from . import wellfound, yc

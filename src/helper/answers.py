@@ -3089,7 +3089,7 @@ def _full_address(a: Any) -> Optional[str]:
 
 _ADDRESS_PARTS = frozenset({"address_line2", "address_city", "address_state", "address_zip", "address_country"})
 # sites that plan one page, or one late-appearing block, at a time: a lone address box there is only part of the form
-_PAGE_BY_PAGE_SITES = frozenset({"workday", "icims", "oracle", "successfactors"})
+_PAGE_BY_PAGE_SITES = frozenset({"workday", "icims", "oracle", "successfactors", "handshake"})
 
 
 def _lone_address(answers: list[PlannedAnswer], ctx: AnswerContext) -> None:

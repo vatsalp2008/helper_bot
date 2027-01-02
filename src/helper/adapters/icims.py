@@ -176,6 +176,7 @@ class FlowContext:  # the same shape as Workday's, so apply.py drives both
     replaced: dict[str, str] = field(default_factory=dict)  # the date SuccessFactors showed on each file taken out
     # the choice questions helper left blank and Vatsal answered in the window, once the application is sent
     his_answers: Callable[[list[Any]], None] = lambda answers: None
+    posting: str = ""  # the posting's own link: Handshake's sign-in pages don't say which posting they lead to
 
 
 def app_frame(page: Any) -> Optional[Any]:

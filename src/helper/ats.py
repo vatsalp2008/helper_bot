@@ -87,6 +87,8 @@ _JOB_ID_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # Work at a Startup's /jobs/<n> is YC's own posting number (the job id helper stores for a YC posting); a
     # ycombinator.com link names the posting by a short code instead, so it's compared by its link
     ("yc", re.compile(r"workatastartup\.com/jobs/(\d+)")),
+    # one Handshake posting under its own page, the search's address and a school's host
+    ("handshake", re.compile(r"(?i)joinhandshake\.com/(?:stu/|public/)?(?:jobs|job-search|postings)/(\d+)(?:[/?#]|$)")),
     # wellfound.com/jobs/<n>-<title> and wellfound.com/company/<slug>/jobs/<n>-<title> are one posting
     ("wellfound", re.compile(r"(?:wellfound\.com|angel\.co)/(?:company/[^/]+/)?jobs/(\d+)")),
 ]
@@ -243,12 +245,18 @@ def startup_posting(url: Optional[str]) -> Optional[str]:
     return None
 
 
+_HANDSHAKE_JOB_RE = re.compile(r"(?i)^https?://(?:[\w-]+\.)*joinhandshake\.com/(?:stu/|public/)?(?:jobs|job-search|postings)/(\d+)"
+                               r"(?:[/?#]|$)")
+
+
 def clean_url(url: str) -> str:
     """The posting link without tracking parameters (fbclid, utm_*, gh_src...), so it is what gets stored."""
     from urllib.parse import urlencode, urlunparse
 
     if (startup := startup_posting(url)) is not None:  # their links carry only tracking in the query
         return startup
+    if (number := _HANDSHAKE_JOB_RE.search(url.strip())) is not None:  # /stu/jobs, /job-search/<n>?..., a school's own host
+        return f"https://app.joinhandshake.com/jobs/{number.group(1)}"
     parsed = urlparse(url.strip())
     query = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if not _TRACKING_KEYS.match(k)]
     return urlunparse(parsed._replace(query=urlencode(query), fragment=""))

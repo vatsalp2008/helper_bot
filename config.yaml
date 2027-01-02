@@ -28,3 +28,10 @@ fill_certifications: false        # Workday's Certifications section (Vatsal, 20
 max_browser_windows: 0           # helper fills open side by side; 0 = no limit (Vatsal, 2026-11-16: the job hunt)
 stuck_window_hours: 24            # `helper fill --keep-open`: a window that stopped for you stays open this long
 shared_profile_resume: true       # where a career site keeps one resume on your profile (Oracle, SuccessFactors, Amazon...), write it for your other open roles there too (Vatsal, 2027-01-01); false = for the new posting only
+university_search:                # `helper find` on Handshake, in the university window you signed in to (Vatsal, 2026-12-15); paced, newest first
+  sites: [handshake]              # [] = don't search there
+  terms: [software engineer, software engineer intern, data science, data analyst, data engineer, machine learning, AI engineer, product manager, business analyst, supply chain analyst, quantitative, full stack developer]
+  max_pages: 5                    # result pages per term (25 postings each)
+  max_postings: 40                # postings opened in one search, to learn how each is applied to
+  pause_seconds: [2, 5]           # between two pages (min, max)
+university_daily_limit: {handshake: 5, nuworks: 10}   # applications helper fills there in a day; remove a site for no limit

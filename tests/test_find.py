@@ -141,6 +141,30 @@ def test_german_style_gender_tags_mean_not_us() -> None:  # GE Aerospace, 2026-1
     assert wanted("Software Engineer Intern (AI/ML)", "Remote - US")
 
 
+def test_a_us_town_with_a_namesake_abroad_is_told_by_its_state() -> None:
+    """"Dublin, OH", "Vienna, VA" and "Vancouver, WA" were left out of every search as abroad (2027-01-02)."""
+    for place in ("Dublin, OH", "Dublin, Ohio", "Vancouver, WA", "Vancouver, Washington", "London, KY", "Manchester, NH",
+                  "Melbourne, Florida", "Paris, Texas", "Rome, New York", "Warsaw, IN", "Milan, Michigan", "Dublin, CA",
+                  "Vienna, VA", "Perth Amboy, NJ", "Peru, IN", "Remote, Dublin, Ohio", "Dublin, OH; Toronto, Canada",
+                  "Dublin, Ohio, United States", "Dublin, OH (Hybrid)", "Vienna, VA 22182", "Vienna, VA, 22182",
+                  "Dublin - OH", "Hybrid - Dublin, OH"):
+        assert wanted("Software Engineer Intern", place), place
+    # a code that is also that very city's country or province, a country named after it, or no state at all
+    for place in ("Dublin", "Dublin, Ireland", "Hyderabad, IN", "Mumbai, MH, IN", "Chennai, TN", "Chennai, TN, India",
+                  "Toronto, CA", "Berlin, DE", "Tel Aviv, IL", "Bogota, CO", "Bogota, DC", "Milan, MI", "Milan, MI, IT",
+                  "Madrid, MD, ES", "Amsterdam, NH", "Perth, WA", "Krakow, MA", "Vancouver, BC", "London, Ontario",
+                  "Melbourne, Victoria", "Paris, La Defense", "London, in person"):
+        assert not wanted("Software Engineer Intern", place), place
+    # a Workday link names the place too
+    site = "https://mock.wd1.myworkdayjobs.com/Careers/job/"
+    for path in ("Vienna-VA/Software-Engineer-Intern_R1", "VA---Vienna/Software-Engineer-Intern_R1", "US-OH-Dublin/Intern_R1",
+                 "Dublin-Ohio/Software-Engineer-Intern_R1", "Dublin-United-States/Software-Engineer-Intern_R1"):
+        assert wanted("Software Engineer Intern", "2 Locations", site + path), path
+    for path in ("Vienna/Software-Engineer-Intern_R1", "Dublin-Ireland/Intern_R1", "IN-Kochi/Intern_R1", "Hyderabad-IN/Intern_R1",
+                 "DE-Frankfurt/Intern_R1", "Remote/Software-Engineer-Intern---Mexico-City_R1", "Ohio/Intern-London-Office_R1"):
+        assert not wanted("Software Engineer Intern", "2 Locations", site + path), path
+
+
 def test_remote_in_another_country_is_not_us() -> None:  # NVIDIA Armenia, 2026-11-23
     assert not wanted("Software Engineering Intern", "Armenia, Yerevan; Armenia, Remote")
     assert not wanted("Software Engineering Intern", "Remote - Ukraine")

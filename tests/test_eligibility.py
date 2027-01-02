@@ -1022,7 +1022,7 @@ def test_a_posting_in_another_country_is_blocked() -> None:  # GE Aerospace, 202
     asana = check("Join our Summer 2027 Engineering Internship Program.", location="Vancouver, BC")  # 2026-12-12
     assert asana.blocked and levels(asana)["outside_us"] == "blocker"
     assert any("Canada" in f.message for f in asana.flags if f.id == "outside_us")
-    for place in ("Remote", "Boston, MA (New England)", "Albuquerque, New Mexico", "Poland, OH", "Remote - US or Canada",
+    for place in ("Remote", "Boston, MA (New England)", "Albuquerque, New Mexico", "Poland, OH", "Poland, Ohio", "Remote - US or Canada",
                   "Toronto, Canada; New York, NY, United States", "Vancouver, WA", "Toronto, ON; Seattle, WA"):
         assert "outside_us" not in levels(check("Build data tools.", location=place)), place
 

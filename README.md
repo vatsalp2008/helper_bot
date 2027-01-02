@@ -132,7 +132,8 @@ To get only the resume and cover letter, use `helper resume <link>`. For a posti
 | SuccessFactors | Filled page by page with the application login (account created if needed; the emailed passcode read from Gmail), stopping at Apply for review. |
 | Taleo, SmartRecruiters, UKG, Dayforce | Never filled, because they need an account at each company. `helper resume <link>` still builds the resume and cover letter. |
 | YC (Work at a Startup), Wellfound | Never signed in to or filled. `helper find` scans YC companies' own Greenhouse, Lever and Ashby boards (filled as usual) and lists postings found only on YC as yours. Their runs build the resume, the cover letter and a note to the founders for `helper assist`'s paste sheet. Wellfound turns helper away, so paste its description: `helper resume <link> --jd-file F --company C --role R`. |
-| LinkedIn Easy Apply, Handshake | Refused. Find the job on the company's own site; helper can still read the description for a resume. |
+| Handshake | Searched and filled in helper's own university window: run `helper login handshake` once and sign in there yourself (helper never types your university login). `helper find` lists new postings, and `helper fill` puts the resume, the letter and the answers in Handshake's Apply window. Submit Application is always yours. At most 5 a day (`university_daily_limit`). A posting applied to on the employer's own site is filled there instead. |
+| LinkedIn Easy Apply | Refused. Find the job on the company's own site; helper can still read the description for a resume. |
 | Sign-in pages, robot checks | Left to you. helper never solves a CAPTCHA, never gets around a site's bot filter, and never creates accounts outside Workday. |
 
 ### Auto-submit (off by default)
@@ -210,5 +211,5 @@ Exit codes:
 - No invented facts: every bullet, skill, title, date and number traces to the master list.
 - Metrics are real; a bullet without one says so instead of estimating.
 - No GPA on resumes or cover letters, no em dashes, no summary section.
-- Never solves CAPTCHAs, never automates LinkedIn Easy Apply or Handshake, never creates accounts (Workday and iCIMS excepted).
+- Never solves CAPTCHAs, never automates LinkedIn Easy Apply, never submits on Handshake, never creates accounts (Workday, iCIMS and SuccessFactors excepted).
 - Stops when unsure, never retries a submit, and checks eligibility before building anything.

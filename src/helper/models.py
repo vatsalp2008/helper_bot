@@ -40,6 +40,25 @@ def find_gpa_keys(data: Any, path: str = "") -> list[str]:
 # --------------------------------------------------------------------------- config.yaml
 
 
+class UniversitySearch(StrictModel):
+    """`helper find`'s part in the university browser (Vatsal, 2026-12-15): paced, and only while he's signed in there."""
+
+    sites: list[Literal["handshake"]] = Field(default_factory=list)  # empty: not searched
+    terms: list[str] = Field(default_factory=lambda: [
+        "software engineer", "software engineer intern", "data science", "data analyst", "data engineer", "machine learning",
+        "AI engineer", "product manager", "business analyst", "supply chain analyst", "quantitative", "full stack developer"])
+    max_pages: int = Field(5, ge=1, le=20)  # result pages per term, 25 postings each, newest first
+    max_postings: int = Field(40, ge=0)  # postings opened in one search, to learn how each is applied to
+    pause_seconds: tuple[float, float] = (2, 5)  # between two pages
+
+    @field_validator("pause_seconds")
+    @classmethod
+    def _order(cls, v: tuple[float, float]) -> tuple[float, float]:
+        if v[0] < 0 or v[1] < v[0]:
+            raise ValueError("must be [min, max] with 0 <= min <= max")
+        return v
+
+
 class Config(StrictModel):
     projects_per_resume: int = Field(5, ge=1, le=8)
     bullets_per_item: int = Field(2, ge=1, le=4)
@@ -81,6 +100,9 @@ class Config(StrictModel):
     university_profile_dir: str = "~/.helper/browser-profile-nu"
     university_debug_port: int = Field(9333, ge=1024, le=65535)
     university_sites: dict[str, str] = Field(default_factory=dict)  # home page overrides: {"nuworks": "https://..."}
+    university_search: UniversitySearch = Field(default_factory=UniversitySearch)
+    # applications helper fills there in one day; over it `helper fill` stops with exit 4. A site not named has no limit
+    university_daily_limit: dict[str, int] = Field(default_factory=lambda: {"handshake": 5, "nuworks": 10})
 
     @field_validator("default_grad_date", "alt_grad_date", "immediate_start_target", "free_from")
     @classmethod

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Mock Handshake</title></head>
+<body>
+<!-- A hand-written stand-in for Handshake's posting page and its Apply window (no real data): the same roles, ids, names and
+     data requests as the page Vatsal recorded on 2026-12-15. What each posting is comes from the test (MOCK). -->
+<nav><a href="/job-search">Jobs</a><form id="site-search"><input type="search" name="q" aria-label="Search Handshake"></form></nav>
+<main id="skip-to-content"><div data-hook="job-details-page" id="posting"><p>Loading</p></div></main>
+<div id="floating-controls-portal"></div>
+<div id="modals"></div>
+<div role="dialog" hidden aria-label="Withdraw"><button type="button">Withdraw</button></div>
+<script>
+const M = window.MOCK, id = (location.pathname.match(/\/jobs\/(\d+)/) || [])[1];
+const ask = (name, variables) => fetch('/hs/graphql', {method: 'POST', headers: {'content-type': 'application/json'},
+  body: JSON.stringify({operationName: name, variables, query: `query ${name} { x }`})}).then(r => r.json());
+const el = html => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+let uploads = 0;
+
+async function draw() {
+  if (location.pathname.startsWith('/job-search')) {
+    const q = new URLSearchParams(location.search);
+    const found = (await ask('JobSearchQuery', {query: q.get('query'), page: +q.get('page'), sort: q.get('sort'), size: +q.get('per_page')})).data.jobSearch.edges;
+    history.replaceState(null, '', (found.length ? '/job-search/' + found[0].node.job.id : '/job-search') + location.search);
+    document.getElementById('posting').innerHTML = found.map(e => `<p>${e.node.job.title}</p>`).join('');
+    return;
+  }
+  if (!id) { document.getElementById('posting').innerHTML = '<h1>Welcome back</h1>'; return; }
+  const job = (await ask('GetExtendedJobDetails', {id})).data.job;
+  ask('GetJobDetailsUserData', {id});
+  const at = document.getElementById('posting');
+  if (!job) { at.innerHTML = '<h1>This job is no longer available</h1>'; return; }
+  if (job.applied) { at.innerHTML = `<h1>${job.title}</h1><p>Applied on ${job.applied}</p><div>${job.description}</div>`; return; }
+  const name = {EXTERNAL: 'Apply externally', HANDSHAKE_AND_EXTERNAL: 'Apply externally'}[job.jobApplySetting.applyType] || M.button || 'Apply';
+  at.innerHTML = `<h1>${job.title}</h1><p>${job.employer.name}</p><div class="apply"></div><h2>At a glance</h2><div>${job.description}</div>`;
+  for (const where of [at.querySelector('.apply'), document.getElementById('floating-controls-portal')]) {
+    const b = el(`<button type="button">${name}</button>`);
+    b.onclick = () => M.direct ? send(job, {}) : name === 'Apply externally' && job.jobApplySetting.applyType === 'EXTERNAL'
+      ? ask('CreateJobApplication', {jobId: id, external: true}) : open(job);
+    where.append(b);
+  }
+}
+
+const DOCS = {1: ['resume', 'Resume'], 2: ['cover letter', 'Cover Letter'], 3: ['transcript', 'Transcript'], 4: ['other document', 'Other Document']};
+function open(job) {
+  const two = job.jobApplySetting.applyType === 'HANDSHAKE_AND_EXTERNAL';
+  const w = el(`<div role="dialog" tabindex="-1" aria-labelledby="apply-modal-title-${id}"><h2 id="apply-modal-title-${id}">
+    ${two ? 'Step 1: Submit Documents on Handshake' : `Apply to ${job.employer.name}`}</h2>
+    <button type="button" aria-label="Cancel application" data-hook="apply-modal-close-button"></button>
+    <div data-hook="apply-modal-content"><form>${M.mismatch ? '<div>Your school year does not match what is requested for this job.</div>' : ''}
+    <div class="docs"></div><div class="asks"></div><button type="button" class="send">${two ? 'Step 2: External Application' : 'Submit Application'}</button></form></div></div>`);
+  (M.documents || []).forEach((kind, i) => w.querySelector('.docs').append(box(kind, i, M.earlier && M.earlier[kind])));
+  (M.questions || []).forEach((q, i) => w.querySelector('.asks').append(el(`<fieldset><legend>${q}</legend><div role="radiogroup" id="g${i}">
+    <div><label for="g${i}y">Yes</label><input id="g${i}y" type="radio" name="g${i}" aria-label="Yes" value="yes"></div>
+    <div><label for="g${i}n">No</label><input id="g${i}n" type="radio" name="g${i}" aria-label="No" value="no"></div></div></fieldset>`)));
+  w.querySelector('[aria-label="Cancel application"]').onclick = () => w.remove();
+  w.querySelector('.send').onclick = () => send(job, state(w), w);
+  document.getElementById('modals').append(w);
+}
+
+function box(kind, i, earlier) {
+  const [name, field] = DOCS[kind], head = `apply-modal-document-heading-${id}-${kind}-${i}`;
+  const f = el(`<fieldset aria-labelledby="${head}"><h4 id="${head}">Attach your ${name}</h4></fieldset>`);
+  const card = (file, number, fresh) => {
+    f.querySelectorAll(':scope > div').forEach(d => d.remove());
+    const c = el(`<div role="status" aria-label="alert positive"><h5>${file}</h5><a href="/docs/${number}">Preview document</a>
+      ${fresh && kind === 1 ? `<div><label for="d${i}"><p>Set as default resume</p></label><input type="checkbox" id="d${i}" name="makeNewResumePublic" ${M.ticked ? 'checked' : ''}></div>` : ''}
+      <button type="button" aria-label="Close"></button></div>`);
+    c.querySelector('button').onclick = () => { if (!M.stuck) { c.remove(); empty(); } };
+    f.append(c);
+  };
+  const empty = () => {
+    const s = el(`<div data-hook="apply-modal-document-search"><input type="search" role="combobox" placeholder="Search your ${name}s">
+      <select hidden><option value="700001">700001</option></select><span>or</span><label>Upload new</label>
+      <input type="file" name="file-${field}" data-hook="apply-modal-document-upload-input"><p>Max file size: 1 MB</p></div>`);
+    s.querySelector('input[type=file]').onchange = e => { const file = e.target.files[0]; uploads += 1;
+      if (!M.broken) setTimeout(() => card(file.name, 800000 + uploads, true), 250); };
+    f.append(s);
+  };
+  earlier ? card(earlier, 700001, false) : empty();
+  return f;
+}
+
+const state = w => ({files: [...w.querySelectorAll('[role=status]')].map(c => [c.querySelector('h5').innerText, c.querySelector('a').getAttribute('href')]),
+  ticked: [...w.querySelectorAll('input:checked')].map(i => i.name + '=' + i.value)});
+async function send(job, what, w) {
+  const answer = await ask('CreateJobApplication', {jobId: id, input: what}).catch(() => null);
+  if (answer && answer.data && answer.data.createJobApplication) { if (w) w.remove();
+    document.getElementById('posting').innerHTML = `<h1>${job.title}</h1><p>Applied on January 2, 2027</p>`;
+    document.getElementById('floating-controls-portal').innerHTML = ''; }
+}
+draw();
+</script>
+</body>
+</html>

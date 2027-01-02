@@ -49,18 +49,24 @@ ANSWER_RULES = [
 
 
 MULTI_PAGE = {"workday": "Workday", "icims": "iCIMS", "oracle": "Oracle",  # questions appear page by page
-              "successfactors": "SuccessFactors"}
+              "successfactors": "SuccessFactors", "handshake": "Handshake"}
 
 
 def fetch_job(url: str, jd_text: Optional[str] = None, purpose: str = "apply") -> Job:
     from .adapters import adapter_for
-    from .ats import clean_url
+    from .ats import clean_url, detect_ats
 
     url = clean_url(url)
     job: Job = adapter_for(url, purpose).fetch_job(url)
-    if job.apply_url and job.ats != "icims":  # a company page whose Apply button leads to iCIMS, Taleo...
+    if purpose == "apply" and detect_ats(url) == "handshake":  # its Apply can lead to the employer's own site
+        from .adapters import MANUAL, handshake, manual_stop
+
+        if job.ats in MANUAL:
+            raise manual_stop(MANUAL[job.ats], job.url or url)
+        if job.ats == "handshake" and job.apply_url:
+            raise handshake.external_stop(job)
+    if job.apply_url and job.ats not in ("icims", "handshake"):  # a company page whose Apply button leads to iCIMS, Taleo...
         from .adapters import MANUAL, icims, manual_stop, successfactors
-        from .ats import detect_ats
 
         site = MANUAL.get(detect_ats(job.apply_url))
         if site and purpose == "apply":
@@ -620,6 +626,46 @@ def _claim_run(folder: Path, run_id: str) -> None:
     atexit.register(release)
 
 
+UNIVERSITY = ("handshake",)  # filled in the university browser he signed in to; Submit there is always his
+
+
+def _take_a_turn(paths: Paths, cfg: Config, run_id: str, site: str) -> Callable[[], None]:
+    """One of the day's fills on a university site, counted by run, so filling the same run again doesn't count twice. Over
+    `university_daily_limit` nothing opens (exit 4). Returns what gives the turn back when nothing was filled."""
+    from .tracker import repo
+    from .tracker.commands import open_db
+
+    key = f"filled_today:{site}"
+    today = date.today().isoformat()
+
+    def change(add: bool) -> None:
+        conn = open_db(paths, cfg)
+        try:
+            conn.commit()
+            conn.execute("BEGIN IMMEDIATE")  # several fills can start at once
+            data = json.loads(repo.get_state(conn, key) or "{}")
+            runs = list(data.get("runs") or []) if data.get("day") == today else []
+            limit = cfg.university_daily_limit.get(site)
+            if add and run_id not in runs:
+                if limit is not None and len(runs) >= limit:
+                    raise NeedsUser(f"helper has filled {len(runs)} {MULTI_PAGE[site]} application(s) today, its daily limit "
+                                    f"there (university_daily_limit in config.yaml). Run `helper fill {run_id} --keep-open` "
+                                    "tomorrow, or raise the limit.")
+                runs.append(run_id)
+            elif not add:
+                runs = [r for r in runs if r != run_id]
+            repo.set_state(conn, key, json.dumps({"day": today, "runs": runs}))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def give_back() -> None:
+        change(False)
+
+    change(True)
+    return give_back
+
+
 def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, wait_minutes: Optional[float] = None,
              headless: Optional[bool] = None, poll_seconds: float = 2.0, vatsal_submit: bool = False) -> FillOutcome:
     from .adapters import adapter_for
@@ -647,9 +693,16 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
             return FillOutcome("dry_run", f"Would open {job.url or job.apply_url}, click Apply, sign in or create the "
                                           "SuccessFactors account (its emailed passcode read from Gmail), then fill the "
                                           "application page and stop at Apply.")
+        if job.ats in UNIVERSITY:
+            return FillOutcome("dry_run", f"Would open {job.url} in the university browser you signed in to, click Apply, "
+                                          "put this run's resume (and letter) in its window, answer its questions, and "
+                                          "stop: you click Submit Application.")
         return FillOutcome("dry_run", f"Would fill {job.apply_url or job.url} with:\n{format_plan(plan)}")
     if not pdf.is_file():
         raise HelperError(f"the resume PDF is missing: {rel(paths, pdf)}")
+    if job.ats in UNIVERSITY and vatsal_submit:  # his rule for these sites: "helper fills, I click Submit"
+        raise NeedsUser(f"helper never clicks Submit on {MULTI_PAGE[job.ats]} (Vatsal, 2026-12-15): run `helper fill {run_id} "
+                        "--keep-open` without --submit, then look it over and click Submit Application yourself.")
     if job.ats == "successfactors":  # a company career site that applies on SuccessFactors
         from .adapters import successfactors as adapter
     else:
@@ -676,13 +729,17 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
         mode = "review"
         _say("helper already clicked Submit on this run once, so it never clicks it again (rule 10): fill only, and "
              "you submit.")
+    give_back = _take_a_turn(paths, cfg, run_id, job.ats) if job.ats in UNIVERSITY else None
     _HUNT.update(paths=paths, cfg=cfg, run_id=run_id)
     from .hunt import on_fill_started
 
     on_fill_started(paths, cfg, run_id)
     if hasattr(adapter, "run_flow"):
-        return _fill_flow(paths, cfg, state, job, pdf, adapter, profile, wait, headless, poll_seconds, mode,
-                          vatsal_submit=vatsal_submit)
+        outcome = _fill_flow(paths, cfg, state, job, pdf, adapter, profile, wait, headless, poll_seconds, mode,
+                             vatsal_submit=vatsal_submit)
+        if give_back is not None and not any(r.ok for r in outcome.results):
+            give_back()  # nothing went into a form (closed, already applied, not signed in): it doesn't count
+        return outcome
     submit_seen = {"value": False}
     seen = {"captcha": False}
     with browser_session(paths, cfg, headless=headless) as context:
@@ -1169,8 +1226,10 @@ def _submit_watcher(adapter: Any, submit_seen: dict[str, bool], folder: Path) ->
     """Counts the site's submit request, and notes which request it was in submit_requests.log: three Illumio forms
     were logged as submitted while their screenshots showed the form untouched (2026-11-23), and nothing said which
     request had counted."""
+    submits = getattr(adapter, "submits", None)  # Handshake sends everything to one address: the request says what it is
+
     def watch(req: Any) -> None:
-        if adapter.is_submit_request(req.url, req.method):
+        if submits(req) if submits is not None else adapter.is_submit_request(req.url, req.method):
             submit_seen["value"] = True
             try:
                 with (folder / "submit_requests.log").open("a", encoding="utf-8") as log:
@@ -1297,12 +1356,14 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
             pauses.append(text.splitlines()[0][:120])
         _say(text)
 
-    if mode == "auto" and job.ats == "successfactors":
+    if mode == "auto" and job.ats in UNIVERSITY:
+        mode = "review"  # nothing to say: Submit there is never helper's
+    elif mode == "auto" and job.ats == "successfactors":
         _say("Auto-submit: helper clicks SuccessFactors' Apply once the draft is saved and nothing is missing (Vatsal, "
              "2026-12-23).")
     elif mode == "auto" and job.ats in REVIEW_ONLY:
         _say(f"Auto-submit is off for this run: {REVIEW_ONLY[job.ats]}.")
-    with browser_session(paths, cfg, headless=headless) as context:
+    with _flow_browser(paths, cfg, job, headless) as context:
         page = context.pages[0] if context.pages else context.new_page()
         page.on("request", _submit_watcher(adapter, submit_seen, folder))
         hops: list[str] = []  # every address the window's navigations went through, redirects too
@@ -1324,6 +1385,10 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
             from .adapters import successfactors
 
             successfactors.DEBUG_DIR = folder
+        if job.ats == "handshake":
+            from .adapters import handshake
+
+            handshake.DEBUG_DIR = folder
         flow = adapter.FlowContext(
             company=job.company, plan=plan_page, ask_claude=ask_claude, resume_pdf=pdf, work=work, schools=schools,
             skills=_resume_skills(folder), certifications=_certifications(paths) if cfg.fill_certifications else [],
@@ -1331,7 +1396,8 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
             say=say, pause=make_pause(cfg), credentials=_credentials(paths, job.ats, job),
             has_account=(_has_workday_account(paths, cfg, state, job) if job.ats == "workday"
                          else _has_sf_account(paths, job) if job.ats == "successfactors" else False), go_on=go_on,
-            from_email=mailcodes.fetcher(paths, job.company, say),
+            # a university site's sign-in codes (SSO, Duo) are never helper's
+            from_email=mailcodes.fetcher(paths, job.company, say) if job.ats not in UNIVERSITY else None,
             on_account=lambda kind: _note_account(paths, job),
             applicant={"first": profile.tier1.first_name or "", "last": profile.tier1.last_name or "",
                        "country": profile.tier1.address.country or "", "phone": profile.tier1.phone or ""},
@@ -1353,6 +1419,7 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
                      + "; ".join(a.label for a in answers))
 
         flow.his_answers = his_answers
+        flow.posting = job.url or ""  # Handshake's sign-in pages don't say which posting they lead to
         # SuccessFactors clicks Apply itself once the draft is saved and nothing is missing (Vatsal, 2026-12-23: "if
         # the draft is saved successfully, click apply automatically without waiting for me"); once per run (rule 10:
         # mode is "review" when an earlier fill already clicked)
@@ -1376,6 +1443,8 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
         write_json(folder / "fill_log.json", [vars(r) for r in result.results])
         if getattr(result, "closed", None):  # nothing to fill or send: the window closes now, not after a day
             return _posting_closed(paths, cfg, state, result.closed, result.results)
+        if getattr(result, "applied", None):  # he applied to this posting there himself
+            return _applied_already(paths, cfg, state, job, result.applied)
         if getattr(result, "down", False) and not any(r.ok for r in result.results):
             return _site_down(paths, cfg, state, "Workday is down (its 'currently unavailable' page)")
         _record_status(paths, cfg, state, "filled")
@@ -1409,6 +1478,58 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
                         mode="auto" if submitted_by_helper else "review",
                         problems=run_problems(result.results, False, pauses + ([] if result.reached_review else
                                                                                 ["stopped before the Review page"])))
+
+
+def _flow_browser(paths: Paths, cfg: Config, job: Job, headless: Optional[bool]) -> Any:
+    """The browser a page-by-page fill works in: helper's own window, or, for a university site, a tab of helper's own in the
+    browser he signed in to (only that tab is closed at the end)."""
+    if job.ats in UNIVERSITY:
+        from . import university
+
+        return university.tab(paths, cfg)
+    return browser_session(paths, cfg, headless=headless)
+
+
+def _applied_already(paths: Paths, cfg: Config, state: Any, job: Job, when: str) -> FillOutcome:
+    """The site says he already applied to this posting (Handshake's "Applied on December 15, 2026"): the run's own
+    application takes that day and counts as applied, unless the tracker has the posting already."""
+    from .ats import normalize_url
+    from .tracker import repo
+    from .tracker.commands import export_csv, open_db, push_one
+    from .hunt import on_fill_outcome
+
+    try:
+        day = datetime.strptime(when, "%B %d, %Y").date().isoformat()
+    except ValueError:
+        day = date.today().isoformat()
+    site = MULTI_PAGE.get(job.ats, job.ats)
+    notion = ""
+    conn = open_db(paths, cfg)
+    try:
+        link = normalize_url(job.url)
+        known = next((r for r in conn.execute("SELECT id, job_url, status FROM applications WHERE id != ?",
+                                              (state.application_id or -1,))
+                      if link and normalize_url(r["job_url"]) == link and r["status"] not in ("drafted", "filled", "skipped",
+                                                                                              "failed")), None)
+        if state.application_id:
+            if known is not None:
+                repo.set_status(conn, state.application_id, "skipped",
+                                note=f"the same posting as #{known['id']}, which he applied to on {day}")
+            else:
+                repo.set_status(conn, state.application_id, "applied", note=f"{site} shows he applied on {day}")
+                repo.update(conn, state.application_id, date_applied=day)
+        conn.commit()
+        if state.application_id and known is None:
+            notion = push_one(paths, conn, state.application_id)
+        export_csv(conn, paths.exports / "applications.csv")
+    finally:
+        conn.close()
+    on_fill_outcome(paths, cfg, state.run_id, state.application_id, "confirmed")  # off the job hunt's list
+    set_step(state, "submit", "done", f"{site} shows he applied on {day}")
+    save_state(paths, state)
+    logged = f"It's in the tracker as #{known['id']}." if known is not None else f"Logged as applied that day. {notion}"
+    return FillOutcome("applied", f"{site} shows that you already applied to this posting on {day}: nothing was filled or "
+                                  f"sent now. {logged}".rstrip())
 
 
 def _posting_closed(paths: Paths, cfg: Config, state: Any, words: str, results: list[Any], *,
@@ -2070,6 +2191,8 @@ def _certifications(paths: Paths) -> list[dict[str, Any]]:
 
 def _credentials(paths: Paths, ats: str, job: Optional[Job] = None) -> Optional[Any]:
     """The application login from .env for sites where helper signs in (rule 8's exceptions). Never printed."""
+    if ats in UNIVERSITY:  # Northeastern's SSO and Duo are his alone
+        return None
     if ats == "icims":
         from .adapters.icims import Credentials
 
@@ -2264,8 +2387,8 @@ def _has_workday_account(paths: Paths, cfg: Config, state: Any, job: Job) -> boo
 
 
 ACCOUNT_LABELS = {"oracle": "Oracle sign-in", "icims": "iCIMS account",  # Ralliant's Oracle run said "Workday account"
-                  "successfactors": "SuccessFactors account"}
-SITE_NAMES = {"oracle": "Oracle", "icims": "iCIMS", "successfactors": "SuccessFactors"}
+                  "successfactors": "SuccessFactors account", "handshake": "Handshake sign-in"}
+SITE_NAMES = {"oracle": "Oracle", "icims": "iCIMS", "successfactors": "SuccessFactors", "handshake": "Handshake"}
 
 
 def _settled(results: list[Any]) -> list[Any]:
@@ -2300,7 +2423,10 @@ def _flow_summary(result: Any, planned: list[PlannedAnswer], wait: float, ats: s
     if guesses:
         lines.append("Best guesses (check them on the Review page):")
         lines += [f"  {a.label}: {a.value}" for a in guesses]
-    if result.reached_review:
+    if result.reached_review and ats in UNIVERSITY:
+        lines.append(f"The window is filled up to its Submit button, which is always yours on {SITE_NAMES[ats]}. helper "
+                     f"watches for the confirmation for up to {wait:g} minutes.")
+    elif result.reached_review:
         # Oracle's last page is its Submit page, not Workday's Review page (Stantec, 2026-11-23)
         where = "Workday's Review page" if ats == "workday" else f"the last page ({SITE_NAMES.get(ats, ats)})"
         lines.append(f"Reached {where}. Unless auto-submit goes ahead (below), check everything there and "
@@ -2758,6 +2884,11 @@ def _wait_for_submit(page: Any, adapter: Any, submit_seen: dict[str, bool], wait
             submit_seen["value"] = True
         if submit_seen["value"] and since_submit is None:
             since_submit = time.monotonic()
+        turned_down = getattr(adapter, "refused", None)  # Handshake answers a send it doesn't take with its reasons
+        if since_submit is not None and turned_down is not None and (why := turned_down(page)):
+            _say(f"{getattr(adapter, 'SITE', 'The site').title()} didn't take the application: {_clip(why)}. Nothing was sent. "
+                 "Fix it in the window yourself and submit again; helper keeps watching for the confirmation.")
+            submit_seen["value"], since_submit = False, None
         if since_submit is not None and time.monotonic() - since_submit > 3 and _submit_rejected(page):
             return "rejected"  # the site said outright it didn't take the application (TRI's Lever, 2026-11-17)
         refused = _submit_refused(form, adapter, before) if since_submit is not None and \

@@ -326,6 +326,7 @@ class FlowResult:
     closed: Optional[str] = None  # the site's words when the posting has been taken down
     down: bool = False  # Workday's outage page showed: nothing filled, a later session fills it (Entegris, 2026-12-14)
     start_url: Optional[str] = None  # where the flow began: the posting (SuccessFactors goes back to it, 2026-12-26)
+    applied: Optional[str] = None  # the day the site says he already applied to this posting (Handshake), before any filling
 
 
 def find_form(page: Any, timeout_ms: int = 20000) -> Optional[Any]:

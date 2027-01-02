@@ -29,6 +29,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             shutil.copy(path, root / "data" / path.name)
     config = (REPO / "config.yaml").read_text(encoding="utf-8")
     config = config.replace("~/.helper/browser-profile", str(tmp_path / "browser-profile"))
+    config = config.replace("sites: [handshake]", "sites: []")  # a search in a test never opens Handshake
+    config += f"\nuniversity_profile_dir: {tmp_path / 'browser-profile-nu'}\n"
     (root / "config.yaml").write_text(config, encoding="utf-8")
     monkeypatch.setenv("HELPER_ROOT", str(root))
     monkeypatch.delenv("NOTION_TOKEN", raising=False)
@@ -38,6 +40,21 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("GMAIL_ADDRESS", raising=False)  # tests never read the real inbox
     monkeypatch.delenv("GMAIL_APP_PASSWORD", raising=False)
     return root
+
+
+@pytest.fixture(autouse=True)
+def _no_university_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test may attach to, start or write beside Vatsal's own university browser, where he's signed in to Handshake
+    (2027-01-02): it isn't found, can't be started, and what helper reads there is kept in the test's folder."""
+    from helper import university
+
+    def refuse() -> str:
+        raise AssertionError("a test tried to start the university browser")
+
+    monkeypatch.setattr(university, "_endpoint", lambda port: None)
+    monkeypatch.setattr(university, "_chromium_path", refuse)
+    for name in ("STATE", "LOG", "CAPTURES"):
+        monkeypatch.setattr(university, name, tmp_path / "university" / name.lower())
 
 
 @pytest.fixture

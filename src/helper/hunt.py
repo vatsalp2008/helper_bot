@@ -89,6 +89,8 @@ def latest_find(paths: Paths) -> Optional[Path]:
 
 
 def find_command(paths: Paths, cfg: Any, hours: float, limit: int, check: bool = True) -> str:
+    from concurrent.futures import ThreadPoolExecutor
+
     from . import find
 
     conn = _open(paths, cfg)
@@ -97,7 +99,19 @@ def find_command(paths: Paths, cfg: Any, hours: float, limit: int, check: bool =
         tracker = [r[0] for r in conn.execute("SELECT job_url FROM applications WHERE job_url IS NOT NULL")]
     finally:
         conn.close()
-    found, sources = find.search(paths, hours, urls, ids, tracker)
+    part = None
+    with ThreadPoolExecutor(1) as beside:  # Handshake is read beside the feeds, in the browser he signed in to
+        if "handshake" in cfg.university_search.sites:
+            from . import find_handshake
+
+            part = beside.submit(find_handshake.search_part, paths, cfg, hours, urls, ids)
+        found, sources = find.search(paths, hours, urls, ids, tracker)
+    signed_in: Optional[bool] = None
+    if part is not None:
+        theirs = part.result()
+        found = find.dedupe([*found, *theirs.found], urls, ids)
+        sources.near += theirs.near
+        sources.handshake, signed_in = theirs.said, theirs.signed_in
     found.sort(key=lambda f: str(f.posted_at or ""), reverse=True)  # newest first...
     found.sort(key=lambda f: f.how != "helper fills")  # ...with the postings helper can fill ahead (a stable sort)
     if check:
@@ -110,7 +124,7 @@ def find_command(paths: Paths, cfg: Any, hours: float, limit: int, check: bool =
                 # So does a page location that only leaves out the state: TQL's Avature pages say "Cincinnati" where
                 # the list said "Cincinnati, OH" (2026-11-25). A page naming a place abroad still skips it.
                 title, location = listed[id(f)]
-                if (not find.title_blocked(f.title) and not find.NOT_US.search(f.location or "")
+                if (not find.title_blocked(f.title) and not find.abroad(f.location or "")
                         and find.wanted(title, location or f.location, f.url, f.early)):
                     continue
                 f.eligibility["blockers"] = [f"not a fit for the search: {f.title}"]
@@ -124,6 +138,8 @@ def find_command(paths: Paths, cfg: Any, hours: float, limit: int, check: bool =
                 queue.add(conn, url=f.url, company=f.company, title=f.title, location=f.location, ats=f.ats,
                           source=f.source, posted_at=f.posted_at, job_id=f.job_id, status="skipped",
                           reason=f"ineligible: {blockers[0][:200]}")
+        if signed_in is not None:
+            find_handshake.note_sign_in(conn, signed_in)
         conn.commit()
         refresh(paths, conn)
     finally:

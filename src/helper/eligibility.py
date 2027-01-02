@@ -542,6 +542,12 @@ _US_PLACE_RE = re.compile(
     r"(?i)\b(?:united states|u\.s\.a?\.?|usa|us|north america|the americas)\b"
     r"|(?-i:,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC"
     r"|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b)"
+    # the state written out, as Handshake does: "Poland, Ohio", "Mexico, Missouri" (2027-01-02)
+    r"|,\s*(?:alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois"
+    r"|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana"
+    r"|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon"
+    r"|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia"
+    r"|wisconsin|wyoming|district of columbia)\b"
 )
 _LOCATION_LINE_RE = re.compile(r"(?im)^\s*(?:location|locations|office|based in)\s*:\s*(?P<loc>.+?)\s*$")
 _RETURNING_RE = re.compile(

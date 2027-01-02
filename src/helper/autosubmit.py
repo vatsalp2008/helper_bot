@@ -27,9 +27,13 @@ REVIEW_ONLY = {"icims": "iCIMS runs always stop before Submit for you",
                # its adapter clicks Apply itself after a saved draft with nothing missing (Vatsal, 2026-12-23), so the
                # Review-page gate never runs for it
                "successfactors": "SuccessFactors clicks Apply only after a saved draft with nothing missing",
+               # Vatsal, 2026-12-15: "helper fills, I click Submit". Handshake's terms forbid automated applying and the
+               # account is tied to his university one, so no mode and no word of his makes helper send there
+               "handshake": "you click Submit Application on Handshake yourself (2026-12-15)",
 }
 AUTO_CAPABLE = ("greenhouse", "lever", "ashby", "workday", "generic")  # Workday and company sites from 2026-11-16
-DEDICATED = ("greenhouse", "lever", "ashby", "workday", "icims", "oracle", "successfactors")  # their own adapter
+DEDICATED = ("greenhouse", "lever", "ashby", "workday", "icims", "oracle", "successfactors",  # their own adapter
+             "handshake")  # since 2027-01-02, in the university browser
 STOPPED = ("taleo", "smartrecruiters",  # never filled (rule 8); SuccessFactors is filled since 2026-12-03
            "yc", "wellfound")  # never signed in to or filled (Vatsal, 2026-12-29)
 

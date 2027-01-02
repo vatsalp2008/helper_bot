@@ -3,10 +3,13 @@ trial tools. Fictional data only."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Iterator
+
+import pytest
 
 from helper import university as uni
 from helper.config import Paths
@@ -27,6 +30,50 @@ def test_sign_in_steps_are_told_apart_from_the_portals() -> None:
     assert not uni.signed_in("https://northeastern-csm.symplicity.com/students/?signin_tab=0", "nuworks")
     assert uni.signed_in("https://northeastern-csm.symplicity.com/students/app/jobs", "nuworks")
     assert not uni.signed_in("https://sso.northeastern.edu/idp/x", "handshake")
+    # Handshake sends a visitor who isn't signed in to /access, or to a posting's public copy (2027-01-02)
+    assert not uni.signed_in("https://app.joinhandshake.com/access", "handshake")
+    assert not uni.signed_in("https://app.joinhandshake.com/public/jobs/123?searchId=1", "handshake")
+    assert uni.signed_in("https://app.joinhandshake.com/jobs/123", "handshake")
+    assert uni.signed_in("https://app.joinhandshake.com/job-search/123?query=data", "handshake")
+
+
+@pytest.mark.parametrize("lands, expected", [("https://app.joinhandshake.com/access", False),
+                                             ("https://login.microsoftonline.com/x/oauth2/authorize", False),
+                                             ("https://app.joinhandshake.com/explore", True)])
+def test_the_sign_in_check_looks_in_a_tab_of_its_own(repo: Path, monkeypatch: Any, lands: str, expected: bool) -> None:
+    """A tab Vatsal left open keeps its address after the sign-in ran out, so it can't tell. helper opens its own, sees
+    where the site sends it, and closes only that one."""
+    from helper.config import load_config
+
+    class Page:
+        def __init__(self, url: str) -> None:
+            self.url, self.closed = url, False
+
+        def goto(self, url: str, **_: Any) -> None:
+            self.url, self.next = url, lands
+
+        def wait_for_timeout(self, ms: float) -> None:
+            self.url = self.next  # the site moves on a moment after the page loads
+
+        def evaluate(self, script: str) -> bool:
+            return False  # no password box
+
+        def close(self) -> None:
+            self.closed = True
+
+    his = Page("https://app.joinhandshake.com/jobs/5")
+    context = SimpleNamespace(pages=[his])
+    context.new_page = lambda: context.pages.append(Page("about:blank")) or context.pages[-1]
+
+    @contextmanager
+    def attached(paths: Paths, cfg: Any, url: Any = None) -> Iterator[Any]:
+        yield context
+
+    monkeypatch.setattr(uni, "attached", attached)
+    said: list[str] = []
+    assert uni.login(Paths(repo), load_config(Paths(repo)), "handshake", check=True, say=said.append) is expected
+    assert said == [f"Handshake: {'signed in' if expected else 'not signed in'} ({uni.urlparse(lands).hostname})."]
+    assert context.pages[1].closed and not his.closed and his.url.endswith("/jobs/5")
 
 
 def test_the_university_browser_is_never_disguised(tmp_path: Path) -> None:

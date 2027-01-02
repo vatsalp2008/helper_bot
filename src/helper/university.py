@@ -24,13 +24,13 @@ import re
 import subprocess
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 from urllib.parse import urljoin, urlparse
 
 from .config import Paths
-from .errors import HelperError
+from .errors import HelperError, NeedsUser
 from .models import Config
 
 SITES = ("handshake", "nuworks")
@@ -48,8 +48,25 @@ _SSO_HOST_RE = re.compile(
 _SSO_PATH_RE = re.compile(r"(?i)/(saml2?|adfs|idp|cas/login|oauth2?/authorize|login\.srf)(/|$)")
 _LOGIN_PATH_RE = re.compile(r"(?i)/(login|log-in|signin|sign-in|sign_in|sso)(/|$)")
 _LOGIN_QUERY_RE = re.compile(r"(?i)(^|&)(signin_tab|login)=")
+# where Handshake sends a visitor who isn't signed in: its sign-in page, and its public copy of a posting (2027-01-02)
+_SIGNED_OUT_PATH = {"handshake": re.compile(r"(?i)^/(access|public)(/|$)")}
 STATE = Path.home() / ".helper" / "university-browser.json"
 LOG = Path.home() / ".helper" / "university-browser.log"
+CAPTURES = Path.home() / ".helper" / "captures"  # the postings helper has read there (never his own data)
+FRESH_DAYS = 21  # how long a posting read once counts as read
+
+
+class SignInNeeded(NeedsUser):
+    """The site asks for the university sign-in (SSO and Duo), which is Vatsal's: nothing was read."""
+
+    def __init__(self, site: str) -> None:
+        self.site = site
+        super().__init__(f"helper isn't signed in to {NAMES[site]}. Run `helper login {site}` and sign in once in the window "
+                         "that opens (Northeastern SSO and Duo; helper never types your university login).")
+
+
+class Blocked(HelperError):
+    """The site limits or checks helper (too many requests, a robot check): helper stops there, never around it."""
 
 
 def home_url(cfg: Config, site: str) -> str:
@@ -72,7 +89,9 @@ def signed_in(url: str, site: str) -> bool:
     p = urlparse(url or "")
     if portal_of(url) != site or is_sso(url):
         return False
-    return not (_LOGIN_PATH_RE.search(p.path or "/") or _LOGIN_QUERY_RE.search(p.query or ""))
+    away = _SIGNED_OUT_PATH.get(site)
+    return not (_LOGIN_PATH_RE.search(p.path or "/") or _LOGIN_QUERY_RE.search(p.query or "")
+                or (away is not None and away.search(p.path or "/")))
 
 
 # --------------------------------------------------------------------------- the university browser
@@ -196,6 +215,60 @@ def attached(paths: Paths, cfg: Config, url: Optional[str] = None) -> Iterator[A
             pass
 
 
+class Tab:
+    """What a fill or a read needs of the university browser: only the tabs it opened itself. The others are Vatsal's, or
+    another run's."""
+
+    def __init__(self, context: Any) -> None:
+        self._context = context
+        self.pages: list[Any] = []
+
+    def new_page(self) -> Any:
+        page = self._context.new_page()
+        self.pages.append(page)
+        return page
+
+
+@contextmanager
+def tab(paths: Paths, cfg: Config) -> Iterator[Tab]:
+    """A tab of helper's own in the university browser, closed alone at the end: the browser stays open, signed in."""
+    with attached(paths, cfg) as context:
+        mine = Tab(context)
+        mine.new_page()
+        try:
+            yield mine
+        finally:
+            for page in mine.pages:
+                try:
+                    page.close()
+                except Exception:
+                    pass
+
+
+# --------------------------------------------------------------------------- postings read there
+
+
+def stored(site: str, job_id: str, now: Optional[datetime] = None) -> Optional[dict[str, Any]]:
+    """A posting helper read on the site in the last FRESH_DAYS days, as the site's own fields, else None."""
+    try:
+        data = json.loads((CAPTURES / site / f"{job_id}.json").read_text(encoding="utf-8"))
+        read = datetime.fromisoformat(data["read_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return data if (now or datetime.now()) - read < timedelta(days=FRESH_DAYS) else None
+
+
+def store(site: str, job_id: str, data: dict[str, Any], now: Optional[datetime] = None) -> dict[str, Any]:
+    folder = CAPTURES / site
+    folder.mkdir(parents=True, exist_ok=True)
+    data = {**data, "read_at": (now or datetime.now()).isoformat(timespec="seconds")}
+    path = folder / f"{job_id}.json"
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+    return data
+
+
 def _portal_tab(context: Any, site: str) -> Optional[Any]:
     """An open tab on the site or on one of its sign-in steps (newest first)."""
     for page in reversed(context.pages):
@@ -220,15 +293,22 @@ def login(paths: Paths, cfg: Config, site: str, *, check: bool = False, minutes:
     """Open the site in the university browser and wait while Vatsal signs in (Northeastern SSO and Duo are his;
     helper types nothing). True once the signed-in portal shows."""
     home = home_url(cfg, site)
+    if check:  # in a tab of helper's own: one left open keeps its address after the sign-in ran out
+        with tab(paths, cfg) as mine:
+            page = mine.pages[0]
+            page.goto(home, wait_until="domcontentloaded")
+            for _ in range(8):  # the site sends a visitor who isn't signed in on to its sign-in page
+                page.wait_for_timeout(500)
+                ok = signed_in(page.url, site) and not _password_box(page)
+                if not ok:
+                    break
+            say(f"{NAMES[site]}: {'signed in' if ok else 'not signed in'} ({urlparse(page.url).hostname}).")
+            return ok
     with attached(paths, cfg) as context:
         page = _portal_tab(context, site)
         if page is None:
             page = context.new_page()
             page.goto(home, wait_until="domcontentloaded")
-        if check:
-            ok = signed_in(page.url, site) and not _password_box(page)
-            say(f"{NAMES[site]}: {'signed in' if ok else 'not signed in'} ({urlparse(page.url).hostname}).")
-            return ok
         page.bring_to_front()
         say(f"Sign in to {NAMES[site]} in the university window (Northeastern SSO and Duo). helper never types your "
             f"university login; it waits up to {minutes:g} minutes.")
