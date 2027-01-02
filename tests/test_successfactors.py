@@ -1683,6 +1683,41 @@ def test_an_earlier_application_s_files_are_replaced_with_this_run_s(page: Any, 
     assert rec["saved"] is True and rec["form"]["job1co"] == "Mock Labs"  # the rows are filled after the uploads
 
 
+def test_the_letter_is_replaced_though_the_form_redraws_after_the_resume(page: Any, tmp_path: Path) -> None:
+    # BMW (2027-01-01): the boxes were redrawn while SuccessFactors read the new resume, helper waited for a button that
+    # was gone, and the letter of an earlier application stayed
+    _with_earlier_files(page, redrawLater="1")
+    ctx = flow([], _this_run_s_files(tmp_path), has_account=True)
+    page.goto("https://career8.successfactors.com/portalcareer?company=mockco")
+    assert [(r.field, r.ok) for r in sf._upload_documents(page, ctx)] == [("sf:resume", True), ("sf:cover", True)]
+    rec = _recorded(page)
+    assert (rec["resumeText"], rec["coverText"]) == ("%PDF-1.4 this run's resume", "%PDF-1.4 this run's letter")
+    assert rec["deleted"] == ["resume", "cover"]
+    assert ctx.replaced == {"resume": "(12/22/2026)", "cover": "(12/22/2026)"}
+
+
+def test_an_earlier_file_that_comes_back_leaves_apply_to_vatsal(page: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    _with_earlier_files(page)
+    said: list[str] = []
+    ctx = flow(said, _this_run_s_files(tmp_path), has_account=True)
+    ctx.submit = True
+    save = sf._save_draft
+
+    def saved_over(page: Any) -> Any:  # the save brings the old letter back
+        done = save(page)
+        page.evaluate("() => { const f = JSON.parse(localStorage.getItem('form')); f.docDate_cover = '12/22/2026'; "
+                      "localStorage.setItem('form', JSON.stringify(f)); "
+                      "document.querySelectorAll('[id$=_lastModifiedDate]')[1].textContent = '(12/22/2026)'; }")
+        return done
+
+    monkeypatch.setattr(sf, "_save_draft", saved_over)
+    page.goto("https://career8.successfactors.com/portalcareer?company=mockco")
+    sf.run_flow(page, ctx)
+    assert "applied" not in _recorded(page) and ctx.submit is True  # helper's one click isn't used
+    stop = next(s for s in said if s.startswith("helper stops here"))
+    assert "Cover Letter (the box still has the file of an earlier application" in stop and "Resume/CV" not in stop
+
+
 def test_a_required_file_is_replaced_through_its_edit_button(page: Any, tmp_path: Path) -> None:
     _with_earlier_files(page, resumeRequired="1")  # BMW's and Hubbell's resume: "Edit document", never "Delete"
     said: list[str] = []

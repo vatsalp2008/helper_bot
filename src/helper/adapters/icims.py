@@ -173,6 +173,7 @@ class FlowContext:  # the same shape as Workday's, so apply.py drives both
     is_own_file: Callable[[str, str, Path], bool] = lambda account, kind, path: False
     note_file: Callable[[str, str, Path], None] = lambda account, kind, path: None
     attached: dict[str, str] = field(default_factory=dict)
+    replaced: dict[str, str] = field(default_factory=dict)  # the date SuccessFactors showed on each file taken out
 
 
 def app_frame(page: Any) -> Optional[Any]:

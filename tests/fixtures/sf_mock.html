@@ -230,7 +230,11 @@ function renderForm() {
         f.onchange = async () => { const name = f.files[0].name, text = await f.files[0].text(); S['doc_' + kind] = name; S['docDate_' + kind] = '01/01/2027';
           rec(kind, name); rec(kind + 'Text', text);
           if (kind === 'resume' && !A) { S.jobs = W ? [{company: '', title: ''}, {company: '', title: ''}]
-                                                    : [{company: 'Example Corp', title: 'Software Intern'}]; S.schools = 2; } save(); renderForm(); };
+                                                    : [{company: 'Example Corp', title: 'Software Intern'}]; S.schools = 2; } save();
+          // BMW (2027-01-01): the new file shows, and the form redraws only later, once the resume is read
+          if (kind === 'resume' && localStorage.getItem('redrawLater')) { host.replaceChildren(); draw();
+            app.append(el('div', {style: 'position:fixed;inset:0;z-index:99;background:#fff8'})); setTimeout(renderForm, 2000); }
+          else renderForm(); };
         box.append(el('span', {text: 'Upload from Device'}), f); }; };
     draw(); };
   if (G) documentBox('resume', 'Resume', 'Upload a Resume');  // Grainger: the resume only

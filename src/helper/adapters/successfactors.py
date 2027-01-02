@@ -1376,32 +1376,46 @@ def _box(page: Any, kind: str, forget: bool = False) -> Optional[dict[str, str]]
 
 _SURE_RE = re.compile(r"(?i)\b(delete|remove)\b")
 _OK_RE = re.compile(r"(?i)\s*(ok|yes|delete|remove)\s*")
-_TAKE_OUT_SECONDS = 20
+_TAKE_OUT_SECONDS = 40
+
+
+def _sure(page: Any) -> bool:
+    """Click OK in "Are you sure you want to delete this file?", when it's up."""
+    for dialog in _visible(page, _DIALOG):
+        try:
+            if not _SURE_RE.search(dialog.inner_text()):
+                continue  # another one, such as a session notice, is never answered here
+            buttons = dialog.locator(":is(button, a, [role=button], input[type=button])")
+            for i in range(buttons.count()):
+                b = buttons.nth(i)
+                if b.is_visible() and _OK_RE.fullmatch(b.inner_text() or b.get_attribute("value") or ""):
+                    b.click(timeout=5000)
+                    return True
+        except Exception:
+            continue
+    return False
 
 
 def _take_out(page: Any, kind: str) -> bool:
     """Take the file out of a document box: its "Delete document", then OK in "Are you sure you want to delete this
-    file?". True once the box is empty."""
-    sure = False
-    try:
-        page.main_frame.locator("[data-sf-attach='1']").first.click(timeout=10000)
-        deadline = time.monotonic() + _TAKE_OUT_SECONDS
-        while time.monotonic() < deadline:
-            page.wait_for_timeout(400)
-            if (_box(page, kind) or {}).get("does") == "add":
-                return True
-            for dialog in ([] if sure else _visible(page, _DIALOG)):
-                if not _SURE_RE.search(dialog.inner_text()):
-                    continue  # another one, such as a session notice, is never answered here
-                buttons = dialog.locator(":is(button, a, [role=button], input[type=button])")
-                for i in range(buttons.count()):
-                    b = buttons.nth(i)
-                    if b.is_visible() and _OK_RE.fullmatch(b.inner_text() or b.get_attribute("value") or ""):
-                        b.click(timeout=5000)
-                        sure = True
-                        break
-    except Exception:
-        pass
+    file?". True once the box is empty. After a new resume the form redraws every box while SuccessFactors reads it, so
+    the button is found again before each click: helper waited for the one it had marked, which was gone, and BMW's
+    letter of an earlier application stayed (2027-01-01)."""
+    deadline = time.monotonic() + _TAKE_OUT_SECONDS
+    answer = again = 0.0  # when to click next: the question takes a moment to come up, and the file a moment to go
+    while time.monotonic() < deadline:
+        box = _box(page, kind)  # also marks the box's button
+        if box and box["does"] == "add":
+            return True
+        if time.monotonic() >= answer and _sure(page):
+            answer = again = time.monotonic() + 8
+        elif box and time.monotonic() >= again:
+            try:
+                page.main_frame.locator("[data-sf-attach='1']").first.click(timeout=3000)
+                again = time.monotonic() + 5
+            except Exception:  # redrawn, or something lies over it
+                _close_popups(page)
+        page.wait_for_timeout(400)
     _dump(page, f"replace_{kind}")  # what stopped it, for the next fix
     return False
 
@@ -1439,9 +1453,21 @@ def _upload_documents(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
             common.note_file(ctx, account, kind, path)
             if holds:
                 ctx.say(f"{label}: the form had a file from an earlier application; this run's is in its place.")
+                if box and box["date"] and (_box(page, kind) or {}).get("date") not in (None, "", box["date"]):
+                    ctx.replaced[kind] = box["date"]
         results.append(common.FieldResult(f"sf:{kind}", label, bool(ok), path.name, "" if ok else
                                           ("no box for it on the page" if ok is None else "upload failed")))
     return results + _upload_transcripts(page, ctx)
+
+
+def _earlier_file_back(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
+    """A last look before Apply: a box that shows the replaced file's date again holds that file again (the form redraws
+    its boxes more than once)."""
+    return [common.earlier_file(ctx, f"sf:{kind}", label, kind,
+                                ctx.resume_pdf.with_name(ctx.resume_pdf.name.replace("_Resume", "_CoverLetter"))
+                                if kind == "cover" else ctx.resume_pdf)
+            for label, kind in _KINDS.items()
+            if ctx.replaced.get(kind) and (_box(page, kind) or {}).get("date") == ctx.replaced[kind]]
 
 
 def _upload_transcripts(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
@@ -1902,9 +1928,11 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         out.results += retyped
         saved, unsaved = _save_draft(page)
         unsaved = unsaved or ([] if saved else _shown_errors(page)[0])
+    out.results += _earlier_file_back(page, ctx)
+    _dump(page, "at_apply")  # the filled form, with the files in its boxes and their dates
     out.reached_review = True
     missing = [a.label for a in answers if a.required and (a.kind == "unknown" or a.value is None)]
-    failed = [r.label for r in out.results if not r.ok]
+    failed = [r.label + (f" ({r.detail})" if common.EARLIER in r.detail else "") for r in out.results if not r.ok]
     note = ""
     if broken:
         note += (f" {ctx.company}'s form has required question(s) with no answer options, so it can't be sent until "

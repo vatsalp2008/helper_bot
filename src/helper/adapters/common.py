@@ -66,11 +66,15 @@ def note_file(ctx: Any, account: str, kind: str, path: Path) -> None:
         ctx.note_file(account, kind, path)
 
 
+EARLIER = "the box still has the file of an earlier application"
+
+
 def earlier_file(ctx: Any, field: str, label: str, kind: str, path: Path) -> FieldResult:
-    """A box that still holds an earlier application's file: a gap, so nothing is sent until Vatsal has changed it."""
+    """A box that still holds an earlier application's file: a gap, so nothing is sent until Vatsal has changed it. Every
+    run's file has the same name, so the folder is named too."""
     ctx.attached[kind] = LEFT
-    return FieldResult(field, label, False, path.name, "the box still has the file of an earlier application; put "
-                                                       f"this run's {path.name} there")
+    return FieldResult(field, label, False, path.name, f"{EARLIER}; put this run's {path.name} there, from "
+                                                       f"{path.parent.parent.name}/{path.parent.name}")
 
 
 def keyboard(root: Any) -> Any:
