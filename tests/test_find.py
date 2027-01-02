@@ -126,6 +126,29 @@ def test_technical_program_internships_are_searched() -> None:  # NVIDIA, 2027-0
         assert not wanted(title, "Santa Clara, CA"), title
 
 
+def test_a_data_or_software_job_isnt_ruled_out_by_the_team_it_sits_in() -> None:  # Textron, 2027-01-02
+    from helper.find import dropped_by
+    for title in ("Data Analyst Intern, Sales", "2027 Internship - Data Analyst - Sales",
+                  "Pricing & Sales Analytics Intern - Summer 2027", "Business Analytics (Commercial Sales) Intern",
+                  "Summer 2027 Intern: Sales Capabilities Data Analyst", "Sales Operations Analyst Intern",
+                  "Clinical Biomarker Data Analytics Intern", "Data Science Intern (Customer Success)",
+                  "Internship, Software Engineering, Recruiting", "Data Science Intern, Legal",
+                  "Software Integration Engineer Intern, Battery Management Systems",
+                  "Software Engineering Intern - Digital Manufacturing Automation",
+                  "Additive Manufacturing Materials Data Intern", "Intern, Software Quality Engineering",
+                  "Salesforce Developer Intern", "Data Warehouse Engineer Intern", "Construction Data Analyst Intern"):
+        assert wanted(title, "Wichita, KS") and dropped_by(title) == "", title
+    for title in ("Software Sales Intern", "Data Analytics Sales Intern", "AI Sales Engineer Intern",
+                  "Technical Sales Engineer Intern - Software Engineering", "Sales Associate, AI Products, New Grad",
+                  "Sales Development Representative Intern, Developer Tools", "Business Development Intern, Data Analytics",
+                  "Building Automation Early Career Sales Program", "Legal Intern, AI and Data Analytics",
+                  "Technical Recruiter Intern, Software Engineering", "Clinical Data Management Intern",
+                  "Manufacturing Engineering Intern - Data Analytics", "Quality Engineer Intern, Software Tools",
+                  "Warehouse Associate, Data Entry, Entry Level", "Mechanical Engineering Intern, Data Analytics",
+                  "Data Research Intern - Data Analytics", "Hardware Data Co-op"):
+        assert not wanted(title, "Wichita, KS"), title
+
+
 def test_platform_engineering_internships_are_searched() -> None:  # Illumio, 2026-11-23
     assert wanted("Engineering Intern, Architecture Platform", "Sunnyvale, CA")
     assert wanted("Engineering Intern, Security Platforms", "Sunnyvale, CA")

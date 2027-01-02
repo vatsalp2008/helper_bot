@@ -80,16 +80,28 @@ NOT_FIELD = re.compile(r"(?i)mechanical|electrical|civil|chemical|environmental|
                        r"manufactur(?!ing (?:software|data|analytics|it)\b)|"
                        r"structural|optical|"
                        # packaging engineers, not Calyx's "Junior Software Developer - Print & Packaging" (2026-11-23)
-                       r"packaging (engineer|technician|specialist|design|development)|industrial|nurs|sales|recruit|"
+                       r"packaging (engineer|technician|specialist|design|development)|industrial|nurs|sales(?!force)|recruit|"
                        r"account (executive|"
-                       r"manager)|legal|hardware|fpga|asic|\brf\b|power systems|battery|process engineer|quality "
-                       r"engineer|field (service )?engineer|warehouse|construction|mechatronic|geotech|hvac|plumbing|"
+                       r"manager)|legal|hardware|fpga|asic|\brf\b|power systems|battery|process engineer|(?<!software )quality "
+                       r"engineer|field (service )?engineer|(?<!data )warehouse|construction|mechatronic|geotech|hvac|plumbing|"
                        r"water resources|plant engineer|business development|clinical|photonics|laser|electro-optic|"
                        r"displays engineer|watchlist|technical support|help ?desk|customer success|"
                        # research roles: Vatsal doesn't apply to them (2026-11-17, TRI's "Machine Learning Research")
                        # not the department in "Quality Data Analytics Intern, Research and Development" (Keurig Dr
                        # Pepper, 2026-12-31); a posting that calls itself research is still blocked by eligibility
                        r"\bresearch(er|ers)?\b(?!\s*(?:and|&)\s*development\b)")
+# Of those words, the ones that can name the team a data or software job sits in rather than the job itself: "Data Analyst
+# Intern, Sales" (Textron) was left out by its title until 2027-01-02, and so would be "Data Science Intern (Customer
+# Success)". With the trade's own noun after it, the word is the job: "Data Analytics Sales Intern", "Manufacturing
+# Engineering Intern - Data Analytics"
+_TEAM = re.compile(r"(?i)\b(?:sales|recruit(?:ing|ment)|legal|clinical|customer success|business development|construction|"
+                   r"warehouse|battery|manufacturing)\b(?!\s+(?:associate|rep|representative|intern|internship|co-?op|"
+                   r"trainee|specialist|manager|consultant|executive|coordinator|program|support|development|engineer|"
+                   r"engineering|lead|advisor|agent)s?\b)")
+_DATA_OR_SOFTWARE_JOB = re.compile(
+    r"(?i)\banalytics\b|\bdata (?:analy\w+|scien\w+|engineer\w*|develop\w*|(?:intern(?:ship)?s?|co-?op)\b)|"
+    r"\b(?:software|machine learning|ml|ai) (?:\w+ )?(?:engineer\w*|developers?|development)\b|"
+    r"\b(?:developer|programmer)s?\b|\b(?:business|operations|product|systems?) analysts?\b")
 # "(?<!product )manager": an associate product manager or product manager intern is early career (2026-11-23)
 # "manager(?! intern)": so is NVIDIA's "Developer Relations Manager Intern" (2026-12-31)
 # "(?<!rising )senior": "SWE Intern, Autonomy - Rising Senior" is an internship, not a senior role; postings for rising
@@ -326,6 +338,8 @@ def _blocking_word(title: str) -> str:
     """The word in a title that rules the posting out: seniority or a degree level, another discipline, a non-U.S.
     gender tag. '' when nothing does."""
     title = _FROM_LEVEL_ONE.sub(r"\1 ", _MASTERS_OR_PHD.sub(" master's ", title))
+    if _DATA_OR_SOFTWARE_JOB.search(title):
+        title = _TEAM.sub(" ", title)
     word = next((m for rule in (SENIOR, NOT_FIELD, NOT_US_TITLE) if (m := rule.search(title))), None)
     return (word.group(0).strip().lower() or "?") if word else ""
 
