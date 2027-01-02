@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from helper import hunt
 from helper.config import Paths, load_config
 from helper.tracker import queue
@@ -389,19 +391,30 @@ def test_apply_manually_is_its_own_group(repo: Path) -> None:  # Vatsal, 2026-11
         conn.close()
 
 
-def test_a_built_lever_run_goes_to_apply_manually(repo: Path) -> None:  # Vatsal, 2026-11-17: Lever by hand for now
+@pytest.mark.parametrize("ats, link, name", [
+    ("lever", "https://jobs.lever.co/acme/1234", "Lever"),  # Vatsal, 2026-11-17: Lever by hand for now
+    ("workable", "https://apply.workable.com/acme/j/AB12CD34EF", "Workable"),  # no submit ever got through (2027-01-02)
+])
+def test_a_built_run_on_a_site_that_refuses_helper_goes_to_apply_manually(repo: Path, ats: str, link: str,
+                                                                          name: str) -> None:
     paths, cfg = _setup(repo)
     conn = open_db(paths, cfg)
     try:
-        queue.add(conn, url="https://jobs.lever.co/acme/1234", company="Acme", title="Data Intern", ats="lever",
-                  source="lever")
-        assert queue.link_run(conn, "https://jobs.lever.co/acme/1234", "run-lever")
+        queue.add(conn, url=link, company="Acme", title="Data Intern", ats=ats, source="list: x")
+        assert queue.link_run(conn, link, "run-by-hand")
         conn.commit()
     finally:
         conn.close()
-    hunt.on_resume_ready(paths, cfg, "run-lever")
-    row = _row(paths, cfg, "run-lever")
-    assert row["status"] == "apply_manually" and "helper assist run-lever" in row["reason"]
+    hunt.on_resume_ready(paths, cfg, "run-by-hand")
+    row = _row(paths, cfg, "run-by-hand")
+    assert row["status"] == "apply_manually" and "helper assist run-by-hand" in row["reason"]
+    assert row["reason"].startswith(f"{name}'s bot check")
+    from helper.find import YOU_APPLY
+
+    assert ats in YOU_APPLY
+
+
+def test_sites_he_applies_on_himself() -> None:
     from helper.find import YOU_APPLY
 
     assert "lever" in YOU_APPLY and "ukg" in YOU_APPLY  # UKG: Apply needs an account (rule 8)

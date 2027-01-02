@@ -176,6 +176,7 @@ YOU_APPLY = {"smartrecruiters", "taleo", "ukg", "ibm",  # helper never fills the
              "clearcompany",  # its three-page wizard's questions aren't read yet (2026-12-26)
              "dayforce",  # an account before the form, at every company (2026-12-31)
              "lever",  # Lever's bot check rejects submits from helper's window (TRI, Quest; Vatsal, 2026-11-17)
+             "workable",  # so does Workable's (Infleqtion, Evolv, ALTREN AI): none ever went through (2027-01-02)
              "yc", "wellfound"}  # never signed in to or filled (Vatsal, 2026-12-29): resume, founder note, assist
 # The public job feeds the scanners read, by company slug (YC companies' boards are found through them too)
 FEEDS = {"greenhouse": "https://boards-api.greenhouse.io/v1/boards/{}/jobs",

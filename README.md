@@ -125,7 +125,8 @@ To get only the resume and cover letter, use `helper resume <link>`. For a posti
 
 | Site | What helper does |
 |---|---|
-| Greenhouse, Lever, Ashby | Fills the form and stops before Submit. Auto-submit is possible after 5 clean runs (below). |
+| Greenhouse, Ashby | Fills the form and stops before Submit. Auto-submit is possible after 5 clean runs (below). |
+| Lever, Workable | Their bot checks refuse submits from helper's window, so apply in your own browser: `helper resume <link>` builds the files, then `helper assist <run_id>` opens the posting with everything to paste. |
 | Workday | Signs in or creates the account with your `.env` login, fills every page and stops on the Review page. Questions are drafted as the pages open, with no separate approval step; you review them all on the Review page. |
 | A company's own careers page | Looks for a Greenhouse, Lever, Ashby or Workday posting behind it and uses that adapter. Otherwise it reads the form by its labels, fills what it can and stops before Submit. |
 | iCIMS | Signs in or creates the account with your `.env` login, fills every page and stops at the Submit button. A CAPTCHA or an emailed code is yours. Company pages that apply on iCIMS (Jibe) work the same way. |

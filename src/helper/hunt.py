@@ -297,14 +297,20 @@ def on_run_started(paths: Paths, cfg: Any, url: str, state: Any) -> None:
         shared_profile.refresh(paths, cfg, state.run_id)
 
 
+# applied to by hand: Lever (Vatsal, 2026-11-17) and Workable, which took none of the applications sent from helper's
+# window (Workable's receipt never came for one, and it did for those he sent himself; 2027-01-02)
+_REFUSES_HELPER = {"lever": "Lever", "workable": "Workable"}
+
+
 @_quiet
 def on_resume_ready(paths: Paths, cfg: Any, run_id: str) -> None:
     """A resume-only run (SmartRecruiters, Taleo...) is built: it's Vatsal's to submit."""
     conn = _open(paths, cfg)
     try:
         row = queue.find(conn, run_id)
-        if row is not None and (row["ats"] or "") == "lever":  # Vatsal, 2026-11-17: Lever is applied to by hand
-            queue.set_status(conn, run_id, "apply_manually", "Lever's bot check rejects submits from helper's window, "
+        site = _REFUSES_HELPER.get((row["ats"] or "") if row is not None else "")
+        if site:
+            queue.set_status(conn, run_id, "apply_manually", f"{site}'s bot check rejects submits from helper's window, "
                              f"so apply in your normal browser: run `helper assist {run_id}`")
             conn.commit()
             refresh(paths, conn)
