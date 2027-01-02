@@ -302,6 +302,9 @@ def _one_page(page: Any, ctx: FlowContext, out: FlowResult, n: int) -> bool:
     _close_popups(page)
     stage = _stage(page)
     _dump(page, n)
+    saved = _saved_draft(page)
+    if saved is not None:
+        return not _open_saved_draft(page, ctx, out, saved)
     if stage == "posting":
         return not _posting(page, ctx)
     if stage == "sign_in":
@@ -365,6 +368,44 @@ def _close_popups(page: Any) -> None:
                 pass
 
 
+# SuccessFactors asks over the posting what to do with the draft an earlier window saved: "You have an existing job
+# application for this requisition", Continue or Start Over. At BMW it came up by itself after Vatsal's sign-in and
+# covered the Apply button (2027-01-01). Start Over deletes the draft, so helper only ever clicks Continue
+_SAVED_DRAFT_RE = re.compile(r"(?i)\bexisting (?:job )?application for this\b")
+
+
+def _saved_draft(page: Any) -> Optional[Any]:
+    """The Continue button of the "Saved Applications" box, when that box is up."""
+    for dialog in _visible(page, _DIALOG):
+        try:
+            if not _SAVED_DRAFT_RE.search(dialog.inner_text()):
+                continue
+            buttons = dialog.locator(":is(button, a, [role=button], input[type=button])")
+            for i in range(buttons.count()):
+                b = buttons.nth(i)
+                if b.is_visible() and re.fullmatch(r"(?i)\s*continue\s*", b.inner_text() or b.get_attribute("value") or ""):
+                    return b
+        except Exception:
+            continue
+    return None
+
+
+def _open_saved_draft(page: Any, ctx: FlowContext, out: FlowResult, button: Any) -> bool:
+    """Go on with the saved draft: Continue, clicked once."""
+    before = signature(page)
+    if "saved draft" not in out.done:
+        out.done.add("saved draft")
+        ctx.say("SuccessFactors has the draft an earlier window saved; helper clicks Continue to go on with it.")
+        try:
+            button.click(timeout=15000)
+        except Exception:
+            pass
+        if _moved(page, before) != "same":
+            return True
+    return _hand_over(page, ctx, "SuccessFactors asks what to do with the draft an earlier window saved. Click Continue "
+                                 "in its box in the window; Start Over would delete the draft.") != "timeout"
+
+
 def _posting(page: Any, ctx: FlowContext) -> bool:
     _close_popups(page)
     before = signature(page)
@@ -380,6 +421,8 @@ def _posting(page: Any, ctx: FlowContext) -> bool:
         link.click(timeout=15000)
     except Exception:  # something popped up over it after the page loaded: close it and click once more
         _close_popups(page)
+        if _saved_draft(page) is not None:
+            return True  # the flow's next pass answers that box
         try:
             link.click(timeout=15000)
         except Exception:
@@ -395,8 +438,8 @@ def _posting(page: Any, ctx: FlowContext) -> bool:
         url = new.url
         new.close()
         page.goto(url, wait_until="domcontentloaded")
-    if _moved(page, before) != "same":
-        return True
+    if _saved_draft(page) is not None or _moved(page, before) != "same" or _saved_draft(page) is not None:
+        return True  # the application, or the box that asks about its saved draft
     # Sephora's Apply is a floating menu whose click left the posting as it was (2026-12-26): its own link,
     # /talentcommunity/apply/<job id>/, opens the application the same way
     if is_rmk_apply(target) and urlparse(target).hostname == urlparse(page.url).hostname:

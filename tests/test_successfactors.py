@@ -663,6 +663,34 @@ def test_a_sign_in_that_lands_on_the_profile_goes_back_to_the_posting(page: Any,
     assert rec["resume"] == "AlexExample_Resume.pdf" and rec["saved"] is True
 
 
+def _at_a_saved_draft(page: Any, tmp_path: Path, how: str) -> tuple[dict[str, Any], list[str]]:
+    page.goto(SF_HOME)
+    page.evaluate("how => { localStorage.clear(); localStorage.setItem('account', '1'); "
+                  "localStorage.setItem('savedDraft', how); }", how)
+    said: list[str] = []
+    page.goto(POSTING)
+    sf.run_flow(page, flow(said, _files(tmp_path), has_account=True))
+    return _recorded(page), said
+
+
+@pytest.mark.parametrize("how", ["open", "apply"])
+def test_the_draft_an_earlier_window_saved_is_gone_on_with(page: Any, tmp_path: Path, how: str) -> None:
+    # BMW (2027-01-01): after his sign-in a "Saved Applications" box covered the posting's Apply, and helper left it to
+    # him. Its Start Over deletes the draft, so only Continue is ever clicked; it can also come up after Apply
+    rec, said = _at_a_saved_draft(page, tmp_path, how)
+    assert rec["savedDraft"] == ["Continue"], said
+    assert not any("covers its Apply button" in s or "asks what to do" in s for s in said), said
+    assert rec["resume"] == "AlexExample_Resume.pdf" and rec["saved"] is True
+
+
+def test_a_saved_draft_box_that_leads_nowhere_is_left_to_vatsal(page: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    moved = sf._moved
+    monkeypatch.setattr(sf, "_moved", lambda page, before: moved(page, before, 2))
+    rec, said = _at_a_saved_draft(page, tmp_path, "stuck")
+    assert rec["savedDraft"] == ["Continue"] and "saved" not in rec  # clicked once, never Start Over
+    assert any("Click Continue" in s and "Start Over would delete the draft" in s for s in said), said
+
+
 def test_a_wrong_passcode_is_left_to_vatsal(page: Any, tmp_path: Path) -> None:
     pdf = _files(tmp_path)
     page.goto(SF_HOME)

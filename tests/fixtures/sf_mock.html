@@ -34,6 +34,23 @@ if (!/successfactors/.test(location.hostname)) {           // the company's care
   app.append(el('h2', {text: 'Career Opportunities: My Profile'}));
   app.append(el('h3', {text: 'Candidate Profile'}));
   app.append(el('p', {text: 'Thank you for expressing interest in a career with us.'}));
+} else if (/listing=1/.test(query)) {                      // BMW (2027-01-01): signed in, the posting comes back
+  app.append(el('h1', {text: 'Career Opportunities: Software Engineering Intern (123)'}));
+  app.append(el('input', {type: 'hidden', name: 'career_ns', value: 'job_listing'}));
+  // the draft an earlier window saved: its box lies over the posting by itself, or comes up after Apply ('apply');
+  // 'stuck': its Continue leads nowhere
+  const how = localStorage.getItem('savedDraft');
+  const choose = (what, go) => () => { rec('savedDraft', (R().savedDraft || []).concat(what)); if (go) location.href = '/portalcareer?_s.crb=xyz'; };
+  const ask = () => app.append(el('div', {style: 'position:fixed;inset:0;z-index:99;background:#fff'},
+    el('div', {role: 'dialog', class: 'sfDlgCntr'}, el('div', {id: '7:_dialogTitle', text: 'Saved Applications'}),
+      el('b', {text: 'You have an existing job application for this requisition'}),
+      el('ul', {}, el('li', {text: 'click “Continue” to use user saved application.'}),
+        el('li', {text: 'click “Start Over” for a new application (this will delete your saved application).'})),
+      el('button', {id: 'dlgButton_9:', name: 'Start Over', text: 'Start Over', onclick: choose('Start Over', true)}),
+      el('button', {id: 'dlgButton_8:', name: 'Continue', text: 'Continue', onclick: choose('Continue', how !== 'stuck')}),
+      el('button', {id: 'dlgButton_10:', name: 'Cancel', text: 'Cancel', onclick: choose('Cancel', false)}))));
+  app.append(el('button', {id: 'applyButton_top', text: 'Apply', onclick: ask}));
+  if (how !== 'apply') ask();
 } else if (path.startsWith('/portalcareer')) {
   renderForm();
 } else if (/passcode=1/.test(query)) {
@@ -102,7 +119,8 @@ if (!/successfactors/.test(location.hostname)) {           // the company's care
   }
   app.append(el('button', {text: 'Sign In', onclick: () => {
     rec('signin', {email: document.getElementById('username').value, pwd: !!document.getElementById('password').value});
-    if (localStorage.getItem('profileAfter')) { localStorage.setItem('signedIn', '1'); location.href = '/portalcareer?navBarLevel=MY_PROFILE&_s.crb=p'; }
+    if (localStorage.getItem('savedDraft')) location.href = '/portalcareer?_s.crb=d&listing=1';
+    else if (localStorage.getItem('profileAfter')) { localStorage.setItem('signedIn', '1'); location.href = '/portalcareer?navBarLevel=MY_PROFILE&_s.crb=p'; }
     else if (localStorage.getItem('account') || localStorage.getItem('exists') || localStorage.getItem('existsPage')) location.href = '/portalcareer?_s.crb=xyz';
     else app.append(el('p', {class: 'err', text: 'Invalid username or password.'})); }}));
   app.append(el('p', {}, 'Not a registered user yet? ', el('a', {href: '/career?company=mockco&create=1', text: 'Create an account'})));
