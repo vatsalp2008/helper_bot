@@ -21,6 +21,7 @@ import http.client
 import json
 import os
 import re
+import signal
 import subprocess
 import time
 from contextlib import contextmanager
@@ -222,11 +223,47 @@ class Tab:
     def __init__(self, context: Any) -> None:
         self._context = context
         self.pages: list[Any] = []
+        self.targets: list[str] = []  # the browser's own names for them
 
     def new_page(self) -> Any:
         page = self._context.new_page()
         self.pages.append(page)
+        if (target := _target_id(self._context, page)) is not None:
+            self.targets.append(target)
         return page
+
+
+def _target_id(context: Any, page: Any) -> Optional[str]:
+    try:
+        session = context.new_cdp_session(page)
+        try:
+            return str(session.send("Target.getTargetInfo")["targetInfo"]["targetId"])
+        finally:
+            session.detach()
+    except Exception:
+        return None
+
+
+@contextmanager
+def _closed_when_stopped(port: int, mine: Tab) -> Iterator[None]:
+    """A stopped helper (`kill`) closes its tabs before it goes. The browser outlives it, and an Apply window left behind
+    kept the old file and a live Submit button beside the next fill's (Solvely, 2027-01-02). Playwright has no time for it
+    then, so the tabs are closed through the browser's own DevTools address."""
+    def stop(signum: int, frame: Any) -> None:
+        for target in mine.targets:
+            _devtools(port, "GET", f"/json/close/{target}")
+        signal.signal(signum, signal.SIG_DFL)  # then it ends the way `kill` ends any program
+        os.kill(os.getpid(), signum)
+
+    try:
+        before = signal.signal(signal.SIGTERM, stop)
+    except ValueError:  # the search reads Handshake in a thread of its own, which can't listen for it
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 @contextmanager
@@ -234,15 +271,16 @@ def tab(paths: Paths, cfg: Config) -> Iterator[Tab]:
     """A tab of helper's own in the university browser, closed alone at the end: the browser stays open, signed in."""
     with attached(paths, cfg) as context:
         mine = Tab(context)
-        mine.new_page()
-        try:
-            yield mine
-        finally:
-            for page in mine.pages:
-                try:
-                    page.close()
-                except Exception:
-                    pass
+        with _closed_when_stopped(cfg.university_debug_port, mine):
+            mine.new_page()
+            try:
+                yield mine
+            finally:
+                for page in mine.pages:
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
 
 
 # --------------------------------------------------------------------------- postings read there

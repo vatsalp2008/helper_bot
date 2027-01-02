@@ -3,6 +3,11 @@ trial tools. Fictional data only."""
 
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
+import sys
+import time
 from contextlib import contextmanager
 from email.message import EmailMessage
 from pathlib import Path
@@ -227,3 +232,42 @@ def test_a_closed_window_is_reopened_before_connecting(repo: Path, monkeypatch: 
     with uni.attached(Paths(repo), cfg) as context:
         assert context == "the-context"
     assert calls["connect"] == 2 and opened == [None] and calls.get("stopped")
+
+
+def test_a_stopped_helper_closes_its_own_tab_only(tmp_path: Path) -> None:  # Solvely's Apply window, 2027-01-02
+    """The university browser outlives every helper command, so a fill that's stopped with `kill` closes its tab itself."""
+    def until(ready: Any) -> Any:
+        for _ in range(150):
+            if got := ready():
+                return got
+            time.sleep(0.1)
+        raise AssertionError("waited 15 seconds")
+
+    with pytest.importorskip("playwright.sync_api").sync_playwright() as pw:
+        chromium = pw.chromium.executable_path
+    profile = tmp_path / "profile"  # a browser of the test's own, on a port of its own
+    browser = subprocess.Popen([chromium, "--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0",
+                                "--no-first-run", "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    helper = None
+    try:
+        active = profile / "DevToolsActivePort"
+        port = until(lambda: active.exists() and active.read_text().strip() and int(active.read_text().split()[0]))
+        until(lambda: uni._windows(port) == 1)  # his own tab
+        fill = ("from types import SimpleNamespace\n"
+                "from helper import university as uni\n"
+                f"with uni.tab(None, SimpleNamespace(university_debug_port={port})) as mine:\n"
+                "    print('open', flush=True)\n"
+                "    mine.pages[0].wait_for_timeout(60_000)\n")
+        helper = subprocess.Popen([sys.executable, "-c", fill], stdout=subprocess.PIPE, text=True,
+                                  env={**os.environ, "PYTHONPATH": str(Path(uni.__file__).parents[1])})
+        assert helper.stdout is not None and helper.stdout.readline().strip() == "open"
+        assert uni._windows(port) == 2
+        helper.send_signal(signal.SIGTERM)
+        assert helper.wait(timeout=20) == -signal.SIGTERM
+        until(lambda: uni._windows(port) == 1)
+    finally:
+        for process in (helper, browser):
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
