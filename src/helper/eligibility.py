@@ -413,6 +413,23 @@ _CITIZEN_RE = re.compile(
 # "Public Trust Clearance: Must have lived in the US for at least 3 years" (Laansu, 2026-11-18): a federal
 # background check that needs 3 years of U.S. residency, which a recent arrival doesn't have yet
 _PUBLIC_TRUST_RE = re.compile(r"(?i)\bpublic trust\b")
+# the same check in its own words: "Three years of continuous residency in the U.S. for issuance of a Government Security
+# credential" (KBR's Trinzic, Sioux Falls, 2027-01-02). "Must live in the U.S. and have 3+ years of experience" isn't one.
+_THE_US = r"(?:the\s+)?(?:(?-i:U\.?S\.?(?:A\.?)?)(?!\w)|United\s+States)"
+_THREE_YEARS = (r"(?:three|four|five|six|seven|eight|nine|ten|[3-9]|10)(?:\s*\(\d+\))?\+?"
+                r"(?:\s+(?:consecutive|continuous|full|cumulative)"
+                r"|\s+(?:out\s+)?of\s+the\s+(?:last|past|previous|prior)\s+\w+(?:\s*\(\d+\))?)*[-\s]+years?")
+_FOR_AT_LEAST = (r"(?:for|of)\s+(?:(?:at\s+least|a\s+minimum\s+of|no\s+less\s+than|more\s+than|over"
+                 r"|(?:the\s+)?(?:last|past|previous|prior|preceding))\s+)*")
+_US_YEARS_RE = re.compile(
+    rf"(?i)\b{_THREE_YEARS}['’]?\s+(?:of\s+)?(?:\w+\s+){{0,2}}?(?:residen(?:cy|ce)\s+(?:with)?in\s+{_THE_US}"
+    rf"|{_THE_US}\s+residen(?:cy|ce)\b)"
+    rf"|(?:\b{_THE_US}\s+residen(?:cy|ce)|\bresiden(?:cy|ce)\s+in\s+{_THE_US})\s+{_FOR_AT_LEAST}{_THREE_YEARS}\b"
+    # "Must have lived in the US for at least 3 years", "resided in the United States for three (3) of the last five (5) years"
+    rf"|\b(?:resid(?:e|ed|ing|ents?)|liv(?:e|ed|ing))\b(?:\s+\w+ly)?\s+(?:in|of)\s+{_THE_US}\s+(?:\w+ly\s+)?{_FOR_AT_LEAST}"
+    rf"{_THREE_YEARS}\b"
+    rf"|\b(?:resid(?:e|ed|ing)|liv(?:e|ed|ing))\b(?:\s+\w+ly)?\s+{_FOR_AT_LEAST}{_THREE_YEARS}\s+(?:\w+\s+)?in\s+{_THE_US}"
+)
 _CLEARANCE_RE = re.compile(
     r"(?i)\b(?:active|current|secret|top secret|TS/SCI|security) clearance\b[^.\n]{0,60}?\b(?:required|must|needed)\b"
     # "Ability to obtain and maintain a U.S. Department of Defense Secret security clearance" (TSC, 2026-11-17)
@@ -1258,6 +1275,10 @@ def check_eligibility(
     if trust and not is_citizen:
         flag("public_trust", "blocker", "It requires a Public Trust clearance, which needs at least 3 years of U.S. "
              "residency.", trust[:2])
+    lived = _matching(sentences, _US_YEARS_RE)
+    if lived and not trust and not is_citizen:
+        flag("us_residency", "blocker", "It requires 3 or more years of living in the U.S., which you don't have yet.",
+             lived[:2])
     clearance = _matching(sentences, _CLEARANCE_RE) + [x for x in stated if _CLEARANCE_RE.search(x)]
     has_clearance = bool(profile and (profile.tier2.security_clearance.value or "").lower() not in ("", "no", "none"))
     if clearance and not has_clearance:

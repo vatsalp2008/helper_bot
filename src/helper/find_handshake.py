@@ -10,6 +10,7 @@ with the adapters it has; the others keep their Handshake link and are filled in
 from __future__ import annotations
 
 import random
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -121,7 +122,29 @@ def _names_a_job(link: str) -> bool:
     return bool(job_id_from_url(link) or site_job_key(link) or find._path_key(link) or "?" in (normalize_url(link) or ""))
 
 
+# a job board that posts other employers' openings there, and names the employer in its link only: 8 postings in one
+# night, Trinzic's, NASA's and BAE's among them, all listed as SpaceJobs.Now's own (2027-01-02)
+_RELAYED_RE = re.compile(r"(?i)https?://(?:www\.)?spacejobs\.now/jobs/([a-z0-9-]+)/")
+
+
+def _relayed(link: Optional[str]) -> Optional[str]:
+    """The employer behind a link of a board that only relays postings."""
+    m = _RELAYED_RE.match(link or "")
+    return " ".join(w.upper() if len(w) < 4 else w.capitalize() for w in m[1].split("-") if w) if m else None
+
+
 def read(f: find.Found) -> Job:
+    """`_read`, with the real employer's name on a posting a job board relays. helper never fills that board's page: the
+    application is on the employer's own site, under a link to look for."""
+    job = _read(f)
+    employer = _relayed(job.apply_url) or _relayed(f.url)
+    if employer is None:
+        return job
+    f.how = "you apply"
+    return job.model_copy(update={"company": f"{employer} (through {f.company})"})
+
+
+def _read(f: find.Found) -> Job:
     """A posting this part found, as the search's checks need it: from the employer's site when it's applied to there, else
     what helper just read on Handshake. Never through the university browser, so the checks ask Handshake for nothing."""
     from .apply import fetch_job

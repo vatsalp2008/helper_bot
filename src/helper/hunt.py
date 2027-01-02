@@ -224,12 +224,17 @@ def _listed_as(conn: sqlite3.Connection, url: str) -> Optional[sqlite3.Row]:
 def add(paths: Paths, cfg: Any, urls: list[str], *, status: str = "queued", reason: Optional[str] = None,
         fetch: Callable[[str], dict[str, Any]] = _fetched) -> list[str]:
     """Put postings on the list, with their details from the latest `helper find`, else from the posting's run, else
-    from the posting's own site. One already listed under another link isn't queued a second time."""
+    from the posting's own site, else from the postings that search left out by their titles. One already listed under
+    another link isn't queued a second time."""
     from .ats import clean_url
+    from .find import NEAR_FILE
 
     meta: dict[str, dict[str, Any]] = {}
+    near: dict[str, dict[str, Any]] = {}
     if (latest := latest_find(paths)) is not None:
         meta = {clean_url(c["url"]): c for c in json.loads(latest.read_text(encoding="utf-8"))}
+        if (left_out := latest.with_name(NEAR_FILE)).exists():
+            near = {clean_url(c["url"]): c for c in json.loads(left_out.read_text(encoding="utf-8"))}
     out = []
     conn = _open(paths, cfg)
     try:
@@ -243,7 +248,8 @@ def add(paths: Paths, cfg: Any, urls: list[str], *, status: str = "queued", reas
                            f"{same['status']}, under another link: {same['url']})")
                 continue
             if not c and run is None and (listed is None or "?" in (listed["company"], listed["title"])):
-                c = fetch(url)
+                # one it left out by its title, on a site not read here, was listed as "?" (Handshake, 2027-01-02)
+                c = {**near.get(url, {}), **{k: v for k, v in fetch(url).items() if v}}
             new = queue.add(conn, url=url, company=c.get("company") or "?", title=c.get("title") or "?",
                             location=c.get("location"), ats=c.get("ats"), source=c.get("source"),
                             posted_at=c.get("posted_at"), job_id=c.get("job_id"), status=status, reason=reason)

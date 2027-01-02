@@ -204,6 +204,30 @@ def test_a_link_with_no_run_reads_its_details_from_the_site(repo: Path) -> None:
     assert asked == [link]
 
 
+def test_a_posting_left_out_by_its_title_is_listed_with_its_name(repo: Path) -> None:  # Handshake, 2027-01-02
+    from helper.find import NEAR_FILE
+
+    paths, cfg = _setup(repo)
+    link, other = "https://app.joinhandshake.com/jobs/123", "https://job-boards.greenhouse.io/acme/jobs/9"
+    folder = paths.runs / "find-20270102-071901"
+    folder.mkdir(parents=True)
+    (folder / "candidates.json").write_text("[]", encoding="utf-8")
+    (folder / NEAR_FILE).write_text(json.dumps([
+        {"why": "no field word", "company": "Mockmen Life", "title": "Product Owner Intern", "location": "Omaha, NE",
+         "posted_at": "2027-01-02", "source": "handshake search", "url": link + "?utm_source=x"},
+        {"why": "blocked: iii", "company": "acme", "title": "Intern III", "location": "", "url": other}]), encoding="utf-8")
+    [line] = hunt.add(paths, cfg, [link], fetch=lambda url: {})  # a site not read without a browser
+    row = _row(paths, cfg, link)
+    assert line == "added: Mockmen Life | Product Owner Intern"
+    assert (row["company"], row["title"], row["location"], row["status"]) == (
+        "Mockmen Life", "Product Owner Intern", "Omaha, NE", "queued")
+    # what the posting's own site says comes first
+    hunt.add(paths, cfg, [other], status="skipped", reason="senior", fetch=lambda url: {
+        "company": "Acme", "title": "Software Engineer III", "location": None, "ats": "greenhouse"})
+    row = _row(paths, cfg, other)
+    assert (row["company"], row["title"], row["ats"]) == ("Acme", "Software Engineer III", "greenhouse")
+
+
 def test_only_sites_read_without_a_browser_are_fetched(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     import helper.adapters as adapters
     from helper.adapters import generic, greenhouse

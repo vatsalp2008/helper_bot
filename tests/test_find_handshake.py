@@ -185,6 +185,22 @@ def test_what_the_checks_read(monkeypatch: pytest.MonkeyPatch) -> None:
         fh.read(_found(board, ats="greenhouse", also=LINK.format(3)))
 
 
+def test_a_relayed_posting_names_the_real_employer(monkeypatch: pytest.MonkeyPatch) -> None:  # SpaceJobs.Now, 2027-01-02
+    board = "https://spacejobs.now/jobs/mock-systems/image-software-intern"
+    uni.store("handshake", "5", {"job": job(5, apply_type="EXTERNAL", external=board), "asks": {}, "applied_on": None})
+    page = Job(url=board, ats="generic", company="SpaceJobs.Now", role_title="Image Software Intern", description_text="x",
+               source="page", fetched_at="now", apply_url=board)
+    monkeypatch.setattr(hs, "employers_posting", lambda link: page)
+    listed = _found(LINK.format(5), company="SpaceJobs.Now")
+    assert fh.read(listed).company == "Mock Systems (through SpaceJobs.Now)" and listed.how == "you apply"
+    # the same when the search lists it under the board's own link
+    monkeypatch.setattr("helper.apply.fetch_job", lambda url, purpose="apply": page)
+    under = _found(board.replace("mock-systems", "kbr"), company="SpaceJobs.Now", ats="unknown", also=LINK.format(5))
+    page.apply_url = None
+    assert fh.read(under).company == "KBR (through SpaceJobs.Now)" and under.how == "you apply"
+    assert fh._relayed("https://spacejobs.now/employers/mock-systems") is None and fh._relayed(None) is None
+
+
 def test_which_links_name_one_job() -> None:
     for link in ("https://job-boards.greenhouse.io/mockco/jobs/4455667", "https://www.mockco.test/careers?gh_jid=4455667",
                  "https://mockco.wd1.myworkdayjobs.com/Campus/job/Boston-MA/Engineer_JR14784", "https://careers.mockco.test/jobs/88123",

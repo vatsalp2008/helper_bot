@@ -158,7 +158,7 @@ Supported sites: Greenhouse, Lever, Ashby, Workday, iCIMS, Oracle, SuccessFactor
   - **`helper capture --mail`:** saves Handshake's emails and follows only click-tracking hops of links whose text is a job, never the destination itself.
   - **Never open an unsubscribe link:** the first run opened `/e/encryptedUnsubscribe` in four Handshake marketing emails (2026-12-15).
 - **Bot filters:** helper identifies itself honestly. Never disguise its browser or requests (user agent, stealth tricks) to get past a site that turns it away. A robot check, a blocked page or a sign-in wall goes to Vatsal, or use `--jd-file`.
-- **Job boards that relay postings** (divulgavagas, thebigjobsite and the like) aren't the employer's posting. Before tailoring, check that the company helper read is the real employer; if it isn't, ask Vatsal for the employer's own link.
+- **Job boards that relay postings** (divulgavagas, thebigjobsite, SpaceJobs.Now on Handshake and the like) aren't the employer's posting. Before tailoring, check that the company helper read is the real employer; if it isn't, look for the posting on the employer's own site, else ask Vatsal for its link. `helper find` lists SpaceJobs.Now's with the employer its link names ("Trinzic (through SpaceJobs.Now)") and never as one helper fills (2027-01-02).
 1. `helper apply <link>` goes through eligibility (exit 4 pauses), then the tailor handoff (exit 3). Then `helper continue <run_id>`.
 2. After the resume is built, the answers handoff starts: read `questions_needed.json` and write `answers_provided.json`, as `{"answers": [{"field", "answer"}]}`.
    - Drafts use master-list facts and the job description only. Dropdown answers must be one of the options.

@@ -1066,6 +1066,34 @@ def test_public_trust_blocks_a_recent_arrival() -> None:  # Laansu, 2026-11-18
     assert laansu.blocked and levels(laansu)["public_trust"] == "blocker"
 
 
+@pytest.mark.parametrize("text", [
+    # KBR's Trinzic, Sioux Falls, 2027-01-02: the same check in its own words
+    "Three years of continuous residency in the U.S. for issuance of a Government Security credential",
+    "Candidate must have three years of continuous residency in the U.S.",
+    "Must have resided in the United States for three (3) of the last five (5) years.",
+    "Applicants must have lived in the US for at least 3 years.",
+    "You have lived continuously for the past 5 years in the United States.",
+    "A minimum of 3 years of U.S. residency is required for a government badge.",
+    "Continuous U.S. residency for the past five years is required.",
+])
+def test_years_of_us_residency_block_a_recent_arrival(text: str) -> None:
+    e = check(text)
+    assert e.blocked and levels(e)["us_residency"] == "blocker"
+
+
+@pytest.mark.parametrize("text", [
+    "You live in the United States and have 3+ years of experience with Python.",
+    "Must reside in the U.S. and have at least 3 years of experience.",
+    "At least 3 years of experience in the U.S. insurance market.",
+    "Three years of residency in internal medicine.",
+    "You have lived in the US for at least 1 year.",
+    "Live in the US for tax purposes, with 5 years of sales experience.",
+    "Join us: we have lived in Seattle for 10 years.",
+])
+def test_other_years_and_places_are_not_a_residency_rule(text: str) -> None:
+    assert "us_residency" not in levels(check(text))
+
+
 def test_a_june_to_august_date_range_is_a_summer_internship() -> None:  # Constellation, 2026-11-18
     constellation = check("The internship runs from June 7th, 2027 through August 13th, 2027.",
                           title="2027 IT Development Intern - San Diego, CA")
