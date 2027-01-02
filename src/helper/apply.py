@@ -22,7 +22,7 @@ from pydantic import ValidationError
 
 from .adapters.common import FieldResult, asks_for_emailed_code, errors_after_leaving, visible_errors
 from .answers import (FOLLOW_UP_RE, NOTE_STYLE, PRIVATE_KEYS, AnswerContext, AnswerPlan, PlannedAnswer, format_plan,
-                      is_blank_follow_up, match_option, plan_answers, transcripts_asked, us_state_code)
+                      is_blank_follow_up, is_reference_box, match_option, plan_answers, transcripts_asked, us_state_code)
 from .autosubmit import (REVIEW_ONLY, SECTION_ENTRIES, Gate, after_vatsal_said_submit, blockers, clean_review_runs,
                          record_fill_run, run_problems, site_kind)
 from .browser import browser_session, captcha_visible, check_beside_form, checkbox_captcha, make_pause
@@ -875,13 +875,13 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
         nxt = adapter.next_button(form)
         if nxt is None:
             break
-        yours = [a.label for a in current if a.required and a.type != "file"
-                 and (a.kind in ("unknown", "skip") or a.value is None)]
+        yours = {a.label: ("Reference: " if is_reference_box(a.field) else "") + a.label for a in current
+                 if a.required and a.type != "file" and (a.kind in ("unknown", "skip") or a.value is None)}
         if yours and hasattr(adapter, "empty_required"):
             # a box the page already shows filled isn't his to answer: Siemens's citizenship box came filled from his
             # account, its search list read only "Searching…", and helper waited for him on a finished page (2026-12-25)
             empty = set(adapter.empty_required(form))
-            yours = [label for label in yours if label in empty]
+            yours = {label: shown for label, shown in yours.items() if label in empty}
         before_pages, sig = list(context.pages), adapter.form_signature(page)
         if yours:
             try:  # the page as he got it, so Claude can read what a bare "Month" or "Day" box belongs to (IBM, 2026-12-25)
@@ -889,7 +889,7 @@ def _more_pages(paths: Paths, cfg: Config, state: Any, job: Job, context: Any, p
             except Exception:
                 pass
             _say("Answer these yourself in the window, then click Next (helper continues on the next page):\n"
-                 + "\n".join(f"  - {label[:120]}" for label in yours[:8]))
+                 + "\n".join(f"  - {shown[:120]}" for shown in list(yours.values())[:8]))
             moved = _await_step(context, page, sig, adapter, before_pages, wait * 60, poll_seconds)
         else:
             nxt.click()

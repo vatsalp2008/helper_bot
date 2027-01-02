@@ -3240,3 +3240,31 @@ def test_a_house_number_box_gets_the_number_and_the_street_name_the_rest() -> No
     assert line[0].value == "1200B Example Ave NE"
     profile.tier1.address.street = "Example Ave NE"
     assert one(number, profile=profile).kind == "unknown"
+
+
+def test_a_reference_s_boxes_never_get_his_own_details() -> None:  # PURIS's Paylocity form, 2027-01-01
+    boxes = [q("Name", name="generic:references.name.0"), q("Email Address", name="generic:references.email.0"),
+             q("Phone Number", name="generic:references.phone.1", required=False),
+             q("Email", name="generic:candidate[reference][email]")]
+    plan = plan_answers(boxes, ctx())
+    assert [(a.key, a.kind, a.value) for a in plan.answers] == [(None, "skip", None)] * 4
+    assert not plan.open_items()  # nothing for Claude: only Vatsal can name someone
+    own = plan_answers([q("Email Address", name="generic:preferences.email"), q("Name", name="generic:info.name")], ctx())
+    assert [a.key for a in own.answers] == ["email", "full_name"]
+
+
+def test_proof_of_identity_and_eligibility_is_a_yes() -> None:  # PURIS, 2027-01-01; Visa, Citi, The Clearing House
+    yes_no = ["Yes", "No"]
+    for label in ("Will you be able to provide proof of your identity and employment eligibility if you are hired?",
+                  "Can you provide verification of your identity upon hire?",
+                  "Can you provide proof of authorization to work in the U.S.?",
+                  "Can you submit proof of legal authorization and identity to work in the U.S.?",
+                  "Can you, within the time period prescribed by law, submit verification of both your identity and "
+                  "authorization to work in the country or jurisdiction where the position is located?"):
+        a = one(q(label, "radio", yes_no))
+        assert (a.key, a.value) == ("work_authorization", "Yes"), label
+    for label in ("Can you provide proof of unrestricted work authorization?",
+                  "Can you provide proof of your permanent work authorization in the United States?",
+                  "Can you provide proof of U.S. citizenship?",
+                  "Can you provide documentation of your work experience?"):
+        assert one(q(label, "radio", yes_no)).value != "Yes", label

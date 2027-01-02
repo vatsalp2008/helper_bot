@@ -374,6 +374,15 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                            # seek to sponsor you...)" got the sponsorship rule's No (Ally, 2026-12-07)
                            r"|\b(produce|provide|show|present|submit)\b.{0,30}\b(proof|documentation|documents|evidence)\b"
                            r".{0,60}\b(eligib\w*|authori[sz]ed|right) to work\b"
+                           # "Will you be able to provide proof of your identity and employment eligibility if you are
+                           # hired?" stayed empty (PURIS, 2027-01-01), and Visa's, Citi's and The Clearing House's came
+                           # to Claude, each answered Yes
+                           # (a permanent or unrestricted right is another question, and his answer to it is No)
+                           r"|\b(can|could|will|would|are) you\b(?!.{0,200}\b(permanent\w*|unrestricted|indefinite\w*|"
+                           r"unlimited|without restrictions?|citizen\w*)\b)"
+                           r"[^?]{0,70}\b(produce|provide|show|present|submit|furnish)\b"
+                           r"[^?]{0,30}\b(proof|documentation|documents|evidence|verification)\b[^?]{0,40}\b(identity"
+                           r"|(employment|work) (eligibility|authori[sz]ation)|authori[sz]ation (and identity )?to work)\b"
                            # "Do you currently have legal authorization to work for any employer in the United States?
                            # (For example ... Employer Sponsored Visa Holder, EAD Card Holder)" got the sponsorship rule's
                            # No (Bristol Myers Squibb, 2026-12-07); he approved "authorized to work for any employer"
@@ -1029,7 +1038,19 @@ def _asked_differently(text: str) -> Optional[tuple[Optional[str], float]]:
     return None
 
 
+# a box that belongs to a reference by its own name: Paylocity's "references.name.0", "references.email.0"
+_REFERENCE_BOX_RE = re.compile(r"(?i)(?:^|[:._\[-])references?[._\[\]-]")
+
+
+def is_reference_box(field: str) -> bool:
+    """A reference is someone else, so only Vatsal can name one: PURIS's required reference got his own name, email and
+    phone (2027-01-01, never sent)."""
+    return bool(_REFERENCE_BOX_RE.search(field or ""))
+
+
 def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
+    if is_reference_box(q.field_name or ""):
+        return None, 0.0
     if q.field_name in FIELD_KEYS:
         return FIELD_KEYS[q.field_name], 1.0
     own = (q.field_name or "").split(":", 1)[-1].lower()
@@ -2595,6 +2616,9 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
         base = dict(field=q.field_name, label=q.label, type=q.type, required=q.required, options=q.options,
                     section=q.section, key=key, max_length=q.max_length, description=q.description,
                     searchable=q.searchable)
+        if is_reference_box(q.field_name):
+            answers.append(PlannedAnswer(**base, kind="skip", note="a reference is someone else: yours to name"))
+            continue
         if q.type == "file" and key is None and q.required and _OTHER_DOCUMENT_RE.search(q.label or ""):
             # a required "Writing Sample" got the resume (Illinois Policy, 2026-12-23): a document only he has
             answers.append(PlannedAnswer(**base, kind="unknown", note="a document only Vatsal has: upload it yourself"))

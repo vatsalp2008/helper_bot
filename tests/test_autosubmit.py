@@ -789,6 +789,75 @@ def test_a_box_the_page_already_shows_filled_doesn_t_wait_for_vatsal(monkeypatch
     assert not any("Answer these yourself" in s for s in said), said
 
 
+_REFERENCE_STEP_FORM = """<form id="f"><label for="c">City *</label><input id="c" name="city" required>
+  <button type="button" id="next">Next Step</button></form>
+<script>
+const row = (id, label, req) => `<div class="form-group"><label for="${id}">${label}${req ? '<em> (required)</em>' : ''}`
+  + `</label><input type="text" id="${id}"></div>`;
+document.getElementById('next').onclick = () => {
+  document.getElementById('f').innerHTML = '<div>References</div>' + row('references.name.0', 'Name', 1)
+    + row('references.email.0', 'Email Address', 1) + row('references.phone.0', 'Phone Number', 0)
+    + '<button type="button" id="next2">Next Step</button>';
+  // someone else fills the reference a moment later, as he would in the window
+  setTimeout(() => { document.getElementById('references.name.0').value = 'Ada Example';
+    document.getElementById('references.email.0').value = 'ada@example.com';
+    window.before = [...document.querySelectorAll('input')].map(i => i.value);
+    document.getElementById('f').innerHTML = '<label for="t">Team *</label><input id="t" name="team" required>'
+      + '<button type="submit">Submit</button>'; }, 1500);
+};
+</script>"""
+
+
+def test_a_reference_is_left_to_vatsal(monkeypatch: Any, tmp_path: Path) -> None:  # PURIS's Paylocity form, 2027-01-01
+    """Its references page asks for a name, an email and a phone: helper put his own there, in review mode."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    import helper.apply as ap
+    from helper.adapters import generic
+    from helper.answers import AnswerContext
+    from helper.config import load_yaml
+    from helper.models import Config, Profile
+
+    own = Profile.model_validate(load_yaml(Path(__file__).parent / "fixtures" / "profile_sample.yaml"))
+
+    def ctx() -> Any:
+        return AnswerContext(profile=own, cfg=Config(), job=Job(company="Mockco", role_title="Intern", source="test",
+                                                                description_text="", fetched_at="now"),
+                             grad_date="May 2027", employment="internship")
+
+    asked: list[str] = []
+    said: list[str] = []
+    monkeypatch.setattr(ap, "_say", said.append)
+    monkeypatch.setattr(ap, "_context", lambda *a, **k: ctx())
+    monkeypatch.setattr(ap, "_approved", lambda paths: ctx().approved)
+    monkeypatch.setattr(ap, "_ask_claude_midfill", lambda paths, state, job, current, *a, **k: asked.extend(
+        x.field for x in current if x.kind in ("unknown", "free_text", "confirm")))
+    monkeypatch.setattr(ap, "run_dir", lambda paths, run_id: tmp_path)
+    monkeypatch.setattr(ap, "make_pause", lambda cfg: (lambda: None))
+    cfg = SimpleNamespace(drafts_need_review=False, human_pause_seconds=[0, 0])
+    profile = SimpleNamespace(tier1=SimpleNamespace(address=SimpleNamespace(country=None, city="Seattle")))
+    with playwright_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chromium isn't installed: {exc}")
+        page = browser.new_context().new_page()
+        page.set_content(_REFERENCE_STEP_FORM)
+        form = page.main_frame
+        plan = ap.plan_answers(generic.discover(form), ctx())
+        results = generic.fill_form(form, plan.answers, tmp_path / "r.pdf", country=None, city="Seattle",
+                                    pause=lambda: None)
+        page.evaluate("() => { window.fields = () => [...document.querySelectorAll('input')].map(i => i.value); }")
+        _, _, results = ap._more_pages(SimpleNamespace(), cfg, SimpleNamespace(run_id="r1"), SimpleNamespace(ats="generic"),
+                                       page.context, page, form, generic, plan, results, tmp_path / "r.pdf", profile,
+                                       0.2, 0.1)
+        typed = page.evaluate("() => window.before")
+        browser.close()
+    assert typed == ["Ada Example", "ada@example.com", ""]  # nothing of his own in the optional phone either
+    ask = next(s for s in said if "Answer these yourself" in s)
+    assert "- Reference: Name\n  - Reference: Email Address" in ask and "Phone" not in ask
+    assert not [f for f in asked if "references" in f]
+
+
 def test_a_captcha_after_submit_holds_the_unverified_clock(monkeypatch: Any) -> None:  # Veeva, 2026-11-23
     # helper clicked Submit, a CAPTCHA appeared, Vatsal solved it after a few minutes and the thank-you page showed;
     # helper had given up after 60 seconds and logged submitted_unverified
