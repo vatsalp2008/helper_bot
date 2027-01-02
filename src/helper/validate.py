@@ -92,6 +92,7 @@ class Report:
     errors: list[Issue] = field(default_factory=list)
     warnings: list[Issue] = field(default_factory=list)
     keyword_match_pct: Optional[float] = None
+    shared_profile: list[dict[str, Any]] = field(default_factory=list)  # his other open roles there: keywords named
 
     @property
     def ok(self) -> bool:
@@ -109,6 +110,7 @@ class Report:
             "errors": [vars(i) for i in self.errors],
             "warnings": [vars(i) for i in self.warnings],
             "keyword_match_pct": self.keyword_match_pct,
+            **({"shared_profile": self.shared_profile} if self.shared_profile else {}),
         }
 
 

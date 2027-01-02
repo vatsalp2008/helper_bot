@@ -15,6 +15,7 @@ from typing import Optional
 
 from pydantic import ValidationError
 
+from . import shared_profile
 from .ats import detect_ats, job_id_from_url, text_job_id
 from .config import Paths, load_yaml
 from .eligibility import Eligibility, Flag, check_eligibility, format_eligibility, load_applications
@@ -161,7 +162,7 @@ def start_run(
         save_state(paths, state)
         return Started(state, keywords, ctx.run, eligibility)
     set_step(state, "eligibility", "done", f"{len(eligibility.flags)} flag(s)")
-    _write_tailor_input(paths, state, job, keywords, ctx)
+    _write_tailor_input(paths, cfg, state, job, keywords, ctx)
     save_state(paths, state)
     return Started(state, keywords, ctx.run, eligibility)
 
@@ -173,10 +174,10 @@ def _profile_or_none(paths: Paths) -> Optional[Profile]:
         return None
 
 
-def _write_tailor_input(paths: Paths, state: RunState, job: Job, keywords: Keywords, ctx: Context) -> None:
+def _write_tailor_input(paths: Paths, cfg: Config, state: RunState, job: Job, keywords: Keywords, ctx: Context) -> None:
     folder = run_dir(paths, state.run_id)
-    write_json(folder / TAILOR_INPUT,
-               build_tailor_input(state.run_id, job, keywords, ctx, rel(paths, folder / TAILOR_OUTPUT)))
+    data = build_tailor_input(state.run_id, job, keywords, ctx, rel(paths, folder / TAILOR_OUTPUT))
+    write_json(folder / TAILOR_INPUT, shared_profile.put(data, shared_profile.find(paths, cfg, job, state.run_id, ctx)))
     set_step(state, "tailor", "waiting_for_claude", f"write {TAILOR_OUTPUT}")
 
 
@@ -208,7 +209,7 @@ def continue_run(paths: Paths, cfg: Config, run_id: str, build_anyway: bool = Fa
         ctx = load_context(paths, cfg, RunOptions.model_validate(state.options["run"]))
         job = Job.model_validate(read_json(folder / "job.json"))
         keywords = Keywords.model_validate(read_json(folder / "keywords.json"))
-        _write_tailor_input(paths, state, job, keywords, ctx)
+        _write_tailor_input(paths, cfg, state, job, keywords, ctx)
         save_state(paths, state)
         raise waiting(paths, run_id, "Eligibility overridden; the resume will be built.")
     out_path = folder / TAILOR_OUTPUT
@@ -229,6 +230,8 @@ def continue_run(paths: Paths, cfg: Config, run_id: str, build_anyway: bool = Fa
 
     report = validate_tailor(out, ctx)
     keyword_coverage_warnings(out, read_json(folder / "keywords.json").get("tech", []), report)
+    shared = shared_profile.load(folder)
+    shared_profile.check(out, ctx, shared, report)
     if not report.ok:
         _reject(paths, state, report, "tailor_output.json failed validation")
 
@@ -268,6 +271,9 @@ def continue_run(paths: Paths, cfg: Config, run_id: str, build_anyway: bool = Fa
         "projects_used": [p.project_id for p in out.projects],
         "experience_used": [e.entry_id for e in out.experience],
     }
+    if shared:  # the resume on his profile there, and the open roles it was written for
+        state.options["result"]["shared_profile"] = {"site": shared.site, "company": shared.company,
+                                                     "roles": [r.ref for r in shared.roles]}
     set_step(state, "tailor", "done")
     set_step(state, "validate", "done", f"{len(report.warnings)} warning(s)")
     set_step(state, "render", "done", rel(paths, final_pdf))
@@ -358,6 +364,10 @@ def format_started(paths: Paths, started: Started) -> str:
         out.append(f"  Open source signal ({', '.join(run.open_source_signals)}): chef or spiceai must be on the resume")
     top = ", ".join(f"{r.label} ({r.score})" for r in kw.role_type_scores[:3])
     out.append(f"  Closest role types by keyword overlap: {top}")
+    shared = shared_profile.load(folder)
+    if shared:
+        out.append(f"  One profile: {shared.company} keeps one resume for all your applications there, so this one is "
+                   f"written for your {len(shared.roles)} other open role(s) there too")
     out.append(f"  Resume: {run.projects_per_resume} projects, {run.bullets_per_item} bullets each, graduation "
                f"{run.grad_date}")
     out.append("")
@@ -388,6 +398,7 @@ def format_finished(paths: Paths, done: Finished) -> str:
     lines.append(f"Genuine gaps not forced in: {', '.join(audit.gaps)}" if audit.gaps else "No meaningful gaps.")
     if report.keyword_match_pct is not None:
         lines.append(f"Keyword match: {report.keyword_match_pct:g}%")
+    lines += shared_profile.lines(shared_profile.load(run_dir(paths, done.state.run_id)), report, out.grad_date)
     track = done.role_label
     kalini = next((e.title for e in out.experience if e.entry_id in KALINI), "?")
     lines += ["", f"Track: {track}; Kalini entry: {kalini}"]

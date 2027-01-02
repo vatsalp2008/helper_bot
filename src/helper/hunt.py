@@ -274,6 +274,10 @@ def on_run_started(paths: Paths, cfg: Any, url: str, state: Any) -> None:
         refresh(paths, conn)
     finally:
         conn.close()
+    if not blockers:  # other postings at the company still waiting for their resume: each one's handoff lists the rest
+        from . import shared_profile
+
+        shared_profile.refresh(paths, cfg, state.run_id)
 
 
 @_quiet

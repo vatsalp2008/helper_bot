@@ -73,6 +73,8 @@ class Config(StrictModel):
     fill_certifications: bool = False  # Workday's Certifications section (Vatsal, 2026-11-15: off for now)
     max_browser_windows: int = Field(0, ge=0)  # 0 = no limit (Vatsal, 2026-11-16: the job hunt opens as many as it needs)
     stuck_window_hours: float = Field(24, gt=0)  # `helper fill --keep-open`: how long a window that stopped stays open
+    # a career site that keeps one resume on his profile gets one written for all his open roles there (Vatsal, 2027-01-01)
+    shared_profile_resume: bool = True
     pause_ms: tuple[int, int] = (150, 600)
     # Handshake and NUworks (Vatsal, 2026-12-15): helper's own long-lived browser for them, which he signs into once
     # (Northeastern SSO and Duo); helper's commands attach to it over this port, reachable from this Mac only

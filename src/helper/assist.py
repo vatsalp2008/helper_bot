@@ -33,6 +33,7 @@ class Assist:
     rows: list[tuple[str, str]]
     application_id: Optional[int]
     transcripts: list[Path] = field(default_factory=list)  # the ones the posting asks for
+    on_profile: str = ""  # the company keeps one resume on his profile, and this one is written for his open roles there
 
 
 def _value(item: Any) -> str:
@@ -74,6 +75,7 @@ def paste_rows(profile: Profile, grad_date: Optional[str], answers: list[dict[st
 
 def prepare(paths: Paths, run_id: str) -> Assist:
     from .apply import transcripts_wanted
+    from .shared_profile import sheet_line
 
     folder = run_dir(paths, run_id)
     state = load_state(paths, run_id)
@@ -92,7 +94,8 @@ def prepare(paths: Paths, run_id: str) -> Assist:
     return Assist(url=job.apply_url or job.url or "", resume=existing(result.get("pdf")),
                   letter=existing(letter.get("pdf")), letter_text=existing(letter.get("text")),
                   rows=paste_rows(profile, grad, (plan or {}).get("answers") or []),
-                  application_id=state.application_id, transcripts=transcripts_wanted(paths, profile, job))
+                  application_id=state.application_id, transcripts=transcripts_wanted(paths, profile, job),
+                  on_profile=sheet_line(result))
 
 
 def sheet_text(paths: Paths, a: Assist) -> str:
@@ -110,7 +113,8 @@ def sheet_text(paths: Paths, a: Assist) -> str:
              f"  Cover letter:  {rel(paths, a.letter)}" if a.letter else "",
              f"  Letter text:   {rel(paths, a.letter_text)} (for a text box)" if a.letter_text else "",
              # Celestica's, ETC's and ION's postings want one, and nothing said so (2027-01-01)
-             *[f"  Transcript:    {rel(paths, t)} (the posting asks for one)" for t in a.transcripts]]
+             *[f"  Transcript:    {rel(paths, t)} (the posting asks for one)" for t in a.transcripts],
+             f"  Your profile:  {a.on_profile}" if a.on_profile else ""]
     return "\n".join(["Paste sheet", *lines, "", "Files", *[f for f in files if f]])
 
 
