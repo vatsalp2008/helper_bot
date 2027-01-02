@@ -2174,8 +2174,8 @@ def _last_files(conn: Any, account: str) -> dict[str, Any]:
 
 
 def _is_own_file(paths: Paths, cfg: Config, run_id: str, account: str, kind: str, path: Path) -> bool:
-    """This run was the last to put files on the account, and this is the very file it put there. SuccessFactors and
-    Oracle copy an account's files into its next application, where helper took them for the run's own (2027-01-01)."""
+    """This run was the last to put files on the account, and this is the very file it put there. SuccessFactors copies
+    an account's files into its next application, where helper took them for the run's own (2027-01-01)."""
     from .adapters import common
     from .tracker.commands import open_db
 

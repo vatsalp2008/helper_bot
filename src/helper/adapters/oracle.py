@@ -926,9 +926,11 @@ def _name_phone_parts(questions: list[Any]) -> None:
         code.label = "Phone Country Code"
 
 
-# Oracle's two document boxes. A new application starts with the files of the last one: when the account holds one resume
-# (or one letter), Oracle copies it into the draft by itself, and a filled box has no upload button, only "Remove Resume"
-# ("Remove Cover Letter"), which takes it out of this application and brings the button back
+# Oracle's two document boxes. An application starts with the files of the last one sent: when the account holds one
+# resume (or one letter), Oracle puts it in the box by itself, and a filled box has no upload button, only "Remove Resume"
+# ("Remove Cover Letter"), which takes it out of this application and brings the button back. A draft opened again shows
+# the account's file too, not the one the draft was given (CORSAIR, 2026-12-19), so only a file this window put in a box
+# is known to be this run's
 _DOCUMENT_BOX = {"resume": "resume-upload-button", "cover_letter": "cover-letter-upload-button"}
 _FILLED = ".attachment-upload-button--filled"
 _TAKE_OUT_SECONDS = 15
@@ -942,24 +944,23 @@ def _own_documents(page: Any, ctx: FlowContext) -> list[tuple[str, str, Path, An
     return [b for b in boxes if b[3].count()]
 
 
-def _account(page: Any) -> str:
-    return f"oracle:{urlparse(page.url).hostname or ''}"
-
-
 def _clear_earlier_files(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
-    """Take another application's resume and letter out of the document boxes before the page is read, so the empty
-    boxes are filled with this run's: CORSAIR's later applications went out with the first one's (2026-12-19 and 23),
-    and so did Ralliant's, DC Water's, INL's and others (seen 2027-01-01). A file this run put there itself stays."""
+    """Empty the document boxes before the page is read, so they're filled with this run's resume and letter: CORSAIR's
+    later applications went out with the first one's (2026-12-19 and 23), and so did Ralliant's, DC Water's, INL's and
+    others (seen 2027-01-01). Only what this window put there itself stays."""
     left: list[common.FieldResult] = []
     for kind, label, path, box in _own_documents(page, ctx):
         filled = box.locator(_FILLED)
         try:
-            if not filled.count() or common.own_file(ctx, _account(page), kind, path):
+            if not filled.count() or common.own_file(ctx, "", kind, path):
                 continue
-            filled.first.locator(".attachment-upload-button__bottom-button").click(timeout=8000)
             deadline = time.monotonic() + _TAKE_OUT_SECONDS
             while filled.count() and time.monotonic() < deadline:
-                page.wait_for_timeout(300)
+                # the draft's own earlier file and the account's can both be there: the next one shows once one is out
+                filled.first.locator(".attachment-upload-button__bottom-button").click(timeout=8000)
+                out_by = time.monotonic() + 3
+                while filled.count() and time.monotonic() < out_by:
+                    page.wait_for_timeout(300)
             gone = not filled.count()
         except Exception:
             gone = False
@@ -986,7 +987,7 @@ def _note_own_files(page: Any, ctx: FlowContext, answers: list[Any]) -> list[com
             except Exception:
                 shown = False
             if shown:
-                common.note_file(ctx, _account(page), kind, path)
+                common.note_file(ctx, "", kind, path)
                 break
             if time.monotonic() >= deadline:
                 if kind in sent:

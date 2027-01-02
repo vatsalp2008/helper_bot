@@ -895,8 +895,8 @@ def test_fills_noting_accounts_at_once_lose_none_and_never_leave_half_a_file(tmp
 
 
 def test_an_account_s_files_belong_to_the_run_that_last_put_them_there(repo: Path, monkeypatch: Any) -> None:
-    """SuccessFactors and Oracle start an application with the files the account last got (BMW, CORSAIR, 2027-01-01), so
-    the tracker keeps which run put them there. Two runs at one company fill in turn, each through apply.py."""
+    """SuccessFactors starts an application with the files the account last got (BMW, 2027-01-01), so the tracker keeps
+    which run put them there. Two runs at one company fill in turn, each through apply.py."""
     from types import SimpleNamespace
 
     from helper import apply
@@ -905,7 +905,7 @@ def test_an_account_s_files_belong_to_the_run_that_last_put_them_there(repo: Pat
     (repo / "data" / "profile.yaml").write_text(SAMPLE, encoding="utf-8")
     paths = Paths(repo)
     cfg = load_config(paths)
-    url, account = "https://mockco.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/", "oracle:mockco"
+    url, account = "https://mockco.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/", "mockco"
     seen: list[tuple[str, bool, bool]] = []
 
     def run_flow(page: Any, ctx: Any) -> Any:  # as an adapter does: asks whose files they are, then puts its own there

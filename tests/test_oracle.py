@@ -842,9 +842,10 @@ _DOCUMENT_BOXES = r"""<div class="apply-flow-block"><h3 class="apply-flow-block_
   <button type="button" class="apply-flow-pagination__button apply-flow-pagination__submit-button">Submit</button><script>
   window.put = {}; window.removed = []; const held = HELD; let n = 4;
   const draw = (tag, kind) => { const el = document.querySelector(tag), id = 'attachment-upload-' + n++;
-    el.innerHTML = held[kind] ? `<div><div class="attachment-upload-button attachment-upload-button--filled" role="application">
+    const files = [].concat(held[kind] || []);  // the first one shows; the next one does once it's removed
+    el.innerHTML = files.length ? `<div><div class="attachment-upload-button attachment-upload-button--filled" role="application">
         <div class="attachment-upload-button__container"><div class="attachment-upload-button__filled">
-        <button type="button" class="attachment-upload-button__download">${held[kind]}</button>
+        <button type="button" class="attachment-upload-button__download">${files[0]}</button>
         <button type="button" class="attachment-upload-button__bottom-button">Remove ${kind}</button></div></div></div></div>`
       : `<div><div class="attachment-upload-button attachment-upload-button--waiting" role="application">
         <div class="attachment-upload-button__container"><div class="attachment-upload-button__drag-and-drop">
@@ -858,7 +859,7 @@ _DOCUMENT_BOXES = r"""<div class="apply-flow-block"><h3 class="apply-flow-block_
       el.querySelector('.attachment-upload-button').className = 'attachment-upload-button attachment-upload-button--saved';
       setTimeout(() => { held[kind] = name; draw(tag, kind); }, 700); };
     if (remove) remove.onclick = () => { if (window.stuck) return; window.removed.push(kind);
-      setTimeout(() => { held[kind] = ''; draw(tag, kind); }, 300); }; };
+      setTimeout(() => { held[kind] = files.slice(1); draw(tag, kind); }, 300); }; };
   draw('resume-upload-button', 'Resume'); draw('cover-letter-upload-button', 'Cover Letter'); </script>"""
 
 
@@ -893,12 +894,10 @@ def test_the_resume_and_the_letter_go_up_in_one_pass(page: Any, tmp_path: Path) 
     the letter's was taken for the resume's and dropped (seen 2027-01-01)."""
     said: list[str] = []
     ctx = _documents(page, tmp_path, {}, said)
-    noted: list[tuple[str, str]] = []
-    ctx.note_file = lambda account, kind, path: noted.append((account, kind))
     out = _filled(page, ctx)
     assert page.evaluate("() => window.put") == _MINE and page.evaluate("() => window.removed") == []
     assert all(r.ok for r in out.results) and not any("earlier application" in s for s in said)
-    assert noted == [("oracle:mockco.fa.us2.oraclecloud.com", "resume"), ("oracle:mockco.fa.us2.oraclecloud.com", "cover_letter")]
+    assert set(ctx.attached) == {"resume", "cover_letter"}
 
 
 def test_an_earlier_application_s_files_are_taken_out_first(page: Any, tmp_path: Path) -> None:
@@ -914,11 +913,17 @@ def test_an_earlier_application_s_files_are_taken_out_first(page: Any, tmp_path:
     assert page.evaluate("() => [window.put, window.removed.length]") == [{}, 2]
 
 
-def test_files_this_run_put_on_oracle_stay_in_its_next_window(page: Any, tmp_path: Path) -> None:
-    ctx = _documents(page, tmp_path, {"Resume": "AlexExample_Resume.pdf", "Cover Letter": "AlexExample_CoverLetter.pdf"}, [])
-    ctx.is_own_file = lambda account, kind, path: account == "oracle:mockco.fa.us2.oraclecloud.com"
-    _filled(page, ctx)
-    assert page.evaluate("() => [window.put, window.removed]") == [{}, []]
+def test_a_draft_opened_again_gets_this_run_s_files_again(page: Any, tmp_path: Path) -> None:
+    """CORSAIR (2026-12-19): helper had filled these drafts with the right files, but once the account has sent an
+    application Oracle shows the account's file in every draft opened after it, so a run's own record proves nothing here.
+    The draft's file and the account's can both be behind one box."""
+    said: list[str] = []
+    ctx = _documents(page, tmp_path, {"Resume": ["AlexExample_Resume.pdf", "AlexExample_Resume.pdf"],
+                                      "Cover Letter": "AlexExample_CoverLetter.pdf"}, said)
+    ctx.is_own_file = lambda account, kind, path: True
+    out = _filled(page, ctx)
+    assert page.evaluate("() => [window.put, window.removed]") == [_MINE, ["Resume", "Resume", "Cover Letter"]]
+    assert all(r.ok for r in out.results) and sum("the file of an earlier application" in s for s in said) == 2
 
 
 def test_an_earlier_file_oracle_keeps_holds_submit(page: Any, tmp_path: Path, monkeypatch: Any) -> None:

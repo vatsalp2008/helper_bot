@@ -49,9 +49,10 @@ LEFT = "left to Vatsal"  # a box helper couldn't empty: what he puts there himse
 
 def own_file(ctx: Any, account: str, kind: str, path: Path) -> bool:
     """The file in a form's document box is this run's own: this window put it there, or an earlier window of this run
-    did and no other run has put files on the account since. An account site (SuccessFactors, Oracle) starts a new
-    application with the files the account last got, all named VatsalPatel_Resume.pdf, so the name proves nothing: BMW,
-    CORSAIR and other applications went out with another posting's resume and letter (seen 2027-01-01)."""
+    did and no other run has put files on the account since (only asked when the account is given: Oracle's drafts don't
+    keep their files). An account site starts a new application with the files the account last got, all named
+    VatsalPatel_Resume.pdf, so the name proves nothing: BMW, CORSAIR and other applications went out with another
+    posting's resume and letter (seen 2027-01-01)."""
     here = ctx.attached.get(kind)
     if here == LEFT or not path.is_file():
         return here == LEFT
