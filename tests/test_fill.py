@@ -892,3 +892,69 @@ def test_fills_noting_accounts_at_once_lose_none_and_never_leave_half_a_file(tmp
     assert len(_accounts_file(paths)["workday"]) == 1 + 6 * 25
     assert not list(paths.data.glob("accounts.yaml.*.tmp"))
     assert not _add_account(_accounts_file(paths), "workday", "workday:mockco.wd1/careers")  # known: nothing to write
+
+
+def test_an_account_s_files_belong_to_the_run_that_last_put_them_there(repo: Path, monkeypatch: Any) -> None:
+    """SuccessFactors and Oracle start an application with the files the account last got (BMW, CORSAIR, 2027-01-01), so
+    the tracker keeps which run put them there. Two runs at one company fill in turn, each through apply.py."""
+    from types import SimpleNamespace
+
+    from helper import apply
+    from helper.adapters import oracle
+
+    (repo / "data" / "profile.yaml").write_text(SAMPLE, encoding="utf-8")
+    paths = Paths(repo)
+    cfg = load_config(paths)
+    url, account = "https://mockco.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/", "oracle:mockco"
+    seen: list[tuple[str, bool, bool]] = []
+
+    def run_flow(page: Any, ctx: Any) -> Any:  # as an adapter does: asks whose files they are, then puts its own there
+        letter = ctx.resume_pdf.with_name("AlexExample_CoverLetter.pdf")
+        seen.append((ctx.resume_pdf.parent.name[-3:], ctx.is_own_file(account, "resume", ctx.resume_pdf),
+                     ctx.is_own_file(account, "cover_letter", letter)))
+        ctx.note_file(account, "resume", ctx.resume_pdf)
+        ctx.note_file(account, "cover_letter", letter)
+        page.close()
+        page.wait_for_timeout(200)
+
+    fake = SimpleNamespace(FlowContext=oracle.FlowContext, run_flow=run_flow, is_submit_request=lambda url, method: False)
+    monkeypatch.setattr("helper.adapters.adapter_for", lambda url: fake)
+    monkeypatch.setattr(apply, "_context", lambda *args: SimpleNamespace(approved=None))  # no master list here
+    monkeypatch.setattr(apply, "_history", lambda *args: ([], []))
+    for n in ("one", "two"):
+        run_id = f"20270101-000000-mockco-{n}"
+        folder, pdf = paths.runs / run_id, paths.resumes / run_id / "AlexExample_Resume.pdf"
+        folder.mkdir(parents=True)
+        pdf.parent.mkdir(parents=True)
+        pdf.write_bytes(f"%PDF-1.4 resume {n}".encode())
+        pdf.with_name("AlexExample_CoverLetter.pdf").write_bytes(f"%PDF-1.4 letter {n}".encode())
+        job = Job(url=url + n, ats="oracle", company="Mockco", role_title="Data Intern", description_text="x",
+                  source="page", fetched_at="now", apply_url=(FIXTURES / "oracle_apply.html").resolve().as_uri())
+        write_json(folder / "job.json", job.model_dump(mode="json"))
+        write_json(folder / "answers_plan.json", {"answers": []})
+        conn = open_db(paths, cfg)
+        app_id = tracker_repo.insert(conn, company="Mockco", role_title="Data Intern", job_url=url + n, run_id=run_id,
+                                     resume_path=f"resumes/{run_id}/AlexExample_Resume.pdf")
+        conn.commit()
+        conn.close()
+        state = RunState(run_id=run_id, created_at="now", command="apply", url=url + n, application_id=app_id,
+                         options={"run": {"projects_per_resume": 5, "bullets_per_item": 2, "grad_date": "May 2027"},
+                                  "result": {"pdf": f"resumes/{run_id}/AlexExample_Resume.pdf"}})
+        set_step(state, "answers", "done")
+        save_state(paths, state)
+
+    def fill(n: str) -> None:
+        fill_run(paths, cfg, f"20270101-000000-mockco-{n}", headless=True, wait_minutes=0.05, poll_seconds=0.2)
+
+    fill("one")
+    fill("one")  # its next window finds its own files
+    fill("two")  # the other posting finds the first one's, with the same names
+    fill("one")  # and the first finds the second's
+    (paths.resumes / "20270101-000000-mockco-one" / "AlexExample_Resume.pdf").write_bytes(b"%PDF-1.4 built again")
+    fill("one")  # a resume built again is another file
+    assert seen == [("one", False, False), ("one", True, True), ("two", False, False), ("one", False, False),
+                    ("one", False, True)]
+    conn = open_db(paths, cfg)
+    kept = json.loads(tracker_repo.get_state(conn, f"files:{account}") or "{}")
+    conn.close()
+    assert kept["run"].endswith("-one") and set(kept["files"]) == {"resume", "cover_letter"}

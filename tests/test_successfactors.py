@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from helper import mailcodes
-from helper.adapters import adapter_for, generic, successfactors as sf
+from helper.adapters import adapter_for, common, generic, successfactors as sf
 from helper.adapters.workday_page import SchoolEntry, WorkEntry
 from helper.answers import AnswerContext, PlannedAnswer, plan_answers
 from helper.ats import detect_ats
@@ -1591,6 +1591,8 @@ def _documents_page(page: Any, tmp_path: Path, boxes: list[tuple[str, str]]) -> 
     up = [("Resume/ CV", "Delete document AlexExample_Resume.pdf"), ("Cover Letter", "Delete document AlexExample_CoverLetter.pdf")]
     page.set_content(_MY_DOCUMENTS.replace("BOXES", json.dumps(up + boxes)))
     ctx = flow([], _files(tmp_path))
+    letter = ctx.resume_pdf.with_name("AlexExample_CoverLetter.pdf")
+    ctx.attached = {"resume": common.file_mark(ctx.resume_pdf), "cover": common.file_mark(letter)}  # this window put them up
     transcript = tmp_path / "Alex Transcript.pdf"
     transcript.write_bytes(b"%PDF-1.4 test")
     ctx.transcripts = [transcript]
@@ -1613,3 +1615,106 @@ def test_a_transcript_with_no_box_for_it_leaves_apply_to_vatsal(page: Any, tmp_p
     # the saved draft of an earlier fill has it already
     results, put = _documents_page(page, tmp_path, [("Additional Documents", "Delete document Alex Transcript.pdf")])
     assert (results, put) == ([], {})
+
+
+# --------------------------------------------------------------------------- an earlier application's files
+
+def _with_earlier_files(page: Any, **flags: str) -> None:
+    """An account that applied before: its next application starts with the last one's resume and letter."""
+    page.goto(SF_HOME)
+    page.evaluate("""flags => { localStorage.clear(); localStorage.setItem('account', '1');
+      for (const [k, v] of Object.entries(flags)) localStorage.setItem(k, v);
+      localStorage.setItem('form', JSON.stringify({doc_resume: 'AlexExample_Resume.pdf', docDate_resume: '12/22/2026',
+        doc_cover: 'AlexExample_CoverLetter.pdf', docDate_cover: '12/22/2026'})); }""", flags)
+
+
+def _this_run_s_files(tmp_path: Path) -> Path:
+    pdf = _files(tmp_path)
+    pdf.write_bytes(b"%PDF-1.4 this run's resume")
+    (tmp_path / "AlexExample_CoverLetter.pdf").write_bytes(b"%PDF-1.4 this run's letter")
+    return pdf
+
+
+def test_an_earlier_application_s_files_are_replaced_with_this_run_s(page: Any, tmp_path: Path) -> None:
+    """BMW (2027-01-01): two applications went out with another posting's resume and letter. The account puts its last
+    files into every new application, they have the same name, and helper took them for the run's own."""
+    _with_earlier_files(page)
+    said: list[str] = []
+    ctx = flow(said, _this_run_s_files(tmp_path), has_account=True)
+    noted: list[tuple[str, str, str]] = []
+    ctx.note_file = lambda account, kind, path: noted.append((account, kind, path.name))
+    page.goto(POSTING)
+    sf.run_flow(page, ctx)
+    rec = _recorded(page)
+    assert (rec["resumeText"], rec["coverText"]) == ("%PDF-1.4 this run's resume", "%PDF-1.4 this run's letter")
+    assert rec["deleted"] == ["resume", "cover"]  # once each, though the flow reads the page again
+    assert sum("the form had a file from an earlier application" in s for s in said) == 2
+    # noted by the site's own company id, for this run's next window
+    assert noted == [("successfactors:mockco", "resume", "AlexExample_Resume.pdf"),
+                     ("successfactors:mockco", "cover", "AlexExample_CoverLetter.pdf")]
+    assert rec["saved"] is True and rec["form"]["job1co"] == "Mock Labs"  # the rows are filled after the uploads
+
+
+def test_a_required_file_is_replaced_through_its_edit_button(page: Any, tmp_path: Path) -> None:
+    _with_earlier_files(page, resumeRequired="1")  # BMW's and Hubbell's resume: "Edit document", never "Delete"
+    said: list[str] = []
+    ctx = flow(said, _this_run_s_files(tmp_path), has_account=True)
+    page.goto("https://career8.successfactors.com/portalcareer?company=mockco")
+    assert [(r.field, r.ok) for r in sf._upload_documents(page, ctx)] == [("sf:resume", True), ("sf:cover", True)]
+    rec = _recorded(page)
+    assert (rec["resumeText"], rec["coverText"]) == ("%PDF-1.4 this run's resume", "%PDF-1.4 this run's letter")
+    assert rec["deleted"] == ["cover"] and len(said) == 2
+
+
+def test_files_this_run_put_there_stay(page: Any, tmp_path: Path) -> None:
+    _with_earlier_files(page)
+    ctx = flow([], _this_run_s_files(tmp_path), has_account=True)
+    asked: list[tuple[str, str]] = []
+    ctx.is_own_file = lambda account, kind, path: not asked.append((account, kind))  # an earlier window of this run
+    page.goto("https://career8.successfactors.com/portalcareer?company=mockco")
+    assert sf._upload_documents(page, ctx) == [] and "resume" not in _recorded(page)
+    assert asked == [("successfactors:mockco", "resume"), ("successfactors:mockco", "cover")]
+    # another run put its files on the account since: both are replaced, once in this window
+    ctx.is_own_file = lambda account, kind, path: False
+    assert [(r.field, r.ok) for r in sf._upload_documents(page, ctx)] == [("sf:resume", True), ("sf:cover", True)]
+    assert _recorded(page)["coverText"] == "%PDF-1.4 this run's letter"
+    assert sf._upload_documents(page, ctx) == [] and _recorded(page)["deleted"] == ["resume", "cover"]
+
+
+def test_a_file_that_can_t_be_taken_out_leaves_apply_to_vatsal(page: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(sf, "_TAKE_OUT_SECONDS", 1)
+    _with_earlier_files(page, deleteFails="1")
+    ctx = flow([], _this_run_s_files(tmp_path), has_account=True)
+    page.goto("https://career8.successfactors.com/portalcareer?company=mockco")
+    results = sf._upload_documents(page, ctx)
+    assert [(r.field, r.ok) for r in results] == [("sf:resume", False), ("sf:cover", False)]  # any one holds Apply
+    assert "earlier application" in results[0].detail and "AlexExample_Resume.pdf" in results[0].detail
+    assert sf._upload_documents(page, ctx) == []  # his now: a file he puts there isn't taken out again
+
+
+def test_a_new_file_with_the_old_one_s_name_counts_only_once_it_shows(page: Any, tmp_path: Path) -> None:
+    def box(says: str, file: str, extra: str = "") -> str:
+        return (f"<div class='RCMFormField'><label id='5:'>{'*' if 'Edit' in says else ''}Resume/CV</label><div id='7:_attach'>"
+                f"<span id='7:_ariaAttachLabel'>Download document {file}</span><span id='7:_attachDownloadLabelLink'>{file}</span>"
+                f"<span id='7:_lastModifiedDate'>(12/22/2026)</span><div class='attachActions'><span id='7:_attachIcon' "
+                f"role='button' aria-labelledby='5: 7:_ariaActionLabel'>+</span><span id='7:_ariaActionLabel'>{says} {file}"
+                f"</span></div></div>{extra}</div>")
+
+    pdf = _files(tmp_path)
+    page.set_content(box("Edit document", pdf.name))
+    assert sf._box(page, "resume") == {"does": "edit", "file": pdf.name, "date": "(12/22/2026)"}
+    assert sf._is_up(page, "Resume/CV", pdf)
+    sf._box(page, "resume", forget=True)  # the old file's name comes off the box before the new one goes up
+    assert not sf._is_up(page, "Resume/CV", pdf)
+    page.evaluate("name => { document.getElementById('7:_attachDownloadLabelLink').textContent = name; }", pdf.name)
+    assert sf._is_up(page, "Resume/CV", pdf)
+    # right after an upload only the button hides (Landis+Gyr's page); after a delete the whole box does, and the site
+    # says "X deleted" about a file with the same name
+    page.evaluate("() => { document.getElementById('7:_attachIcon').style.display = 'none'; }")
+    assert (sf._box(page, "resume") or {}).get("file") == pdf.name
+    page.set_content(box("Delete document", pdf.name) + f"<div role='alert'>{pdf.name} deleted</div>")
+    page.evaluate("() => { document.getElementById('7:_attach').style.display = 'none'; }")
+    assert sf._box(page, "resume") is None and not sf._is_up(page, "Resume/CV", pdf)
+    # one box for both (Scotiabank's "Resume/Cover Letter") is the resume's
+    page.set_content(box("Delete document", pdf.name).replace("Resume/CV", "Resume/Cover Letter"))
+    assert sf._box(page, "resume") and sf._box(page, "cover") is None

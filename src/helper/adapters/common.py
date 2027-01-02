@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
@@ -35,6 +37,39 @@ class FieldResult:
     ok: bool
     value: Optional[str]
     detail: str = ""
+
+
+def file_mark(path: Path) -> str:
+    """A file's fingerprint: a resume built again is another file, though it has the same name."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:24]
+
+
+LEFT = "left to Vatsal"  # a box helper couldn't empty: what he puts there himself is never touched again in this window
+
+
+def own_file(ctx: Any, account: str, kind: str, path: Path) -> bool:
+    """The file in a form's document box is this run's own: this window put it there, or an earlier window of this run
+    did and no other run has put files on the account since. An account site (SuccessFactors, Oracle) starts a new
+    application with the files the account last got, all named VatsalPatel_Resume.pdf, so the name proves nothing: BMW,
+    CORSAIR and other applications went out with another posting's resume and letter (seen 2027-01-01)."""
+    here = ctx.attached.get(kind)
+    if here == LEFT or not path.is_file():
+        return here == LEFT
+    return here == file_mark(path) or bool(account and ctx.is_own_file(account, kind, path))
+
+
+def note_file(ctx: Any, account: str, kind: str, path: Path) -> None:
+    """This run's file is in the box now."""
+    ctx.attached[kind] = file_mark(path)
+    if account:
+        ctx.note_file(account, kind, path)
+
+
+def earlier_file(ctx: Any, field: str, label: str, kind: str, path: Path) -> FieldResult:
+    """A box that still holds an earlier application's file: a gap, so nothing is sent until Vatsal has changed it."""
+    ctx.attached[kind] = LEFT
+    return FieldResult(field, label, False, path.name, "the box still has the file of an earlier application; put "
+                                                       f"this run's {path.name} there")
 
 
 def keyboard(root: Any) -> Any:

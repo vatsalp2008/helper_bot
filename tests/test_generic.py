@@ -3854,3 +3854,20 @@ def test_a_text_box_gets_a_date_in_its_own_format(placeholder: str, value: str, 
     from helper.adapters.dom import _masked_date
 
     assert _masked_date(placeholder, value) == typed
+
+
+def test_two_upload_boxes_with_one_name_are_two_questions(browser: Any) -> None:
+    """Oracle calls its resume box and its letter box both "attachment-upload": the letter's was dropped, and forms filled
+    in one pass went out without it (Cummins, EXL and others, seen 2027-01-01). Radios sharing a name stay one question."""
+    page = browser.new_page()
+    page.set_content("""<form><div><label for="attachment-upload-4">Resume</label>
+        <input type="file" id="attachment-upload-4" name="attachment-upload"></div>
+      <div><label for="attachment-upload-5">Cover Letter</label>
+        <input type="file" id="attachment-upload-5" name="attachment-upload"></div>
+      <fieldset><legend>Can you start in May?</legend><label><input type="radio" name="start" value="1"> Yes</label>
+        <label><input type="radio" name="start" value="2"> No</label></fieldset></form>""")
+    found = {q.field_name: q.label for q in generic.discover(page.main_frame)}
+    assert found["generic:attachment-upload"] == "Resume"
+    assert found["generic:attachment-upload-5"] == "Cover Letter"
+    assert len(found) == 3
+    page.close()

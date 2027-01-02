@@ -124,6 +124,7 @@ function renderForm() {
   const F = !!localStorage.getItem('fiery');  // Fiery's section names, and "I confirm" in every row (2026-12-31)
   app.innerHTML = '';
   app.append(el('h1', {text: 'Software Engineering Intern (Summer 2027) (123)'}));
+  app.append(el('input', {type: 'hidden', id: 'career_company', name: 'career_company', value: 'mockco'}));  // on every real one
   app.append(el('p', {text: 'Thank you for your interest in our company.'}));
   app.append(el('p', {text: 'Please be aware that if you have applied to a specific opening the information you provide here is available to the reviewers of your application.'}));
   if (S._saved) app.append(el('p', {text: 'The draft application was saved successfully.'}));
@@ -183,21 +184,40 @@ function renderForm() {
         anchor.setAttribute('aria-checked', 'true'); }}, anchor, el('label', {id: b + '_radiolabel', text: o})))); }
     box.append(lab, g); sec.append(box); };
 
-  // My Documents: the upload redraws the page (new ids) and parses the resume into job and school rows
+  // My Documents, as SuccessFactors' rcmAttachmentHandler.js draws it (read 2027-01-01). An account's last files come
+  // into every new application. An optional file's button deletes it: a Confirm dialog, then the old box stays in the
+  // page, hidden, and a new empty one comes after it. A required one's "Edit document" takes another file in its place.
+  // An upload redraws the page (new ids) and parses the resume into job and school rows
   const docs = sections['My Documents'];
-  for (const [kind, label, prompt] of (G ? [['resume', 'Resume', 'Upload a Resume']]      // Grainger: the resume only
-                                          : [['resume', 'Resume/CV', 'Upload a Resume'], ['cover', 'Cover Letter', 'Attach a Cover Letter']])) {
-    docs.append(el('div', {text: label}));
-    const holder = el('div', {});
-    if (S['doc_' + kind]) holder.append(el('span', {text: 'Download document ' + S['doc_' + kind]}), el('span', {text: 'Delete document ' + S['doc_' + kind]}));
-    else { const icon = el('span', {id: id() + '_attachIcon', 'aria-label': prompt + ' Opens a dialog', text: prompt, onclick: () => {
-      const f = el('input', {type: 'file', id: id() + '_file'}); f.onchange = () => { S['doc_' + kind] = f.files[0].name; rec(kind, f.files[0].name);
-        if (kind === 'resume' && !A) { S.jobs = W ? [{company: '', title: ''}, {company: '', title: ''}]
-                                                  : [{company: 'Example Corp', title: 'Software Intern'}]; S.schools = 2; } save(); renderForm(); };
-      holder.append(el('span', {text: 'Upload from Device'}), f); }});
-      holder.append(icon); }
-    docs.append(holder);
-  }
+  const documentBox = (kind, label, prompt, required) => {
+    const lid = id(), host = el('div', {class: 'attachmentComponentInput'}), lab = el('label', {id: lid, class: 'rcmFormFieldLabel'});
+    if (required) lab.append(el('span', {class: 'requiredField', text: '*'}));
+    lab.append(label); docs.append(el('div', {class: 'RCMFormField attachmentField'}, lab, host));
+    const draw = () => { const b = id(), file = S['doc_' + kind]; const box = el('div', {id: b + '_attach'}); host.append(box);
+      const icon = el('span', {id: b + '_attachIcon', role: 'button', tabindex: '0', 'aria-labelledby': lid + ' ' + b + '_ariaActionLabel', text: '+'});
+      box.append(el('span', {id: b + '_ariaAttachLabel', text: file ? 'Download document ' + file : prompt}),
+        el('div', {id: b + '_attachDownloadLabel'}, el('span', {id: b + '_attachDownloadLabelLink', text: file || prompt}),
+           el('span', {id: b + '_lastModifiedDate', text: file ? '(' + S['docDate_' + kind] + ')' : ''})),
+        el('div', {class: 'attachActions'}, icon, el('span', {id: b + '_ariaActionLabel',
+           text: file ? (required ? 'Edit document ' : 'Delete document ') + file : prompt + ' Opens a dialog'})));
+      icon.onclick = () => {
+        if (file && !required) {
+          const dialog = el('div', {role: 'dialog', class: 'dlg'}, el('h2', {text: 'Confirm'}), el('div', {text: 'Are you sure you want to delete this file?'}));
+          dialog.append(el('button', {type: 'button', text: 'Cancel', onclick: () => dialog.remove()}), el('button', {type: 'button', text: 'OK', onclick: () => {
+            dialog.remove(); if (localStorage.getItem('deleteFails')) return; icon.style.display = 'none';
+            setTimeout(() => { box.style.display = 'none'; delete S['doc_' + kind]; save(); rec('deleted', (R().deleted || []).concat(kind)); draw();
+              app.append(el('div', {id: 'confirmationMsg', role: 'alert', text: file + ' deleted'})); }, 300); }}));
+          app.append(dialog); return; }
+        const f = el('input', {type: 'file', id: id() + '_file'});
+        f.onchange = async () => { const name = f.files[0].name, text = await f.files[0].text(); S['doc_' + kind] = name; S['docDate_' + kind] = '01/01/2027';
+          rec(kind, name); rec(kind + 'Text', text);
+          if (kind === 'resume' && !A) { S.jobs = W ? [{company: '', title: ''}, {company: '', title: ''}]
+                                                    : [{company: 'Example Corp', title: 'Software Intern'}]; S.schools = 2; } save(); renderForm(); };
+        box.append(el('span', {text: 'Upload from Device'}), f); }; };
+    draw(); };
+  if (G) documentBox('resume', 'Resume', 'Upload a Resume');  // Grainger: the resume only
+  else { documentBox('resume', 'Resume/CV', 'Upload a Resume', !!localStorage.getItem('resumeRequired'));
+    documentBox('cover', 'Cover Letter', 'Attach a Cover Letter'); }
   const p = sections['Profile Information'];
   text(p, 'first', 'First Name:', true, 'firstName'); text(p, 'middle', 'Middle Name:', false, 'middleName');
   text(p, 'last', 'Last Name:', true, 'lastName'); text(p, 'email', 'Email:', true, 'contactEmail');

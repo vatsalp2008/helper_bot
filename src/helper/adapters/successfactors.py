@@ -1296,17 +1296,95 @@ _UPLOADED_JS = r"""() => { const all = document.body.innerText; const s = all.in
   return {resume: up.test(part(/Resume/, /Cover [Ll]etter|Additional Document|Please attach|Profile Information/)),
           cover: up.test(part(/Cover [Ll]etter/, /Additional Document|Please attach|Profile Information/))}; }"""
 
+# One document box, found by its own label: the file in it and what its button does. An empty box offers "Upload a Resume"
+# or "Attach a Cover Letter"; a filled one "Delete document X", or "Edit document X" when the file is required (that button
+# takes another file in place of the old). Once a file is deleted its box stays in the page, hidden, and a new empty one
+# comes after it, so only boxes that show count; the button alone hides for some seconds after an upload. The button is
+# marked for the click. `forget` takes the old file's name off the box, so the same name showing again is the new upload.
+# Read right on all 170 saved pages with such a box (2027-01-01).
+_BOX_JS = r"""({kind, forget}) => { const txt = s => (s || '').replace(/\s+/g, ' ').trim();
+  const RESUME = /\b(resume|cv|curriculum vitae)\b|r.sum.\b/i, LETTER = /\bcover(ing)? letter\b/i;
+  // "Resume/Cover Letter" is one box for both (Scotiabank): the resume's
+  const is = name => kind === 'resume' ? RESUME.test(name) : LETTER.test(name) && !RESUME.test(name);
+  for (const icon of document.querySelectorAll('[id$="_attachIcon"]')) {
+    const base = icon.id.slice(0, -'_attachIcon'.length); const part = s => document.getElementById(base + s);
+    if (!(part('_attach') || icon).getClientRects().length) continue;
+    const says = txt((part('_ariaActionLabel') || {}).textContent) || txt(icon.getAttribute('aria-label')) || txt(icon.innerText);
+    const ids = (icon.getAttribute('aria-labelledby') || '').split(/\s+/).filter(i => i && i !== base + '_ariaActionLabel');
+    const box = icon.closest('.RCMFormField'); const own = box && box.querySelector('label');
+    const name = txt(ids.map(i => (document.getElementById(i) || {}).textContent || '').join(' ')) || txt(own && own.textContent);
+    if (!is(name || says)) continue;
+    const does = /^(delete|remove)\b/i.test(says) ? 'delete' : /^(edit|replace|change)\b/i.test(says) ? 'edit' : 'add';
+    const link = part('_attachDownloadLabelLink'); const file = does === 'add' ? '' : txt((link || {}).textContent);
+    document.querySelectorAll('[data-sf-attach]').forEach(e => e.removeAttribute('data-sf-attach'));
+    icon.setAttribute('data-sf-attach', '1');
+    if (forget && file) for (const e of [link, part('_ariaAttachLabel'), part('_ariaActionLabel')])
+      if (e) e.textContent = e.textContent.split(file).join('an earlier file');
+    return {does, file, date: txt((part('_lastModifiedDate') || {}).textContent)}; }
+  return null; }"""
+
+
+def _box(page: Any, kind: str, forget: bool = False) -> Optional[dict[str, str]]:
+    try:
+        return page.main_frame.evaluate(_BOX_JS, {"kind": kind, "forget": forget})
+    except Exception:
+        return None
+
+
+_SURE_RE = re.compile(r"(?i)\b(delete|remove)\b")
+_OK_RE = re.compile(r"(?i)\s*(ok|yes|delete|remove)\s*")
+_TAKE_OUT_SECONDS = 20
+
+
+def _take_out(page: Any, kind: str) -> bool:
+    """Take the file out of a document box: its "Delete document", then OK in "Are you sure you want to delete this
+    file?". True once the box is empty."""
+    sure = False
+    try:
+        page.main_frame.locator("[data-sf-attach='1']").first.click(timeout=10000)
+        deadline = time.monotonic() + _TAKE_OUT_SECONDS
+        while time.monotonic() < deadline:
+            page.wait_for_timeout(400)
+            if (_box(page, kind) or {}).get("does") == "add":
+                return True
+            for dialog in ([] if sure else _visible(page, _DIALOG)):
+                if not _SURE_RE.search(dialog.inner_text()):
+                    continue  # another one, such as a session notice, is never answered here
+                buttons = dialog.locator(":is(button, a, [role=button], input[type=button])")
+                for i in range(buttons.count()):
+                    b = buttons.nth(i)
+                    if b.is_visible() and _OK_RE.fullmatch(b.inner_text() or b.get_attribute("value") or ""):
+                        b.click(timeout=5000)
+                        sure = True
+                        break
+    except Exception:
+        pass
+    _dump(page, f"replace_{kind}")  # what stopped it, for the next fix
+    return False
+
+
+_KINDS = {"Resume/CV": "resume", "Cover Letter": "cover"}
+
 
 def _upload_documents(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
+    """This run's resume and letter, in place of whatever the account's last application left in the boxes: BMW's page
+    says "these documents will be automatically included in your future applications", and helper took them for the run's
+    own (2027-01-01). A file this run put there itself stays."""
     results: list[common.FieldResult] = []
     _close_popups(page)  # a late cookie box over the attach buttons (RWE, 2026-12-28)
+    account = _site_key(page) or ctx.site
     letter = ctx.resume_pdf.with_name(ctx.resume_pdf.name.replace("_Resume", "_CoverLetter"))
-    for kind, label, path in (("resume", "Resume/CV", ctx.resume_pdf), ("cover", "Cover Letter", letter)):
+    for label, path in (("Resume/CV", ctx.resume_pdf), ("Cover Letter", letter)):
+        kind = _KINDS[label]
+        box = _box(page, kind)
         try:
-            done = dict(page.main_frame.evaluate(_UPLOADED_JS)).get(kind)
+            holds = bool(box["file"] or box["does"] != "add") if box else dict(page.main_frame.evaluate(_UPLOADED_JS)).get(kind)
         except Exception:
-            done = False
-        if done:
+            holds = False
+        if holds and common.own_file(ctx, account, kind, path):
+            continue
+        if holds and (box is None or (box["does"] == "delete" and not _take_out(page, kind))):
+            results.append(common.earlier_file(ctx, f"sf:{kind}", label, kind, path))
             continue
         if not path.is_file():
             results.append(common.FieldResult(f"sf:{kind}", label, False, path.name, "file missing"))
@@ -1314,6 +1392,10 @@ def _upload_documents(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
         ok = _upload(page, label, path)
         if ok is None and kind == "cover":  # the form has no box for a letter: Grainger's asks for the resume only
             continue
+        if ok:
+            common.note_file(ctx, account, kind, path)
+            if holds:
+                ctx.say(f"{label}: the form had a file from an earlier application; this run's is in its place.")
         results.append(common.FieldResult(f"sf:{kind}", label, bool(ok), path.name, "" if ok else
                                           ("no box for it on the page" if ok is None else "upload failed")))
     return results + _upload_transcripts(page, ctx)
@@ -1334,7 +1416,8 @@ def _upload_transcripts(page: Any, ctx: FlowContext) -> list[common.FieldResult]
     return results
 
 
-_ATTACH_JS = r"""(label) => { const icons = [...document.querySelectorAll('[id$="_attachIcon"]')];
+_ATTACH_JS = r"""(label) => { const icons = [...document.querySelectorAll('[id$="_attachIcon"]')]
+    .filter(i => i.getClientRects().length);  // a deleted file's box stays in the page, hidden
   const txt = s => (s || '').replace(/\s+/g, ' ').trim();
   if (label === 'Transcript') {  // the box that names transcripts ("Other Attachments (e.g., Copies of Certifications,
     // Transcripts)", Yazaki), else the one for other documents ("Additional Documents", BMW); never one with a file in it
@@ -1357,12 +1440,28 @@ _ATTACH_JS = r"""(label) => { const icons = [...document.querySelectorAll('[id$=
   return false; }"""
 
 
+def _is_up(page: Any, label: str, path: Path) -> bool:
+    """The file's name is in its box, or on the page where helper can't read the box. SuccessFactors' own "X deleted"
+    notice about the file before it, which has the same name, doesn't count."""
+    box = _box(page, _KINDS[label]) if label in _KINDS else None
+    if box and box["does"] != "add":
+        return box["file"] == path.name
+    return path.name in _text(page, 20000).replace(f"{path.name} deleted", "")
+
+
 def _upload(page: Any, label: str, path: Path) -> Optional[bool]:
     """True when the file is up, False when the upload failed, None when the page has no box for it."""
     root = page.main_frame
+
+    def mark() -> bool:  # the button to click: an empty box's, or the "Edit document" of a required file to replace
+        if root.evaluate(_ATTACH_JS, label):
+            return True
+        box = _box(page, _KINDS[label], forget=True) if label in _KINDS else None
+        return bool(box and box["does"] == "edit")
+
     try:
         root.evaluate("() => document.querySelectorAll('[data-sf-attach]').forEach(e => e.removeAttribute('data-sf-attach'))")
-        if not root.evaluate(_ATTACH_JS, label):
+        if not mark():
             return None
         before = root.locator("input[type=file]").count()
         for tries_left in (2, 1, 0):
@@ -1378,7 +1477,7 @@ def _upload(page: Any, label: str, path: Path) -> Optional[bool]:
                 # marked again: until 2026-12-31 the second click waited for a button that was gone (Fiery)
                 _close_popups(page)
                 page.wait_for_timeout(3000)
-                root.evaluate(_ATTACH_JS, label)
+                mark()
                 before = root.locator("input[type=file]").count()
         # the letter's dialog can take longer than the resume's to add its file box (Acuity, Churchill Downs, BMW,
         # 2026-12-21): waiting 1.2 seconds left the letter unattached, or set it on the resume's old box
@@ -1394,7 +1493,7 @@ def _upload(page: Any, label: str, path: Path) -> Optional[bool]:
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             page.wait_for_timeout(1000)
-            if path.name in _text(page, 20000):
+            if _is_up(page, label, path):
                 return True
         _dump(page, f"upload_{label.split('/')[0].replace(' ', '_').lower()}")
         return False

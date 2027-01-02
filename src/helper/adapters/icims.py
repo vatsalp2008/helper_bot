@@ -167,6 +167,12 @@ class FlowContext:  # the same shape as Workday's, so apply.py drives both
     knows_site: Callable[[str], str] = lambda key: ""
     note_site: Callable[[str, bool], None] = lambda key, long: None
     site: str = ""
+    # SuccessFactors and Oracle start an application with the files the account last got, so a file already in a box can be
+    # another posting's (BMW, CORSAIR, seen 2027-01-01). (account, kind, file) -> this run put this very file there, after
+    # every other run; note_file records it, and `attached` is what this window itself put there (common.own_file)
+    is_own_file: Callable[[str, str, Path], bool] = lambda account, kind, path: False
+    note_file: Callable[[str, str, Path], None] = lambda account, kind, path: None
+    attached: dict[str, str] = field(default_factory=dict)
 
 
 def app_frame(page: Any) -> Optional[Any]:

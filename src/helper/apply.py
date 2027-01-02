@@ -7,6 +7,7 @@ in a headed browser, never clicks Submit, waits for Vatsal to submit, and logs t
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -1334,6 +1335,9 @@ def _fill_flow(paths: Paths, cfg: Config, state: Any, job: Job, pdf: Path, adapt
         if job.ats == "successfactors":  # the account by the site's own company id too (BMW, 2027-01-01)
             flow.knows_site = lambda key: _sf_site_account(paths, key)
             flow.note_site = lambda key, long: _note_sf_site(paths, key, long)
+        # whose resume and letter the account last got: the next application starts with them (BMW, CORSAIR, 2027-01-01)
+        flow.is_own_file = lambda account, kind, path: _is_own_file(paths, cfg, state.run_id, account, kind, path)
+        flow.note_file = lambda account, kind, path: _note_file(paths, cfg, state.run_id, account, kind, path)
         # SuccessFactors clicks Apply itself once the draft is saved and nothing is missing (Vatsal, 2026-12-23: "if
         # the draft is saved successfully, click apply automatically without waiting for me"); once per run (rule 10:
         # mode is "review" when an earlier fill already clicked)
@@ -2158,6 +2162,45 @@ def _note_account(paths: Paths, job: Job) -> None:
     if ref is None:
         return
     _update_accounts(paths, lambda data: _add_account(data, "workday", ref.account_key))
+
+
+def _last_files(conn: Any, account: str) -> dict[str, Any]:
+    from .tracker import repo
+
+    try:
+        return json.loads(repo.get_state(conn, f"files:{account}") or "{}")
+    except ValueError:
+        return {}
+
+
+def _is_own_file(paths: Paths, cfg: Config, run_id: str, account: str, kind: str, path: Path) -> bool:
+    """This run was the last to put files on the account, and this is the very file it put there. SuccessFactors and
+    Oracle copy an account's files into its next application, where helper took them for the run's own (2027-01-01)."""
+    from .adapters import common
+    from .tracker.commands import open_db
+
+    conn = open_db(paths, cfg)
+    try:
+        last = _last_files(conn, account)
+    finally:
+        conn.close()
+    return last.get("run") == run_id and (last.get("files") or {}).get(kind) == common.file_mark(path)
+
+
+def _note_file(paths: Paths, cfg: Config, run_id: str, account: str, kind: str, path: Path) -> None:
+    from .adapters import common
+    from .tracker import repo
+    from .tracker.commands import open_db
+
+    conn = open_db(paths, cfg)
+    try:
+        last = _last_files(conn, account)
+        files = dict(last.get("files") or {}) if last.get("run") == run_id else {}
+        files[kind] = common.file_mark(path)
+        repo.set_state(conn, f"files:{account}", json.dumps({"run": run_id, "files": files}))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _has_workday_account(paths: Paths, cfg: Config, state: Any, job: Job) -> bool:

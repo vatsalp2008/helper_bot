@@ -712,6 +712,7 @@ def _redraft_too_long(page: Any, ctx: FlowContext, out: FlowResult, answers: lis
 def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str]) -> bool:
     before = signature(page)
     root = page.main_frame
+    left = _clear_earlier_files(page, ctx)
     found = _page_questions(root)
     questions = _fill_inline_entries(root, ctx, out, found)
     _name_phone_parts(questions)
@@ -730,6 +731,7 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
         out.results += results
         out.answers += answers
     out.results += _upload_documents(page, ctx, answers)
+    out.results += left + _note_own_files(page, ctx, answers)
     out.results += _fill_links(page, ctx)
     out.results += _fill_history(page, ctx)
     answers += _fill_new_fields(page, ctx, out, {q.field_name for q in found}, before)
@@ -814,10 +816,22 @@ def _page_questions(root: Any) -> list[Any]:
     """The page's questions, without an open Add Experience or Add Education form's fields: those are _fill_history's
     (WM, 2026-12-01: the page rules put his own email and phone in Supervisor Email and Phone)."""
     found = [q for q in generic.discover(root)
-             if not _HONEYPOT_RE.search(f"{q.label} {q.field_name}") and not _IMPORT_RE.search(q.label)
-             and not _locked(root, q.field_name)]
+             if not _HONEYPOT_RE.search(f"{q.label} {q.field_name}") and not _IMPORT_RE.search(q.label)]
+    try:
+        elsewhere = set(root.evaluate(_ELSEWHERE_JS))
+    except Exception:
+        elsewhere = set()
+    found = [q for q in found if q.field_name not in elsewhere and not _locked(root, q.field_name)]
     kinds = _entry_kinds(root)
     return [q for q in found if kinds.get(q.field_name) != "form"]
+
+
+# Boxes that aren't the page's questions: the site's chat assistant, whose "Attachment" button got his resume (Oracle and
+# Staples, seen 2027-01-01), and the upload boxes of the blocks for other documents, which all say "Drop attachment here"
+# (INL's required one, for the transcript, was planned to get the resume, 2026-12-23): _upload_transcripts fills those
+_ELSEWHERE_JS = r"""() => [...document.querySelectorAll('.oda-chat-wrapper :is(input, textarea, select, [data-helper-key]), ' +
+    'document-types-upload-button input[type=file]')].map(e => e.closest('[data-helper-key]')).filter(Boolean)
+  .map(b => b.getAttribute('data-helper-key'))"""
 
 
 # Each field's place: in an open entry form ("form"), or in a block titled Experience or Education that shows one entry
@@ -912,6 +926,76 @@ def _name_phone_parts(questions: list[Any]) -> None:
         code.label = "Phone Country Code"
 
 
+# Oracle's two document boxes. A new application starts with the files of the last one: when the account holds one resume
+# (or one letter), Oracle copies it into the draft by itself, and a filled box has no upload button, only "Remove Resume"
+# ("Remove Cover Letter"), which takes it out of this application and brings the button back
+_DOCUMENT_BOX = {"resume": "resume-upload-button", "cover_letter": "cover-letter-upload-button"}
+_FILLED = ".attachment-upload-button--filled"
+_TAKE_OUT_SECONDS = 15
+
+
+def _own_documents(page: Any, ctx: FlowContext) -> list[tuple[str, str, Path, Any]]:
+    """(kind, label, this run's file, the box) for each document box on the page."""
+    letter = ctx.resume_pdf.with_name(ctx.resume_pdf.name.replace("_Resume", "_CoverLetter"))
+    boxes = [(kind, label, path, page.main_frame.locator(_DOCUMENT_BOX[kind]))
+             for kind, label, path in (("resume", "Resume", ctx.resume_pdf), ("cover_letter", "Cover Letter", letter))]
+    return [b for b in boxes if b[3].count()]
+
+
+def _account(page: Any) -> str:
+    return f"oracle:{urlparse(page.url).hostname or ''}"
+
+
+def _clear_earlier_files(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
+    """Take another application's resume and letter out of the document boxes before the page is read, so the empty
+    boxes are filled with this run's: CORSAIR's later applications went out with the first one's (2026-12-19 and 23),
+    and so did Ralliant's, DC Water's, INL's and others (seen 2027-01-01). A file this run put there itself stays."""
+    left: list[common.FieldResult] = []
+    for kind, label, path, box in _own_documents(page, ctx):
+        filled = box.locator(_FILLED)
+        try:
+            if not filled.count() or common.own_file(ctx, _account(page), kind, path):
+                continue
+            filled.first.locator(".attachment-upload-button__bottom-button").click(timeout=8000)
+            deadline = time.monotonic() + _TAKE_OUT_SECONDS
+            while filled.count() and time.monotonic() < deadline:
+                page.wait_for_timeout(300)
+            gone = not filled.count()
+        except Exception:
+            gone = False
+        if gone:
+            ctx.say(f"{label}: the form had the file of an earlier application; helper took it out to attach this run's.")
+        else:
+            left.append(common.earlier_file(ctx, f"oracle:{kind}", label, kind, path))
+    return left
+
+
+def _note_own_files(page: Any, ctx: FlowContext, answers: list[Any]) -> list[common.FieldResult]:
+    """Once the page is filled, its document boxes hold this run's files. One that helper uploaded to and that still
+    shows nothing is a gap: the same name can show in Oracle's list of the files it has from earlier applications."""
+    sent = {a.key for a in answers if a.type == "file" and a.kind == "file"}
+    gaps: list[common.FieldResult] = []
+    for kind, label, path, box in _own_documents(page, ctx):
+        if kind in ctx.attached or not path.is_file():
+            continue
+        filled = box.locator(_FILLED)
+        deadline = time.monotonic() + (20 if kind in sent else 0)
+        while True:
+            try:
+                shown = bool(filled.count()) and path.name in filled.first.inner_text()
+            except Exception:
+                shown = False
+            if shown:
+                common.note_file(ctx, _account(page), kind, path)
+                break
+            if time.monotonic() >= deadline:
+                if kind in sent:
+                    gaps.append(common.FieldResult(f"oracle:{kind}", label, False, path.name, "the upload didn't show in its box"))
+                break
+            page.wait_for_timeout(500)
+    return gaps
+
+
 _UPLOAD_RE = {"resume": re.compile(r"(?i)\b(upload|add|attach)\b.{0,20}\b(resume|cv)\b"),
               "cover_letter": re.compile(r"(?i)\b(upload|add|attach)\b.{0,20}\bcover letter\b")}
 
@@ -947,7 +1031,23 @@ def _upload_documents(page: Any, ctx: FlowContext, answers: list[Any]) -> list[c
         except Exception as exc:
             results.append(common.FieldResult(f"oracle:{key}", button["text"], False, None,
                                               f"{type(exc).__name__}: {str(exc).splitlines()[0][:100]}"))
-    return results + _upload_transcripts(page, ctx)
+    return results + _upload_transcripts(page, ctx) + _empty_blocks(page)
+
+
+# A block for other documents that the form requires and that holds no file, by its title
+_EMPTY_BLOCKS_JS = r"""() => [...document.querySelectorAll('.apply-flow-block')].filter(b => b.getClientRects().length
+    && b.querySelector('document-types-upload-button .attachment-upload-button__drag-and-drop-label--required')
+    && !b.querySelector('.document-types-attachments-list__item'))
+  .map(b => ((b.querySelector('.apply-flow-block__title') || {}).innerText || 'Documents').replace(/\s+/g, ' ').trim())"""
+
+
+def _empty_blocks(page: Any) -> list[common.FieldResult]:
+    try:
+        titles = list(page.main_frame.evaluate(_EMPTY_BLOCKS_JS))
+    except Exception:
+        titles = []
+    return [common.FieldResult(f"oracle:documents:{t}", t, False, None, "the form requires a file here: attach it")
+            for t in titles]
 
 
 # INL's form has a block for it, "Unofficial Transcript/Course Schedule", and one for "Other Documents". Their file boxes
@@ -955,9 +1055,10 @@ def _upload_documents(page: Any, ctx: FlowContext, answers: list[Any]) -> list[c
 _TRANSCRIPT_BLOCK_JS = r"""() => {
   document.querySelectorAll('[data-helper-transcript]').forEach(e => e.removeAttribute('data-helper-transcript'));
   let best = null, top = 0;
-  for (const box of document.querySelectorAll('document-types-upload-button input[type=file]')) {
-    const block = box.closest('.apply-flow-block'); const region = block && block.querySelector('.apply-flow-block__region');
-    const name = ((region && region.getAttribute('aria-label')) || '').replace(/\s+/g, ' ').trim();
+  for (const box of document.querySelectorAll(':is(document-types-upload-button, attachment-upload-button) input[type=file]')) {
+    const block = box.closest('.apply-flow-block'); if (!block) continue;
+    const region = block.querySelector('.apply-flow-block__region'), title = block.querySelector('.apply-flow-block__title');
+    const name = ((region && region.getAttribute('aria-label')) || (title && title.innerText) || '').replace(/\s+/g, ' ').trim();
     const score = /transcript/i.test(name) ? 2 :
       /\b(other|additional|supporting|miscellaneous)\b.*\b(documents?|attachments?|files?)\b/i.test(name) ? 1 : 0;
     if (score > top) { best = {box, block, name}; top = score; }

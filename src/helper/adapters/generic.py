@@ -412,7 +412,11 @@ DISCOVER_JS = r"""
     const required = members.some(m => m.required || m.getAttribute('aria-required') === 'true')
       || needed || /\*|\(required\)/i.test(label) || starred(labelEl) || (box !== c && starred(box))
       || (box !== c && [...box.querySelectorAll('input[required]')].some(twin));  // the twin carries the mark
-    const key = 'generic:' + (c.name || c.id || 'field-' + n);
+    let key = 'generic:' + (c.name || c.id || 'field-' + n);
+    // two upload boxes can share a name: Oracle calls its resume box and its letter box both "attachment-upload", and the
+    // second was dropped, so a form filled in one pass went out without its cover letter (Cummins, EXL, Akamai and others,
+    // seen 2027-01-01)
+    if (t === 'file' && out.some(o => o.key === key)) key = 'generic:' + (c.id || 'field-' + n);
     if (out.some(o => o.key === key)) return;
     // a written answer's limit: the box's maxlength, or a limit its words or its error give ("Enter a maximum of 200
     // characters." under MAPEI's Oracle career question, 2026-12-25: a 552-character draft was refused at SUBMIT)

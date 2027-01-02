@@ -833,3 +833,144 @@ def test_a_transcript_goes_in_the_form_s_own_block_for_it(page: Any, tmp_path: P
     ctx.transcripts = []  # the posting asks for none
     page.set_content(_INL_BLOCKS.replace("BLOCKS", own))
     assert oracle._upload_transcripts(page, ctx) == [] and page.evaluate(put) == {}
+
+
+# Oracle's two document boxes, as its own pages hold them (read 2027-01-01): both file inputs have one name, the button is
+# only a label, an uploaded file shows a little later with "Remove ...", and removing it brings the empty box back
+_DOCUMENT_BOXES = r"""<div class="apply-flow-block"><h3 class="apply-flow-block__title">Supporting Documents and URLs</h3>
+  <resume-upload-button></resume-upload-button><cover-letter-upload-button></cover-letter-upload-button></div>BLOCKS
+  <button type="button" class="apply-flow-pagination__button apply-flow-pagination__submit-button">Submit</button><script>
+  window.put = {}; window.removed = []; const held = HELD; let n = 4;
+  const draw = (tag, kind) => { const el = document.querySelector(tag), id = 'attachment-upload-' + n++;
+    el.innerHTML = held[kind] ? `<div><div class="attachment-upload-button attachment-upload-button--filled" role="application">
+        <div class="attachment-upload-button__container"><div class="attachment-upload-button__filled">
+        <button type="button" class="attachment-upload-button__download">${held[kind]}</button>
+        <button type="button" class="attachment-upload-button__bottom-button">Remove ${kind}</button></div></div></div></div>`
+      : `<div><div class="attachment-upload-button attachment-upload-button--waiting" role="application">
+        <div class="attachment-upload-button__container"><div class="attachment-upload-button__drag-and-drop">
+        <span class="attachment-upload-button__drag-and-drop-label"><span>Drop ${kind} Here</span></span></div>
+        <div class="attachment-upload-button__upload-button"><span class="attachment-upload-button__or">Or</span>
+        <div class="file-form-element"><input type="file" class="file-form-element__input upload-button" multiple id="${id}"
+        name="attachment-upload" accept=".txt, .rtf, .doc, .docx, .pdf"><label class="file-form-element__label" for="${id}">
+        <span>Upload ${kind}</span></label></div></div></div></div><div id="file-upload-errors-${id}"></div></div>`;
+    const box = el.querySelector('input'), remove = el.querySelector('.attachment-upload-button__bottom-button');
+    if (box) box.onchange = async () => { const name = box.files[0].name; window.put[kind] = await box.files[0].text();
+      el.querySelector('.attachment-upload-button').className = 'attachment-upload-button attachment-upload-button--saved';
+      setTimeout(() => { held[kind] = name; draw(tag, kind); }, 700); };
+    if (remove) remove.onclick = () => { if (window.stuck) return; window.removed.push(kind);
+      setTimeout(() => { held[kind] = ''; draw(tag, kind); }, 300); }; };
+  draw('resume-upload-button', 'Resume'); draw('cover-letter-upload-button', 'Cover Letter'); </script>"""
+
+
+def _documents(page: Any, tmp_path: Path, held: dict[str, str], said: list[str], blocks: str = "") -> Any:
+    """The form page with its documents, and a context whose resume and letter are this run's."""
+    import json
+
+    pdf, letter = tmp_path / "AlexExample_Resume.pdf", tmp_path / "AlexExample_CoverLetter.pdf"
+    pdf.write_bytes(b"%PDF-1.4 this run's resume")
+    letter.write_bytes(b"%PDF-1.4 this run's letter")
+    page.goto(POSTING + "/apply/section/1")
+    page.set_content(_DOCUMENT_BOXES.replace("HELD", json.dumps(held)).replace("BLOCKS", blocks))
+    ctx = flow(said, pdf)
+    job = Job(company="Mockco", role_title="Data Intern", description_text="x", source="page", fetched_at="now", ats="oracle")
+    actx = AnswerContext(profile=PROFILE, cfg=Config(), job=job, grad_date="May 2027", employment="internship",
+                   season="summer", season_year=2027, documents={"cover_letter": str(letter)})
+    ctx.plan = lambda qs: plan_answers(qs, actx).answers
+    return ctx
+
+
+_MINE = {"Resume": "%PDF-1.4 this run's resume", "Cover Letter": "%PDF-1.4 this run's letter"}
+
+
+def _filled(page: Any, ctx: Any) -> Any:
+    out = oracle.FlowResult()
+    oracle._form_page(page, ctx, out, set())
+    return out
+
+
+def test_the_resume_and_the_letter_go_up_in_one_pass(page: Any, tmp_path: Path) -> None:
+    """Cummins, EXL, Akamai and others went out without a cover letter: both upload boxes are named attachment-upload, so
+    the letter's was taken for the resume's and dropped (seen 2027-01-01)."""
+    said: list[str] = []
+    ctx = _documents(page, tmp_path, {}, said)
+    noted: list[tuple[str, str]] = []
+    ctx.note_file = lambda account, kind, path: noted.append((account, kind))
+    out = _filled(page, ctx)
+    assert page.evaluate("() => window.put") == _MINE and page.evaluate("() => window.removed") == []
+    assert all(r.ok for r in out.results) and not any("earlier application" in s for s in said)
+    assert noted == [("oracle:mockco.fa.us2.oraclecloud.com", "resume"), ("oracle:mockco.fa.us2.oraclecloud.com", "cover_letter")]
+
+
+def test_an_earlier_application_s_files_are_taken_out_first(page: Any, tmp_path: Path) -> None:
+    """CORSAIR's, Ralliant's and DC Water's later applications went out with the first one's files: Oracle copies the
+    account's resume and letter into each new draft, and a filled box has no upload button (seen 2027-01-01)."""
+    said: list[str] = []
+    ctx = _documents(page, tmp_path, {"Resume": "AlexExample_Resume.pdf", "Cover Letter": "AlexExample_CoverLetter.pdf"}, said)
+    out = _filled(page, ctx)
+    assert page.evaluate("() => [window.put, window.removed]") == [_MINE, ["Resume", "Cover Letter"]]
+    assert all(r.ok for r in out.results) and sum("the file of an earlier application" in s for s in said) == 2
+    page.evaluate("() => { window.put = {}; }")  # the page is read again in this window: its own files stay
+    _filled(page, ctx)
+    assert page.evaluate("() => [window.put, window.removed.length]") == [{}, 2]
+
+
+def test_files_this_run_put_on_oracle_stay_in_its_next_window(page: Any, tmp_path: Path) -> None:
+    ctx = _documents(page, tmp_path, {"Resume": "AlexExample_Resume.pdf", "Cover Letter": "AlexExample_CoverLetter.pdf"}, [])
+    ctx.is_own_file = lambda account, kind, path: account == "oracle:mockco.fa.us2.oraclecloud.com"
+    _filled(page, ctx)
+    assert page.evaluate("() => [window.put, window.removed]") == [{}, []]
+
+
+def test_an_earlier_file_oracle_keeps_holds_submit(page: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(oracle, "_TAKE_OUT_SECONDS", 1)
+    said: list[str] = []
+    ctx = _documents(page, tmp_path, {"Resume": "AlexExample_Resume.pdf"}, said)
+    page.evaluate("() => { window.stuck = true; }")
+    ctx.submit = True  # even at Vatsal's word
+    clicked: list[int] = []
+    ctx.on_submit_click = lambda: clicked.append(1)
+    out = _filled(page, ctx)
+    assert clicked == [] and page.evaluate("() => window.put") == {"Cover Letter": _MINE["Cover Letter"]}
+    assert [(r.field, r.ok) for r in out.results if not r.ok] == [("oracle:resume", False)]
+    assert any("helper couldn't finish: Resume" in s and "earlier application" in s for s in said)
+
+
+def test_a_required_block_with_no_file_holds_submit_and_never_gets_the_resume(page: Any, tmp_path: Path) -> None:
+    """INL's required "Unofficial Transcript/Course Schedule" says only "Drop attachment here", so it was planned to get
+    the resume (2026-12-23); and Oracle's chat assistant got it through its own "Attachment" button (seen 2027-01-01)."""
+    blocks = """<div class="apply-flow-block"><div class="apply-flow-block__region" aria-label="Unofficial Transcript">
+      <h3 class="apply-flow-block__title">Unofficial Transcript</h3><document-types-upload-button><div class="attachment-upload-button">
+      <span class="attachment-upload-button__drag-and-drop-label attachment-upload-button__drag-and-drop-label--required">Drop attachment here</span>
+      <input type="file" name="attachment-upload" id="attachment-upload-9" aria-required="true"></div></document-types-upload-button></div></div>
+      <div class="oda-chat-wrapper"><label>Attachment <input type="file" id="chat-file"></label><textarea aria-label="Ask Me Something"></textarea></div>"""
+    said: list[str] = []
+    ctx = _documents(page, tmp_path, {}, said, blocks)
+    labels = [q.label for q in oracle._page_questions(page.main_frame)]
+    assert labels == ["Drop Resume Here", "Drop Cover Letter Here"]
+    out = _filled(page, ctx)
+    assert page.evaluate("() => window.put") == _MINE
+    assert page.evaluate("() => ['attachment-upload-9', 'chat-file'].map(i => document.getElementById(i).files.length)") == [0, 0]
+    assert [(r.label, r.ok) for r in out.results if not r.ok] == [("Unofficial Transcript", False)]
+    assert any("Unofficial Transcript (the form requires a file here" in s for s in said)
+    # with the transcript the posting asks for, nothing is missing
+    transcript = tmp_path / "Alex Transcript.pdf"
+    transcript.write_bytes(b"%PDF-1.4 test")
+    page.evaluate("""() => { const i = document.getElementById('attachment-upload-9'); i.onchange = () =>
+      i.closest('.apply-flow-block').insertAdjacentHTML('beforeend', '<div class="document-types-attachments-list">' +
+        '<div class="document-types-attachments-list__item">' + i.files[0].name + '</div></div>'); }""")
+    ctx.transcripts = [transcript]
+    (result,) = oracle._upload_transcripts(page, ctx)
+    assert (result.ok, result.label) == (True, "Unofficial Transcript") and oracle._empty_blocks(page) == []
+
+
+def test_a_transcript_finds_the_other_kind_of_document_block(page: Any, tmp_path: Path) -> None:
+    # DC Water's "Current Transcript and Letter/Letters of Recommendation" is an attachment-upload-button, named by its title
+    transcript = tmp_path / "Alex Transcript.pdf"
+    transcript.write_bytes(b"%PDF-1.4 test")
+    page.set_content(_INL_BLOCKS.replace("BLOCKS", _inl_block("Resume", "resume-upload-button") + """<div class="apply-flow-block">
+      <h3 class="apply-flow-block__title">Current Transcript and Letters of Recommendation</h3><attachment-upload-button><p>Drop attachment
+      here</p><input type="file"></attachment-upload-button></div>"""))
+    ctx = flow([], tmp_path / "r.pdf")
+    ctx.transcripts = [transcript]
+    (result,) = oracle._upload_transcripts(page, ctx)
+    assert (result.ok, result.label) == (True, "Current Transcript and Letters of Recommendation")
