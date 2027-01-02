@@ -58,6 +58,26 @@ def test_mark_records_the_status_and_says_what_happened_in_notion(repo: Path) ->
     assert "--date must look like" in runner.invoke(app, ["mark", "1", "applied", "--date", "11/14"]).output
 
 
+def test_add_logs_an_application_vatsal_sent_himself(repo: Path) -> None:  # noqa: F811
+    seed(repo)
+    amazon = ["add", "Amazon", "Software Intern", "--date", "2026-11-12"]
+    link = "https://www.amazon.jobs/en/jobs/10123456"
+    added = runner.invoke(app, [*amazon, "--link", link, "--job-id", "10123456", "--location", "Seattle, WA"])
+    assert added.exit_code == 0, added.output
+    assert "#3 Amazon, Software Intern: applied (applied 2026-11-12)" in added.output and "notion_pending" in added.output
+    shown = runner.invoke(app, ["show", "3"]).output
+    assert "source: vatsal" in shown and "Vatsal applied himself" in shown and "job_id: 10123456" in shown
+    # the same posting again, by its link, its number, or its title with nothing to tell the two apart
+    for more in (["--link", link + "/software-intern"], ["--job-id", "10123456"], []):
+        again = runner.invoke(app, [*amazon, *more])
+        assert again.exit_code == EXIT_ERROR and "already in the tracker: #3 Amazon" in again.output
+    # another number is another application, and so is the same title half a year later
+    assert runner.invoke(app, [*amazon, "--job-id", "10123457"]).exit_code == 0
+    assert runner.invoke(app, ["add", "Acme", "SWE Intern", "--date", "2027-05-20"]).exit_code == 0
+    assert "--date must look like" in runner.invoke(app, ["add", "Amazon", "X", "--date", "11/12"]).output
+    assert "isn't a status of a sent" in runner.invoke(app, [*amazon, "--job-id", "1", "--status", "drafted"]).output
+
+
 def test_a_mark_cut_off_at_its_first_line_still_takes_the_posting_off_the_list(repo: Path, monkeypatch: Any) -> None:
     # `helper mark ... | head -1` ended the command at its first printed line, and three Indiana postings he'd applied
     # to stayed on the list as needing him (2026-12-23)

@@ -862,6 +862,38 @@ def mark(
         conn.close()
 
 
+@app.command("add")
+@guarded
+def add_(
+    company: Annotated[str, typer.Argument(help="The company, such as Google.")],
+    role: Annotated[str, typer.Argument(help="The role's title.")],
+    on: Annotated[str, typer.Option("--date", help="The day you applied (YYYY-MM-DD).")],
+    link: Annotated[Optional[str], typer.Option("--link", help="The posting's link.")] = None,
+    job_id: Annotated[Optional[str], typer.Option("--job-id", help="The company's job number.")] = None,
+    location: Annotated[Optional[str], typer.Option("--location", help="Where the job is.")] = None,
+    status: Annotated[str, typer.Option("--status", help="applied, oa, interview, offer, rejected, and so on.")] = "applied",
+    note: Annotated[Optional[str], typer.Option("--note", help="Note for the status history.")] = None,
+) -> None:
+    """Add an application you sent yourself to the tracker and Notion (one helper has: `helper mark`)."""
+    from .config import load_config
+    from .tracker.commands import add_sent, open_db, push_one
+
+    paths = _paths()
+    conn = open_db(paths, load_config(paths))
+    try:
+        try:
+            app_id = add_sent(conn, company=company, role_title=role, applied_on=on, status=status, job_url=link,
+                              job_id=job_id, location=location, note=note or "Vatsal applied himself")
+        except ValueError:
+            raise HelperError(f"--date must look like 2026-11-14, not {on!r}") from None
+        conn.commit()
+        notion = push_one(paths, conn, app_id)
+        typer.echo(f"#{app_id} {company}, {role}: {status} (applied {on})")
+        typer.echo(notion)
+    finally:
+        conn.close()
+
+
 @app.command("sync-notion")
 @guarded
 def sync_notion(

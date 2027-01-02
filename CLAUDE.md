@@ -16,7 +16,7 @@ helper is Vatsal's local job-application tool. The full spec is `helper_claude_c
 | `tailor_input.json` | `tailor_output.json` | Schema in spec 7.6. Optional extras: `fit_paragraph`, per-project `reason`. Mark a bullet with no number with a flag `"qualitative: <item_id> bullet <n>: <why>"`. A `shared_profile` block lists his other open roles on the same career profile: write the resume for them too (see "One profile, one resume"). |
 | `cover_letter_input.json` | `cover_letter_output.json` | `{hook, stories, paragraphs, flags}`: four paragraphs, 400 to 450 words, bold key words (at most 4 per paragraph). Facts only from the resume's 7 items; helper checks each sentence against the item it names. `hook` must be the posting's own words. |
 | `questions_needed.json` | `answers_provided.json` | Use only master-list facts and the job description. Every draft stays `needs_review`; Vatsal sees it in the form (or approves it first with `answer_review: before_fill`). Free-text drafts go to `data/answers.yaml` only when he asks. A question's `if_yes` names the "If yes, please elaborate" box under it: answer that field too when the answer is Yes. An `about` names the question a box explains, whose Yes helper already filled. |
-| `inbox_input.json` | `inbox_output.json` | `{emails: [{message_id, category, application_id, summary, action, deadline, done}]}`, one per email. Categories: rejection, oa, phone_screen, interview, offer, received, next_step, other. Say what each email is; helper decides status changes. See "Inbox". |
+| `inbox_input.json` | `inbox_output.json` | `{emails: [{message_id, category, application_id, summary, action, deadline, done}]}`, one per email. Categories: rejection, oa, phone_screen, interview, offer, received, next_step, other. Say what each email is; helper decides status changes. An application the tracker doesn't have goes in `new_application`. See "Inbox". |
 
 The resume loop:
 1. `helper resume --jd-file F --company C --role R` writes `tailor_input.json`. It holds the rules, the posting's keywords, and each item's allowed tech, numbers and wording rules.
@@ -62,6 +62,7 @@ Enforce these in code, not only in instructions.
   - SuccessFactors numbers one job differently on its own site (career8.successfactors.com, requisition 8046) and on the company's career site (careers.chiesi.com/job/.../1379730757), so those two links can't be compared. The same company and title there is a "possible" duplicate, shown in `helper find`'s list and stopping auto-submit; check it before building. A requisition ID named in the description still matches exactly (Teleflex, Chiesi, 2026-12-26). The same goes for a SuccessFactors posting and an application on another of the company's sites, such as Sephora's join.sephora.com in his Notion history and jobs.sephora.com now (SuccessFactors said "You already applied", 2026-12-26).
   - Oracle numbers a job per tenant, and the tenant's career sites share the numbers: `.../sites/intern/job/2517` and `.../sites/pro/job/2517` on one host are one posting (INL, 2026-12-30: built again after he'd applied). Another tenant's 2517 is another job.
   - ADP gives one job two numbers, and its public job data names both: `helper find` drops the twin, and two links that hold one of each are only a "possible" duplicate (2027-01-01).
+  - Amazon, Google and Microsoft number their own postings, and a link may carry the title after the number or not (`amazon.jobs/en/jobs/10508336` and `.../10508336/software-development-engineer`): helper compares the number (`site_job_key` in `ats.py`). Before that, 16 of 34 listed postings he had applied to himself would have come back as new (2027-01-02).
   - A posting already on the list under another link isn't queued again.
 - **The resume file is always named `VatsalPatel_Resume.pdf`** (Vatsal, 2026-11-14), with no company or role; this replaces spec 6's `_<Company>_<RoleShortName>`. Each run's copy lives in `resumes/<run_id>/`.
 - **One profile, one resume** (Vatsal, 2027-01-01: "everytime a new role comes up and if that is a profile like posting, where older resume is still there on the portal, u just update the resume and make the resume compatible for all the job roles that use that career profile"; `src/helper/shared_profile.py`). Some career sites keep one resume on his profile for every application there: SuccessFactors, Oracle, iCIMS, Avature, Eightfold, UKG, IBM, Siemens, Amazon, Google, Microsoft, Apple, Meta and Netflix. Workday, Greenhouse, Lever and Ashby don't: each application there carries its own files.
@@ -117,7 +118,7 @@ Enforce these in code, not only in instructions.
 - **Company limits never block** (Vatsal, 2026-11-14). `data/caps.yaml` limits are flagged first, then helper still builds the resume and applies. `enforced: true` (Google, TikTok) means the company's site may refuse it; `enforced: false` (Salesforce) is a recommendation. A posting's own "apply to your top 3 roles" request doesn't limit him either: apply to every role that fits (Vatsal, 2026-12-09: "dont stop at three, apply how many ever roles come").
 - **`~` prints centered on the line** as `$\sim$` (bold inside bold phrases). Vatsal chose this on 2026-11-14; spec 6's `\textasciitilde{}` prints a raised tilde in this font encoding.
 - **Graduation date** (spec 8 item 4): May 2027 by default and for full-time roles. **Summer 2027 internships always use December 2027** (Vatsal, 2026-11-15: he's back at school after the summer), unless the posting's window rules it out. December 2027 also when a "returning to school" requirement needs it. The run's chosen date fills the resume and the form's expected-graduation field.
-- **Sponsorship answer** is "No", except "Yes" when the question explicitly says sponsorship includes CPT/OPT. If CPT/OPT is mentioned but it's unclear whether it counts, pause.
+- **Sponsorship answer** is "No", except "Yes" when the question explicitly says sponsorship includes CPT/OPT. If CPT/OPT is mentioned but it's unclear whether it counts, pause. The same rule holds on Handshake and NUworks (Vatsal, 2027-01-02: "use what we do for helper").
 - **Profile values:** "ask" means ask Vatsal every time. "per_run" means decided per application. `data/profile.yaml` is git-ignored.
 - **Location data:** experience locations and project display names live in `data/resume_meta.yaml`, because the master list doesn't have them.
 
@@ -235,6 +236,11 @@ Five times a day (2am, 7am, noon, 5pm and 10pm; Vatsal, 2026-11-18, replacing ev
   - Each email has its candidate applications. Pick the one whose role the email names, or null.
   - `done: true` marks a step already taken, such as a submitted assessment.
   - Many emails can be classified in parallel by agents writing parts, then merged.
+- **Applications he sends himself** (Vatsal, 2027-01-02: "check my mails for google, amazon and micrsoft roles as well. i dont usually put them in notion, do it for me"):
+  - An email about an application the tracker doesn't have gets `new_application` with `application_id` null: the company, title and job number as the email writes them. helper checks each against the email, adds the row (source `vatsal`) with the email's status and day, and sends it to Notion.
+  - A receipt is enough. Amazon's "Keep track of your application" and "incomplete" emails aren't receipts.
+  - Google's receipt never names the role: give it `next_step`, so a to-do asks him which one, then run `helper add Google "<role>" --date <day>`.
+  - An email that names another job number than a candidate's `job_id` is about another posting, however alike the titles (Amazon's Front-End Engineer 10610793 was taken for its internship 10609992, 2026-11-27).
 - **helper's rules for status changes:**
   - A status Vatsal set by hand (in helper or Notion) is never changed.
   - "applied", or a status an earlier email set, only moves forward: oa, phone_screen, interview, offer, rejected.
@@ -270,7 +276,8 @@ helper reads a site's emailed code or account link from Gmail itself (`src/helpe
 ## Tracker and Notion
 - `helper.db` (SQLite) is the system of record, and it holds Vatsal's imported Notion history.
 - Notion receives only sent applications (status applied or later), in the seven columns of `data/notion_mapping.yaml`. Never create Notion columns, never touch Deadline/Referral/Referral name, and never write test rows without asking.
-- When Vatsal applies outside helper (the stopped sites, or by hand), run `helper mark <id> applied` once he says he submitted.
+- When Vatsal applies outside helper (the stopped sites, or by hand), run `helper mark <id> applied` once he says he submitted. An application the tracker has no row for: `helper add "<company>" "<role>" --date YYYY-MM-DD [--link L] [--job-id N] [--location L] [--status S]`, which refuses one that's there already.
+- Notion has no choice for "withdrawn", so a withdrawn application keeps "Applied" there.
 
 ## Working conventions
 - Python 3.12 venv at `.venv`. Run `.venv/bin/helper ...` and `.venv/bin/pytest`.

@@ -191,13 +191,14 @@ def _run_for(paths: Paths, url: str) -> Optional[tuple[str, dict[str, Any], Opti
 
 def _listed_as(conn: sqlite3.Connection, url: str) -> Optional[sqlite3.Row]:
     """The row that already has this posting under another link, by what the search itself compares: the same link once
-    tracking is gone, or one iCIMS or Oracle job number on one site. Toll Brothers' job 26870 and Philadelphia Gas
-    Works' 2226, both built, were queued again from a sheet of links while iCIMS couldn't be read (2026-12-23)."""
-    from .ats import normalize_url, oracle_job_key
+    tracking is gone, or one job number on one site (iCIMS, Oracle, Amazon, Google, Microsoft). Toll Brothers' job 26870
+    and Philadelphia Gas Works' 2226, both built, were queued again from a sheet of links while iCIMS couldn't be read
+    (2026-12-23)."""
+    from .ats import normalize_url, site_job_key
     from .find import _icims_key
 
     def keys(link: str) -> set[str]:
-        return {normalize_url(link) or "", _icims_key(link), oracle_job_key(link)} - {""}
+        return {normalize_url(link) or "", _icims_key(link), site_job_key(link)} - {""}
 
     mine = keys(url)
     return next((r for r in conn.execute("SELECT * FROM postings WHERE url != ?", (url,)) if mine & keys(r["url"])),

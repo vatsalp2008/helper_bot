@@ -309,6 +309,20 @@ def test_dedupe_knows_an_oracle_job_under_another_of_the_tenants_sites() -> None
     assert [f.url for f in dedupe([other, elsewhere], known_urls=known, known_ids={"2517"})] == [other.url, elsewhere.url]
 
 
+def test_dedupe_knows_a_job_on_amazons_googles_or_microsofts_site_without_its_title() -> None:
+    # 2027-01-02: of 34 listed postings Vatsal had applied to himself, 16 would have come back as new
+    google = "https://www.google.com/about/careers/applications/jobs/results"
+    listed = [Found(url=u, company=c, title="Software Intern", location=f"City {n}", ats="unknown", source="list: x")
+              for n, (c, u) in enumerate([
+                  ("Amazon", "https://amazon.jobs/en/jobs/10123456/software-intern-2027"),
+                  ("Google", f"{google}/78703249065943750"),
+                  ("Microsoft", "https://apply.careers.microsoft.com/careers/job/1970393556999999?domain=microsoft.com"),
+                  ("Amazon", "https://amazon.jobs/en/jobs/10123457/software-intern-2027")])]
+    known = {"https://www.amazon.jobs/en/jobs/10123456", f"{google}/78703249065943750-software-intern",
+             "https://apply.careers.microsoft.com/careers/job/1970393556999999"}
+    assert [f.url for f in dedupe(listed, known_urls=known, known_ids=set())] == [listed[3].url]  # another number
+
+
 def test_dedupe_keeps_new_postings_behind_a_page_address_every_job_shares() -> None:  # 0 new postings, 2026-11-18
     known = {"https://boards.greenhouse.io/embed/job_app?for=acme&token=4606014005",
              "https://www.jumptrading.com/hr/job?jid=7", "https://www.vantage.sh/careers?gh_jid=5551234"}

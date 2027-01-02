@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 from pydantic import Field
 
-from .ats import (adp_other_number, detect_ats, job_id_from_url, job_id_key, normalize_url, oracle_job_key,
+from .ats import (adp_other_number, detect_ats, job_id_from_url, job_id_key, normalize_url, site_job_key,
                   text_job_id)
 from .companies import contains_word, norm_title, same_company
 from .dates import parse_month_year
@@ -79,11 +79,14 @@ def find_duplicates(url: Optional[str], company: str, role_title: str, applicati
     # siemens.avature.net/.../JobDetail/531443 (2026-12-25). The same id at the same company is the same job
     ids = {job_id_key(i) for i in (job_id, text_job_id(text)) if i} - {""}
     host = _host(url)
-    oracle = oracle_job_key(url)
+    number = site_job_key(url)
     found: list[Duplicate] = []
     for a in applications:
-        if oracle and oracle == oracle_job_key(a.job_url):  # one tenant's job under another of its sites (INL)
-            found.append(Duplicate(application=a, kind="exact", reason="same job number on the company's Oracle site"))
+        # one Oracle tenant's job under another of its sites (INL), or a job on Amazon's, Google's or Microsoft's own
+        # site whose link carries the title or not
+        if number and number == site_job_key(a.job_url):
+            site = "Oracle site" if number.startswith("oracle:") else "site"
+            found.append(Duplicate(application=a, kind="exact", reason=f"same job number on the company's {site}"))
             continue
         a_ats, a_id = a.ats or detect_ats(a.job_url), a.job_id or job_id_from_url(a.job_url)
         a_ids = {job_id_key(i) for i in (a.job_id, job_id_from_url(a.job_url)) if i} - {""}

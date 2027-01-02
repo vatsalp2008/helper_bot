@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import urljoin, urlparse
 
-from .ats import adp_job, clean_url, detect_ats, job_id_from_url, job_id_key, normalize_url, oracle_job_key
+from .ats import adp_job, clean_url, detect_ats, job_id_from_url, job_id_key, normalize_url, site_job_key
 from .config import Paths, load_yaml
 
 # --------------------------------------------------------------------------- what counts
@@ -884,9 +884,10 @@ def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> lis
     over a list's)."""
     ids = {job_id_key(i) for i in known_ids} - {""}
     paths_known = {key for key in (_path_key(u) for u in known_urls if u) if key}
-    # a job number on the company's own site: iCIMS on either host, Oracle under any of the tenant's sites (INL, 2026-12-30)
+    # a job number on the company's own site: iCIMS on either host, Oracle under any of the tenant's sites (INL,
+    # 2026-12-30), Amazon, Google and Microsoft with or without the title in the link (2027-01-02)
     links_known = ({normalize_url(u) for u in known_urls if u} | {_icims_key(u) for u in known_urls if u}
-                   | {oracle_job_key(u) for u in known_urls if u}) - {""}
+                   | {site_job_key(u) for u in known_urls if u}) - {""}
     out: dict[str, Found] = {}
     taken_ids: set[str] = set()
     taken_links: set[str] = set()
@@ -897,7 +898,7 @@ def dedupe(found: list[Found], known_urls: set[str], known_ids: set[str]) -> lis
         key_id = job_id_key(f.job_id or job_id_from_url(f.url))
         link = normalize_url(f.url) or ""
         path = _path_key(f.url)
-        site_key = _icims_key(f.url) or oracle_job_key(f.url)
+        site_key = _icims_key(f.url) or site_job_key(f.url)
         if (f.url in known_urls or (key_id and key_id in ids) or (path and path in paths_known)
                 or (link and link in links_known) or (site_key and site_key in links_known)):
             continue

@@ -108,14 +108,28 @@ def job_id_from_url(url: Optional[str]) -> Optional[str]:
 # .../sites/intern/job/2517 (2026-12-22), came back as .../sites/pro/job/2517 and was built again (2026-12-30). The
 # number alone isn't an id: another tenant's 2517 is another company's job, so the key keeps the host
 _ORACLE_JOB_RE = re.compile(r"(?i)/hcmUI/CandidateExperience/(?:[^/?#]+/)*?job/(\d+)(?:[/?#]|$)")
+# Amazon, Google and Microsoft number their own postings, and a link may carry the title after the number or not:
+# amazon.jobs/en/jobs/10508336 and .../10508336/software-development-engineer. Compared as links those are two postings,
+# so the search would have listed 16 jobs again that Vatsal had applied to himself (2027-01-02)
+_OWN_SITE_JOBS = (
+    ("amazon", re.compile(r"(^|\.)amazon\.jobs$|^atoz\.amazon$"), re.compile(r"(?i)/jobs/(?:job/)?(\d{6,})(?:/|$)")),
+    ("google", re.compile(r"(^|\.)google\.com$"), re.compile(r"(?i)/jobs/results/(\d{10,})")),
+    ("microsoft", re.compile(r"(^|\.)careers\.microsoft\.com$"), re.compile(r"(?i)/job/(\d{6,})(?:/|$)")),
+)
 
 
-def oracle_job_key(url: Optional[str]) -> str:
-    """"oracle:<host>#<job number>" for an Oracle Candidate Experience link, else ""."""
+def site_job_key(url: Optional[str]) -> str:
+    """One name for a job on its company's own site, whatever the link around its number: "oracle:<host>#<number>" for
+    an Oracle Candidate Experience link, "amazon#<number>" and the like for a company with its own site, else ""."""
     parsed = urlparse(url or "")
-    host = (parsed.hostname or "").lower()
-    m = _ORACLE_JOB_RE.search(parsed.path or "")
-    return f"oracle:{host}#{m.group(1)}" if host and m else ""
+    host, path = (parsed.hostname or "").lower(), parsed.path or ""
+    m = _ORACLE_JOB_RE.search(path)
+    if host and m:
+        return f"oracle:{host}#{m.group(1)}"
+    for name, site, job in _OWN_SITE_JOBS:
+        if site.search(host) and (m := job.search(path)):
+            return f"{name}#{m.group(1)}"
+    return ""
 
 
 # ADP gives one job two numbers: its item id, and the shorter one its career page's links carry. ASTM's Data Analyst

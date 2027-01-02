@@ -334,6 +334,8 @@ def _pull(conn: sqlite3.Connection, api: NotionAPI, mapping: NotionMapping, repo
             continue
         data = row_from_page(page, mapping)
         row = known.get(_norm_id(page["id"]))
+        if row is None and (data["company"], data["role_title"], data["job_url"]) == ("(no company)", "(untitled)", None):
+            continue  # a blank row he opened and left isn't an application (2027-01-02)
         if row is None:
             if not report.dry_run:
                 repo.insert(conn, source="notion", notion_synced=1, history_note="imported from Notion", **data)
@@ -344,7 +346,7 @@ def _pull(conn: sqlite3.Connection, api: NotionAPI, mapping: NotionMapping, repo
         current_name = mapping.status_to_notion.get(row["status"])
         notion_name = next((k for k, v in mapping.status_from_notion.items() if v == data["status"]), None)
         changes: dict[str, Any] = {"notion_last_edited": data["notion_last_edited"]}
-        if row["source"] == "notion":
+        if row["source"] in ("notion", "vatsal"):  # rows of his own: what he corrects in Notion holds
             changes.update({k: data[k] for k in ("company", "role_title", "job_url", "location") if data[k]})
         if data["date_applied"] and data["date_applied"] != row["date_applied"]:
             changes["date_applied"] = data["date_applied"]

@@ -162,6 +162,7 @@ helper list [--status S] [--company C] [--limit N] [--all]
 helper show <id>
 helper stats [--weeks N]
 helper mark <id> <status> [--date YYYY-MM-DD] [--note TEXT]   # applied, oa, interview, offer, rejected, ...
+helper add <company> <role> --date YYYY-MM-DD [--link L] [--job-id N] [--location L] [--status S]   # one you sent yourself
 helper export --csv [--out FILE]
 helper sync-notion [--check] [--dry-run]
 ```

@@ -528,6 +528,14 @@ def test_an_oracle_job_under_another_of_the_tenants_sites_is_the_same_posting() 
     assert find_duplicates(other_tenant, "Other Co", "Data Intern", [applied]) == []
 
 
+def test_an_amazon_job_with_and_without_its_title_is_the_same_posting() -> None:  # 2027-01-02
+    applied = dup(9, url="https://www.amazon.jobs/en/jobs/10123456")
+    with_title = "https://amazon.jobs/en/jobs/10123456/software-engineer-intern"
+    (found,) = find_duplicates(with_title, "Acme", "Software Engineer Intern", [applied])
+    assert (found.kind, found.reason) == ("exact", "same job number on the company's site")
+    assert find_duplicates(with_title.replace("456", "457"), "Acme", "Software Engineer Intern", [applied]) == []
+
+
 def test_applying_twice_to_the_same_posting_blocks() -> None:
     by_id = check_url(GH + "?gh_src=linkedin", [dup(1, url="https://job-boards.greenhouse.io/acme/jobs/4567890")])
     assert levels(by_id)["duplicate"] == "blocker" and "same job id" in by_id.flags[0].message

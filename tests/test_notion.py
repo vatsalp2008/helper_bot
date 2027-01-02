@@ -125,6 +125,27 @@ def test_hand_edits_in_notion_come_back(conn: sqlite3.Connection, tmp_path: Path
     assert repo.history(conn, row["id"])[-1]["note"] == "from Notion"
 
 
+def test_a_blank_notion_row_is_no_application_and_his_own_rows_follow_his_edits(conn: sqlite3.Connection,
+                                                                                tmp_path: Path) -> None:
+    blank = page("p0", "", "", None)
+    for name in ("Title", "Company", "Location"):
+        kind = blank["properties"][name]["type"]
+        blank["properties"][name][kind] = []
+    blank["properties"]["Resume version"]["files"] = []
+    api = FakeAPI([blank])
+    assert sync(conn, api, MAPPING, tmp_path).imported == 0  # a row he opened and left (2027-01-02)
+    # an application he sent himself, added from its receipt: a title he corrects in Notion comes back
+    mine = repo.insert(conn, company="Google", role_title="Software Engineer", status="applied", source="vatsal",
+                       date_applied="2026-10-01", notion_page_id="p1", notion_synced=1)
+    theirs = repo.insert(conn, company="Acme", role_title="SWE Intern", status="applied", date_applied="2026-10-01",
+                         notion_page_id="p2", notion_synced=1)
+    for pid in ("p1", "p2"):
+        api.pages[pid] = page(pid, "Data Engineer", "Google", "Applied", "2026-10-01", edited="2026-11-10T00:00:00.000Z")
+    sync(conn, api, MAPPING, tmp_path)
+    assert repo.get(conn, mine)["role_title"] == "Data Engineer"
+    assert repo.get(conn, theirs)["role_title"] == "SWE Intern"  # helper's own run keeps the posting's title
+
+
 def test_a_sent_application_becomes_a_page_with_its_resume(conn: sqlite3.Connection, tmp_path: Path) -> None:
     pdf = tmp_path / "resumes" / "run-1" / "VatsalPatel_Resume.pdf"
     pdf.parent.mkdir(parents=True)

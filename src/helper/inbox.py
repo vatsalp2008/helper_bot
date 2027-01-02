@@ -11,7 +11,9 @@ changes itself, by fixed rules:
 - "applied", or a status an earlier email set, moves forward: online assessment, phone screen, interview, offer, or
   rejected;
 - a "we received your application" email confirms an application helper couldn't confirm (drafted, filled,
-  submitted_unverified).
+  submitted_unverified);
+- an email about an application the tracker doesn't have, such as the Google, Amazon and Microsoft roles he applies to
+  himself, adds it, in Notion too (2027-01-02: "i dont usually put them in notion, do it for me").
 With `inbox_review: before_apply` (config.yaml) the changes wait for Vatsal's OK: `helper continue <run> --approve-inbox`.
 """
 
@@ -28,6 +30,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Optional, Protocol
 
+from .ats import job_id_key
+from .companies import norm_title
 from .config import Paths, env_value
 from .errors import HelperError, NeedsUser, WaitingForClaude
 from .htmltext import html_to_text
@@ -356,6 +360,15 @@ def platform_employers(mail: "Mail", index: dict[str, list[sqlite3.Row]]) -> set
             if f" {key} " in name and not any(key in part for part in parts)}
 
 
+def own_mail(mail: "Mail", index: dict[str, list[sqlite3.Row]]) -> set[str]:
+    """Google as an employer: its hiring mail ("Thanks for applying to Google", a recruiter at xwf.google.com) comes
+    from google.com like all its other mail, which relevant() leaves out by subject. Named in a subject or by another
+    sender, "Google" still means the platform. Its answers had found no application, and its recruiters' own emails
+    hadn't counted as about jobs (2027-01-02)."""
+    own = f".{mail.domain}".endswith(".google.com") and not mail.sender_addr.startswith("calendar")
+    return {"google"} & index.keys() if own else set()
+
+
 def _set_by(conn: sqlite3.Connection, app_id: int, status: str) -> str:
     """Who set the application's current status: email (an earlier inbox check), helper (a run), or you."""
     row = conn.execute("SELECT note FROM status_history WHERE application_id = ? AND status = ? ORDER BY id DESC LIMIT 1",
@@ -372,6 +385,8 @@ def _candidate(conn: sqlite3.Connection, row: sqlite3.Row, by_job_id: bool = Fal
     out = {"application_id": row["id"], "company": row["company"], "role_title": row["role_title"],
            "status": row["status"], "set_by": _set_by(conn, row["id"], row["status"]),
            "date_applied": row["date_applied"]}
+    if row["job_id"]:
+        out["job_id"] = row["job_id"]
     if by_job_id:
         out["job_id_in_email"] = row["job_id"]  # the email names this application's requisition: the surest match
     return out
@@ -424,7 +439,7 @@ def relevant(mail: Mail, index: dict[str, list[sqlite3.Row]]) -> tuple[str, set[
         return ("alert", set()) if ats or _JOB_WORDS.search(mail.subject) or "job" in mail.subject.lower() \
             or companies_in(mail.sender_name, index, labels) else ("no", set())
     job = bool(_JOB_WORDS.search(mail.subject))
-    from_companies = companies_in(mail.sender_name, index, labels) | platform_employers(mail, index)
+    from_companies = companies_in(mail.sender_name, index, labels) | platform_employers(mail, index) | own_mail(mail, index)
     recruiting = bool(_RECRUITING.search(f"{mail.sender_name} {mail.sender_addr.partition('@')[0]}"))
     # a recruiter writing from her own address at a company he applied to: Nintendo's "Your resume" from
     # <first.last>@ntd.nintendo.com asked to schedule a call (2026-12-17) and was counted as not about jobs
@@ -501,8 +516,17 @@ def _instructions() -> list[str]:
         "category: one of the keys of `categories`. Pick by what the email says, not by its subject alone.",
         "application_id: the candidate this email is about. A candidate with job_id_in_email is named by its "
         "requisition number: that's the one, unless the email is plainly about something else. Otherwise match the "
-        "role the email names. When several candidates "
+        "role the email names. An email that names another job number than a candidate's job_id is about another posting, "
+        "however alike the titles (Amazon's Front-End Engineer 10610793 was taken for its internship 10609992, "
+        "2026-11-27). When several candidates "
         "fit and the email doesn't say which, or none fits, use null and say so in the summary.",
+        "new_application: with application_id null, for an application the tracker doesn't have: the roles Vatsal applies "
+        "to himself at Google, Amazon and Microsoft above all (2027-01-02: \"i dont usually put them in notion, do it for "
+        "me\"). {\"company\", \"role_title\", \"job_id\", \"job_url\", \"location\", \"applied_on\"}: the title and the number as "
+        "the email writes them, the rest only when you know it (Amazon's link is https://www.amazon.jobs/en/jobs/<number>). "
+        "A receipt is enough; applied_on (YYYY-MM-DD) is needed only when the email isn't the receipt. Never for an "
+        "application he only started (\"Keep track of your application\", \"incomplete\").",
+        "A receipt that doesn't name the role (Google's never does): next_step, with the action to say which role it was.",
         "summary: one plain line of what the email says (no em dashes).",
         "action: for oa, phone_screen, interview, offer and next_step, what Vatsal has to do, in one line. Leave it out "
         "for the other categories.",
@@ -562,6 +586,47 @@ class Entry:
     action: Optional[str] = None
     deadline: Optional[str] = None
     done: bool = False
+    new: Optional[dict[str, str]] = None  # an application the tracker doesn't have
+
+
+_NEW_FIELDS = ("company", "role_title", "job_id", "job_url", "location", "applied_on")
+
+
+def _new_problems(conn: sqlite3.Connection, item: dict[str, Any], new: Any, mail: dict[str, Any]) -> list[str]:
+    """What's wrong with an application an email adds: its company, title, number and day must be the email's own, and
+    the tracker must not have it yet."""
+    from .tracker.commands import already_tracked
+
+    if not isinstance(new, dict) or set(new) - set(_NEW_FIELDS) \
+            or not all(isinstance(v, str) and v.strip() for v in new.values()):
+        return [f"must be an object with {', '.join(_NEW_FIELDS)}, each a text"]
+    if item.get("application_id") is not None:
+        return ["goes with application_id null"]
+    if item.get("category") not in ("received", *STATUS_FOR):
+        return [f"is for a receipt or for news on an application ({', '.join(('received', *STATUS_FOR))})"]
+    out = []
+    company, role, number, link = (new.get(k, "").strip() for k in ("company", "role_title", "job_id", "job_url"))
+    text = f"{mail['from']}\n{mail['subject']}\n{mail['body']}"
+    if not any(f" {key} " in _norm(text) for key in company_keys(company)):
+        out.append(f"the email doesn't name the company {company!r}")
+    if not _norm(role).strip() or _norm(role) not in _norm(text):
+        out.append(f"the email doesn't name the role {role!r}")
+    if number and number.lower() not in text.lower():
+        out.append(f"the email doesn't have the job number {number}")
+    if link and not (link.startswith("https://") and (link in text or number and number in link)):
+        out.append(f"the link {link} isn't in the email and doesn't hold its job number")
+    received = mail["received"][:10]
+    day = new.get("applied_on", "").strip() or (received if item["category"] == "received" else "")
+    try:
+        if date.fromisoformat(day) > date.fromisoformat(received):
+            out.append(f"applied_on {day} is after the email")
+    except ValueError:
+        out.append("needs applied_on (YYYY-MM-DD), the day he applied")
+    if not out and (same := already_tracked(conn, company=company, role_title=role, applied_on=day, job_url=link or None,
+                                            job_id=number or None)) is not None:
+        out.append(f"is already in the tracker: use application_id {same['id']} ({same['company']}, "
+                   f"{same['role_title']}, {same['status']})")
+    return out
 
 
 def validate(inp: dict[str, Any], out: Any, conn: sqlite3.Connection) -> tuple[list[Entry], list[str]]:
@@ -578,7 +643,8 @@ def validate(inp: dict[str, Any], out: Any, conn: sqlite3.Connection) -> tuple[l
         if not isinstance(item, dict):
             problems.append(f"entry {n}: not an object")
             continue
-        unknown = set(item) - {"message_id", "category", "application_id", "summary", "action", "deadline", "done"}
+        unknown = set(item) - {"message_id", "category", "application_id", "summary", "action", "deadline", "done",
+                               "new_application"}
         if unknown:
             problems.append(f"entry {n}: unknown field(s) {', '.join(sorted(unknown))}")
         mid = item.get("message_id")
@@ -603,6 +669,11 @@ def validate(inp: dict[str, Any], out: Any, conn: sqlite3.Connection) -> tuple[l
                 elif not any(f" {key} " in _norm(text) for key in company_keys(row["company"])):
                     problems.append(f"{where}: application #{app_id} ({row['company']}) isn't a candidate and the email "
                                     "doesn't name that company")
+        new = item.get("new_application")
+        if new is not None:
+            wrong = _new_problems(conn, item, new, emails[mid])
+            problems += [f"{where}: new_application: {w}" for w in wrong]
+            new = None if wrong else {k: v.strip() for k, v in new.items()}
         summary = item.get("summary")
         if not isinstance(summary, str) or not summary.strip():
             problems.append(f"{where}: summary is missing")
@@ -623,7 +694,7 @@ def validate(inp: dict[str, Any], out: Any, conn: sqlite3.Connection) -> tuple[l
         entries.append(Entry(message_id=mid, category=str(category), application_id=app_id if isinstance(app_id, int)
                              else None, summary=str(summary or "").strip(),
                              action=action.strip() if isinstance(action, str) and action.strip() else None,
-                             deadline=str(deadline) if deadline else None, done=item.get("done") is True))
+                             deadline=str(deadline) if deadline else None, done=item.get("done") is True, new=new))
     for mid, e in emails.items():
         if answered[mid] == 0:
             problems.append(f"no entry for the email {e['subject'][:60]!r} ({e['received'][:10]})")
@@ -655,6 +726,7 @@ class Plan:
     changes: list[dict[str, Any]] = field(default_factory=list)
     todo: list[dict[str, Any]] = field(default_factory=list)
     unchanged: list[dict[str, Any]] = field(default_factory=list)
+    added: list[dict[str, Any]] = field(default_factory=list)  # applications the tracker didn't have
     unmatched: list[dict[str, Any]] = field(default_factory=list)
     other: int = 0
     confirmations: int = 0
@@ -664,17 +736,29 @@ def make_plan(conn: sqlite3.Connection, inp: dict[str, Any], entries: list[Entry
     emails = {e["message_id"]: e for e in inp["emails"]}
     plan = Plan()
     current: dict[int, str] = {}  # statuses this check already changed
+    fresh: dict[tuple[str, str], dict[str, Any]] = {}  # applications these emails add, by company and number or title
     for entry in sorted(entries, key=lambda e: emails[e.message_id]["received"]):
         mail = emails[entry.message_id]
         base = {"message_id": entry.message_id, "received": mail["received"], "from": mail["from"],
                 "subject": mail["subject"], "category": entry.category, "summary": entry.summary,
                 "action": entry.action, "deadline": entry.deadline, "application_id": entry.application_id}
+        if entry.new:
+            new = entry.new
+            key = (company_key(new["company"]), job_id_key(new.get("job_id")) or norm_title(new["role_title"]))
+            if key not in fresh:
+                fresh[key] = base | new | {"applied_on": new.get("applied_on") or mail["received"][:10],
+                                           "status": "applied", "message_ids": []}
+                plan.added.append(fresh[key])
+            fresh[key]["message_ids"].append(entry.message_id)
+            if after := decide(fresh[key]["status"], "email", entry.category)[0]:  # its receipt and its refusal in one check
+                fresh[key].update(status=after, summary=entry.summary, received=mail["received"])
+            if entry.category in ACTION_CATEGORIES and not entry.done:
+                plan.todo.append(base | {"company": new["company"], "role_title": new["role_title"]})
+            continue
         if entry.application_id is None:
             if entry.category == "other":
                 plan.other += 1
-            elif entry.category == "received":
-                plan.confirmations += 1
-            else:
+            else:  # a receipt too: counted as "already marked sent", an application he'd made himself went unseen
                 plan.unmatched.append(base)
             continue
         row = repo.get(conn, entry.application_id)
@@ -718,11 +802,15 @@ def render_report(inp: dict[str, Any], plan: Plan) -> str:
     if plan.changes:
         lines += ["", f"Status changes ({len(plan.changes)}):"]
         lines += [f"  {_app(c)}: {c['before']} -> {c['after']}. {_day(c['received'])}: {c['summary']}" for c in plan.changes]
+    if plan.added:
+        lines += ["", f"New in the tracker, sent by Vatsal himself ({len(plan.added)}):"]
+        lines += [f"  {a['company']}, {a['role_title']}: {a['status']}, applied {a['applied_on']}. {_day(a['received'])}: "
+                  f"{a['summary']}" for a in plan.added]
     if plan.todo:
         lines += ["", f"To do ({len(plan.todo)}):"]
         for t in plan.todo:
             due = f" (by {t['deadline']})" if t["deadline"] else ""
-            who = _app(t) if t.get("company") else t["from"]
+            who = (_app(t) if t["application_id"] else f"{t['company']}, {t['role_title']}") if t.get("company") else t["from"]
             lines.append(f"  {who}: {t['action'].rstrip('.')}{due}. Email {_day(t['received'])}: \"{t['subject']}\"")
     if plan.unchanged:
         lines += ["", f"No change ({len(plan.unchanged)}):"]
@@ -739,7 +827,7 @@ def render_report(inp: dict[str, Any], plan: Plan) -> str:
         rest.append(f"{plan.other} other job email(s) (alerts, newsletters, marketing)")
     if rest:
         lines += ["", "Also: " + "; ".join(rest) + "."]
-    if not (plan.changes or plan.todo or plan.unchanged or plan.unmatched):
+    if not (plan.changes or plan.added or plan.todo or plan.unchanged or plan.unmatched):
         lines += ["", "Nothing changes."]
     return "\n".join(lines)
 
@@ -768,7 +856,7 @@ def continue_inbox(paths: Paths, cfg: Config, run_id: str, *, approve: bool = Fa
     """Check Claude's answers, show the changes (and wait for Vatsal's OK with inbox_review: before_apply), then apply
     them: statuses in SQLite and Notion, to-dos on the job hunt's list."""
     from .hunt import on_marked, refresh
-    from .tracker.commands import open_db, push_one
+    from .tracker.commands import add_sent, open_db, push_one
 
     state = load_state(paths, run_id)
     folder = run_dir(paths, run_id)
@@ -802,6 +890,15 @@ def continue_inbox(paths: Paths, cfg: Config, run_id: str, *, approve: bool = Fa
             conn.commit()
             notion[push_one(paths, conn, change["application_id"])] += 1
             on_marked(paths, conn, change["application_id"], change["after"])
+        for new in plan.added:
+            app_id = add_sent(conn, company=new["company"], role_title=new["role_title"], applied_on=new["applied_on"],
+                              status=new["status"], job_url=new.get("job_url"), job_id=new.get("job_id"),
+                              location=new.get("location"), note=f"email: {new['summary']} ({new['received'][:10]})")
+            conn.commit()
+            notion[push_one(paths, conn, app_id)] += 1
+            for entry in entries:
+                if entry.message_id in new["message_ids"]:
+                    entry.application_id = app_id
         _record(conn, inp, entries, run_id)
         repo.set_state(conn, _LAST_CHECK, inp["checked_on"])
         conn.commit()
@@ -809,7 +906,8 @@ def continue_inbox(paths: Paths, cfg: Config, run_id: str, *, approve: bool = Fa
     finally:
         conn.close()
     set_step(state, "classify", "done")
-    set_step(state, "apply", "done", message=f"{len(plan.changes)} status change(s)")
+    set_step(state, "apply", "done", message=f"{len(plan.changes)} status change(s)"
+             + (f", {len(plan.added)} added" if plan.added else ""))
     save_state(paths, state)
     tail = [f"  {k}" + (f" ({n})" if n > 1 else "") for k, n in notion.items()]
     return "\n".join([report, "", "Applied." + (" Notion:" if tail else "")] + tail)

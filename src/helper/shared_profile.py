@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 
 from pydantic import Field
 
-from .ats import detect_ats, job_id_key, normalize_url, oracle_job_key
+from .ats import detect_ats, job_id_key, normalize_url, site_job_key
 from .companies import same_company
 from .config import Paths
 from .eligibility import CompanyApplication, find_duplicates
@@ -207,7 +207,7 @@ def find(paths: Paths, cfg: Config, job: Job, run_id: str, ctx: Context,
     roles: list[tuple[int, OpenRole]] = []
     built: list[Path] = []
     for i, r in enumerate(rows):
-        posting = {normalize_url(r["url"]) or "", oracle_job_key(r["url"]), job_id_key(r["job_id"])} - {""}
+        posting = {normalize_url(r["url"]) or "", site_job_key(r["url"]), job_id_key(r["job_id"])} - {""}
         if i in itself or posting & seen:  # this posting, or one already counted
             continue
         seen |= posting

@@ -9,11 +9,13 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Optional
 
+from ..ats import job_id_key, normalize_url, site_job_key
+from ..companies import norm_title, same_company
 from ..config import Paths, env_value
 from ..errors import HelperError
 from ..models import Config
 from . import repo
-from .db import APPLICATION_COLUMNS, LOCAL_ONLY_STATUSES, connect, init_db
+from .db import APPLICATION_COLUMNS, LOCAL_ONLY_STATUSES, SUBMITTED_STATUSES, connect, init_db
 
 
 def open_db(paths: Paths, cfg: Config) -> sqlite3.Connection:
@@ -97,6 +99,47 @@ def default_export_path(paths: Paths) -> Path:
 
 def notion_configured(paths: Paths) -> bool:
     return bool(env_value(paths, "NOTION_TOKEN") and env_value(paths, "NOTION_DATABASE_ID"))
+
+
+def already_tracked(conn: sqlite3.Connection, *, company: str, role_title: str, applied_on: str,
+                    job_url: Optional[str] = None, job_id: Optional[str] = None) -> Optional[sqlite3.Row]:
+    """The tracker's row for this application: the same link or job number, else the same company and title sent within
+    30 days of it with no number or link on one of them to tell the two apart."""
+    site_key, link, number = site_job_key(job_url), normalize_url(job_url) or "", job_id_key(job_id)
+    for row in conn.execute("SELECT * FROM applications ORDER BY id DESC"):
+        theirs = job_id_key(row["job_id"])
+        if site_key and site_key == site_job_key(row["job_url"]) or link and link == normalize_url(row["job_url"]):
+            return row  # type: ignore[no-any-return]
+        if not same_company(row["company"], company):
+            continue
+        if number and number == theirs:
+            return row  # type: ignore[no-any-return]
+        if norm_title(row["role_title"]) != norm_title(role_title) or number and theirs or link and row["job_url"]:
+            continue
+        try:
+            days = (date.fromisoformat((row["date_applied"] or "")[:10]) - date.fromisoformat(applied_on)).days
+        except ValueError:
+            return row  # type: ignore[no-any-return]
+        if abs(days) <= 30:
+            return row  # type: ignore[no-any-return]
+    return None
+
+
+def add_sent(conn: sqlite3.Connection, *, company: str, role_title: str, applied_on: str, status: str = "applied",
+             job_url: Optional[str] = None, job_id: Optional[str] = None, location: Optional[str] = None,
+             note: str) -> int:
+    """An application Vatsal sent himself that no run made, such as his Google, Amazon and Microsoft ones (2027-01-02:
+    "i dont usually put them in notion, do it for me"). Its source is "vatsal", so his edits in Notion come back."""
+    if status not in SUBMITTED_STATUSES:
+        raise HelperError(f"'{status}' isn't a status of a sent application. Use one of: {', '.join(SUBMITTED_STATUSES)}")
+    day = date.fromisoformat(applied_on).isoformat()  # raises ValueError on a bad date
+    same = already_tracked(conn, company=company, role_title=role_title, applied_on=day, job_url=job_url, job_id=job_id)
+    if same is not None:
+        raise HelperError(f"that's already in the tracker: #{same['id']} {same['company']}, {same['role_title']} "
+                          f"({same['status']}); `helper mark {same['id']} <status>` changes it")
+    extra = {k: v for k, v in (("job_url", job_url), ("job_id", job_id), ("location", location)) if v}
+    return repo.insert(conn, company=company, role_title=role_title, date_applied=day, status=status, source="vatsal",
+                       history_note=note, **extra)
 
 
 def push_one(paths: Paths, conn: sqlite3.Connection, app_id: int) -> str:

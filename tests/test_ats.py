@@ -1,6 +1,6 @@
 """Which system a posting link belongs to."""
 
-from helper.ats import detect_ats
+from helper.ats import detect_ats, site_job_key
 
 
 def test_sap_s_own_career_site_is_successfactors() -> None:  # SAP iXp internship, 2026-11-23
@@ -133,3 +133,25 @@ def test_a_dover_job_is_named_by_its_id_under_every_link() -> None:  # Avary.ai,
     job = "11111111-2222-3333-4444-555555555555"
     for url in (f"https://app.dover.io/apply/job/{job}/", f"https://app.dover.com/apply/Acme%20Voice/{job}?rs=42706078"):
         assert (detect_ats(url), job_id_from_url(url)) == ("dover", job), url
+
+
+def test_a_job_on_a_company_s_own_site_has_one_name_whatever_the_link() -> None:  # 2027-01-02
+    """Amazon, Google and Microsoft number their postings, and a link may carry the title after the number or not."""
+    amazon = {site_job_key(u) for u in (
+        "https://www.amazon.jobs/en/jobs/10123456", "https://amazon.jobs/en/jobs/10123456/software-intern-2027?ref=x",
+        "https://www.amazon.jobs/jobs/10123456/", "https://atoz.amazon/en-us/jobs/job/10123456")}
+    assert amazon == {"amazon#10123456"}
+    google = {site_job_key(u) for u in (
+        "https://www.google.com/about/careers/applications/jobs/results/78703249065943750",
+        "https://www.google.com/about/careers/applications/jobs/results/78703249065943750-software-engineer?q=intern",
+        "https://careers.google.com/jobs/results/78703249065943750-software-engineer/")}
+    assert google == {"google#78703249065943750"}
+    microsoft = {site_job_key(u) for u in (
+        "https://apply.careers.microsoft.com/careers/job/1970393556999999",
+        "https://apply.careers.microsoft.com/careers/job/1970393556999999?domain=microsoft.com")}
+    assert microsoft == {"microsoft#1970393556999999"}
+    # pages that name no job, and a number on any other site, have no such name
+    for url in ("https://www.amazon.jobs/en/search?base_query=intern", "https://www.amazon.com/dp/1012345678",
+                "https://www.google.com/about/careers/applications/jobs/results/?q=intern",
+                "https://www.example.com/en/jobs/10123456/software-intern", "", None):
+        assert site_job_key(url) == ""

@@ -485,3 +485,120 @@ def test_a_recruiters_own_email_about_hiring_reaches_claude(repo: Path) -> None:
     ])
     inp = read_json(run_dir(paths, _start(paths, cfg, source)) / inbox.INPUT)
     assert {e["message_id"] for e in inp["emails"]} == {"<call@acme>"}
+
+
+def _receipt(title: str, number: str, mid: str, when: str = "Mon, 24 Nov 2026 10:00:00 -0500") -> bytes:
+    return _mail("Amazon Jobs <noreply@mail.amazon.jobs>", "Thank you for Applying to Amazon!",
+                 f"Hi Vatsal, we've received your application for the {title} (ID: {number}) position.", when, mid)
+
+
+def test_an_application_he_sent_himself_is_added_from_its_receipt(repo: Path) -> None:
+    """2027-01-02, his Google, Amazon and Microsoft applications: "i dont usually put them in notion, do it for me"."""
+    paths, cfg, ids = _setup(repo)
+    cfg = cfg.model_copy(update={"inbox_review": "auto"})
+    conn = open_db(paths, cfg)
+    intern = apps.insert(conn, company="Amazon", role_title="Front-End Engineer Internship - 2027", status="drafted",
+                         job_id="10609992", job_url="https://www.amazon.jobs/en/jobs/10609992")
+    conn.commit()
+    conn.close()
+    run_id = _start(paths, cfg, FakeSource([
+        _receipt("Front-End Engineer - 2027", "10610793", "<got@amazon>"),
+        _receipt("Data Engineer Internship - 2027", "10553907", "<got2@amazon>"),
+        _mail("Amazon Jobs <noreply@mail.amazon.jobs>", "Amazon application: Status update",
+              "Thank you for applying for the Front-End Engineer - 2027 (ID: 10610793). We won't be moving forward.",
+              "Wed, 26 Nov 2026 10:00:00 -0500", "<no@amazon>")]))
+    inp = read_json(run_dir(paths, run_id) / inbox.INPUT)
+    # the candidate carries its own job number, so a receipt for another number isn't taken for it
+    assert inp["emails"][0]["candidates"] == [{"application_id": intern, "company": "Amazon", "status": "drafted",
+                                               "role_title": "Front-End Engineer Internship - 2027",
+                                               "set_by": "helper", "date_applied": None, "job_id": "10609992"}]
+    assert any("new_application" in line for line in inp["instructions"])
+    front = {"company": "Amazon", "role_title": "Front-End Engineer - 2027", "job_id": "10610793",
+             "job_url": "https://www.amazon.jobs/en/jobs/10610793"}
+    write_json(run_dir(paths, run_id) / inbox.OUTPUT, {"emails": [
+        {"message_id": "<got@amazon>", "category": "received", "application_id": None, "summary": "Amazon has it.",
+         "new_application": front},
+        {"message_id": "<got2@amazon>", "category": "received", "application_id": None, "summary": "Amazon has it.",
+         "new_application": {"company": "Amazon", "role_title": "Data Engineer Internship - 2027", "job_id": "10553907",
+                             "location": "Seattle, WA"}},
+        {"message_id": "<no@amazon>", "category": "rejection", "application_id": None, "summary": "Amazon said no.",
+         "new_application": {**front, "applied_on": "2026-11-24"}}]})
+    report = inbox.continue_inbox(paths, cfg, run_id)
+    assert "New in the tracker, sent by Vatsal himself (2):" in report
+    assert "Amazon, Front-End Engineer - 2027: rejected, applied 2026-11-24. Nov 26: Amazon said no." in report
+    conn = open_db(paths, cfg)
+    try:
+        first, second = conn.execute("SELECT * FROM applications WHERE source = 'vatsal' ORDER BY id").fetchall()
+        assert (first["status"], first["date_applied"], first["job_id"]) == ("rejected", "2026-11-24", "10610793")
+        assert (second["status"], second["location"]) == ("applied", "Seattle, WA")
+        assert apps.get(conn, intern)["status"] == "drafted"  # the other posting's receipt didn't touch it
+        kept = dict(conn.execute("SELECT message_id, application_id FROM inbox_messages").fetchall())
+        assert kept == {"<got@amazon>": first["id"], "<no@amazon>": first["id"], "<got2@amazon>": second["id"]}
+        # a later email moves it on, as for any application
+        assert inbox._set_by(conn, second["id"], "applied") == "email"
+    finally:
+        conn.close()
+
+
+def test_an_added_application_holds_only_what_its_email_says(repo: Path) -> None:
+    paths, cfg, ids = _setup(repo)
+    run_id = _start(paths, cfg, FakeSource([_receipt("Data Engineer Internship - 2027", "10553907", "<got@amazon>"),
+                                            _mail("Initech Careers <careers@initech.com>", "Your application",
+                                                  "We got your Backend Engineer Intern application.", mid="<i@initech>")]))
+    good = {"company": "Amazon", "role_title": "Data Engineer Internship - 2027", "job_id": "10553907"}
+    receipt = {"message_id": "<got@amazon>", "category": "received", "application_id": None, "summary": "Got it."}
+    other = {"message_id": "<i@initech>", "category": "received", "application_id": ids["initech"], "summary": "Got it."}
+    conn = open_db(paths, cfg)
+    try:
+        inp = read_json(run_dir(paths, run_id) / inbox.INPUT)
+
+        def wrong(new: Any, entry: dict[str, Any] = receipt, rest: dict[str, Any] = other) -> str:
+            return "\n".join(inbox.validate(inp, {"emails": [{**entry, "new_application": new}, rest]}, conn)[1])
+
+        assert wrong(good) == ""
+        assert "doesn't name the company 'Globex'" in wrong({**good, "company": "Globex"})
+        assert "doesn't name the role 'Data Scientist Intern'" in wrong({**good, "role_title": "Data Scientist Intern"})
+        assert "doesn't have the job number 10553908" in wrong({**good, "job_id": "10553908"})
+        assert "isn't in the email" in wrong({**good, "job_url": "https://www.amazon.jobs/en/jobs/10553908"})
+        assert "is after the email" in wrong({**good, "applied_on": "2026-11-30"})
+        assert "needs applied_on" in wrong(good, {**receipt, "category": "rejection"})
+        assert "is for a receipt" in wrong(good, {**receipt, "category": "other"})
+        assert "goes with application_id null" in wrong(good, {**receipt, "application_id": ids["acme"]})
+        assert "must be an object" in wrong({**good, "salary": "100"}) and "must be an object" in wrong("Amazon")
+        # one the tracker has already: Claude gives its number instead
+        mine = {**other, "application_id": None}
+        assert f"use application_id {ids['initech']}" in wrong(
+            {"company": "Initech", "role_title": "Backend Engineer Intern"}, mine, {**receipt})
+    finally:
+        conn.close()
+
+
+def test_googles_own_hiring_mail_finds_his_google_applications(repo: Path) -> None:  # 2027-01-02
+    """Google is a platform to the inbox check, so its answers found no application and its recruiters' own emails
+    weren't read. Its account, calendar and product mail still stays out or names no application."""
+    paths, cfg, ids = _setup(repo)
+    conn = open_db(paths, cfg)
+    google = apps.insert(conn, company="Google", role_title="Software Intern", status="applied", date_applied="2026-09-01")
+    conn.commit()
+    conn.close()
+    source = FakeSource([
+        _mail("Google Careers <noreply@google.com>", "Following up on your recent application to Google", "No.", mid="<no>"),
+        _mail("Jane Doe <jdoe@xwf.google.com>", "Google Intern Role", "When are you free?", mid="<call>"),
+        _mail("Google <no-reply@accounts.google.com>", "Security alert", "A new sign-in.", mid="<alert>"),
+        _mail("Google Play <googleplay-noreply@google.com>", "Your order receipt", "Thanks.", mid="<order>"),
+        _mail("Google Calendar <calendar-notification@google.com>", "New event: Interviewing Skills", "Tue.", mid="<cal>"),
+        _mail("Acme Recruiting <no-reply@us.greenhouse-mail.io>", "Your application to Acme", "Sign in with Google.",
+              mid="<acme>")])
+    inp = read_json(run_dir(paths, _start(paths, cfg, source)) / inbox.INPUT)
+    found = {e["message_id"]: [c["application_id"] for c in e["candidates"]] for e in inp["emails"]}
+    assert found == {"<no>": [google], "<call>": [google], "<cal>": [], "<acme>": [ids["acme"]]}
+
+
+def test_a_receipt_that_matches_no_application_is_named_not_counted_as_known(repo: Path) -> None:
+    paths, cfg, ids = _setup(repo)
+    cfg = cfg.model_copy(update={"inbox_review": "auto"})
+    run_id = _start(paths, cfg, FakeSource([_receipt("Data Engineer Internship - 2027", "10553907", "<got@amazon>")]))
+    write_json(run_dir(paths, run_id) / inbox.OUTPUT, {"emails": [
+        {"message_id": "<got@amazon>", "category": "received", "application_id": None, "summary": "Amazon has it."}]})
+    report = inbox.continue_inbox(paths, cfg, run_id)
+    assert "Not matched to an application (1):" in report and "already marked sent" not in report
