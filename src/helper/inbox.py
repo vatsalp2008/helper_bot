@@ -526,7 +526,9 @@ def _instructions() -> list[str]:
         "the email writes them, the rest only when you know it (Amazon's link is https://www.amazon.jobs/en/jobs/<number>). "
         "A receipt is enough; applied_on (YYYY-MM-DD) is needed only when the email isn't the receipt. Never for an "
         "application he only started (\"Keep track of your application\", \"incomplete\").",
-        "A receipt that doesn't name the role (Google's never does): next_step, with the action to say which role it was.",
+        "Google's receipts never name the role: received, application_id null, no action (Vatsal, 2027-01-02: \"its fine "
+        "dont put any in notion\"); a Google role is added once one of its emails names it. Another company's receipt that "
+        "doesn't name the role: next_step, with the action to say which role it was.",
         "summary: one plain line of what the email says (no em dashes).",
         "action: for oa, phone_screen, interview, offer and next_step, what Vatsal has to do, in one line. Leave it out "
         "for the other categories.",

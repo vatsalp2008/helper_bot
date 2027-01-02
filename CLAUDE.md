@@ -239,7 +239,7 @@ Five times a day (2am, 7am, noon, 5pm and 10pm; Vatsal, 2026-11-18, replacing ev
 - **Applications he sends himself** (Vatsal, 2027-01-02: "check my mails for google, amazon and micrsoft roles as well. i dont usually put them in notion, do it for me"):
   - An email about an application the tracker doesn't have gets `new_application` with `application_id` null: the company, title and job number as the email writes them. helper checks each against the email, adds the row (source `vatsal`) with the email's status and day, and sends it to Notion.
   - A receipt is enough. Amazon's "Keep track of your application" and "incomplete" emails aren't receipts.
-  - Google's receipt never names the role: give it `next_step`, so a to-do asks him which one, then run `helper add Google "<role>" --date <day>`.
+  - Google's receipts never name the role, so they stay out: `received`, `application_id` null, no to-do (Vatsal, 2027-01-02: "its fine dont put any in notion"). A Google role is added once one of its emails names it, or when he names it: `helper add Google "<role>" --date <day>`.
   - An email that names another job number than a candidate's `job_id` is about another posting, however alike the titles (Amazon's Front-End Engineer 10610793 was taken for its internship 10609992, 2026-11-27).
 - **helper's rules for status changes:**
   - A status Vatsal set by hand (in helper or Notion) is never changed.

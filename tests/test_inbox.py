@@ -602,3 +602,22 @@ def test_a_receipt_that_matches_no_application_is_named_not_counted_as_known(rep
         {"message_id": "<got@amazon>", "category": "received", "application_id": None, "summary": "Amazon has it."}]})
     report = inbox.continue_inbox(paths, cfg, run_id)
     assert "Not matched to an application (1):" in report and "already marked sent" not in report
+
+
+def test_a_google_receipt_that_names_no_role_asks_him_nothing(repo: Path) -> None:
+    """Vatsal, 2027-01-02, asked which roles six of them were for: "its fine dont put any in notion"."""
+    paths, cfg, ids = _setup(repo)
+    cfg = cfg.model_copy(update={"inbox_review": "auto"})
+    run_id = _start(paths, cfg, FakeSource([_mail("Google Careers <noreply@google.com>", "Thanks for applying to Google",
+                                                  "We received your application.", mid="<got@google>")]))
+    said = " ".join(read_json(run_dir(paths, run_id) / inbox.INPUT)["instructions"])
+    assert "Google's receipts never name the role: received, application_id null, no action" in said
+    write_json(run_dir(paths, run_id) / inbox.OUTPUT, {"emails": [
+        {"message_id": "<got@google>", "category": "received", "application_id": None, "summary": "Google has it."}]})
+    inbox.continue_inbox(paths, cfg, run_id)
+    conn = open_db(paths, cfg)
+    try:
+        assert inbox.open_todos(conn, days=10000) == []
+        assert conn.execute("SELECT COUNT(*) FROM applications WHERE company = 'Google'").fetchone()[0] == 0
+    finally:
+        conn.close()
