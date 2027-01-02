@@ -326,7 +326,8 @@ def _cards(page: Any) -> list[tuple[str, str]]:
 
 
 def test_the_window_is_filled_and_left_at_submit(context: Any, pdf: Path) -> None:
-    site = Site(mock={"documents": [1, 2], "earlier": {"1": "AlexExample_Resume.pdf"}, "button": "Quick apply", "mismatch": True,
+    site = Site(mock={"documents": [1, 2], "earlier": {"1": "AlexExample_Resume.pdf"}, "button": "Quick apply",
+                      "mismatch": "Your school year does not match what is requested for this job.",
                       "questions": ["Are you authorized to work in the United States?",
                                     "Are you located in or willing to relocate to Foster City, CA?",
                                     "Have you shipped a mobile app?"]})
@@ -355,6 +356,16 @@ def test_the_window_is_filled_and_left_at_submit(context: Any, pdf: Path) -> Non
     assert len(site.sent) == 1 and any(counted) and hs.is_confirmation(page)
     assert site.sent[0]["input"]["files"] == [["AlexExample_Resume.pdf", "/docs/800001"],
                                               ["AlexExample_CoverLetter.pdf", "/docs/800002"]]
+
+
+@pytest.mark.parametrize("note", ["Your major does not match what is requested for this job.",
+                                  "Your school year and major do not match what are requested for this job."])
+def test_handshakes_own_note_that_he_isnt_who_was_asked_for_reaches_him(context: Any, pdf: Path, note: str) -> None:
+    page = serve(context, Site(mock={"documents": [1], "mismatch": note}))
+    page.goto(POSTING)
+    said: list[str] = []
+    assert hs.run_flow(page, flow(said, pdf)).reached_review
+    assert f"Handshake notes: '{note}'" in said[-1]
 
 
 def test_a_button_that_sends_at_once_is_held_back(context: Any, pdf: Path) -> None:

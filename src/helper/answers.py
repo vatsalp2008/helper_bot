@@ -367,7 +367,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                            r"(able|allowed|authori[sz]ed) to work)\b.{0,80}\bwithout\b.{0,40}\bsponsor"
                            # "Can you work in the U.S. without sponsorship?" got the sponsorship rule's No (2027-01-01)
                            # and so did "Are you authorized (or eligible) to work lawfully ..., without requiring sponsorship"
-                           r"|\b(able to|can you|could you|right to|ability to|allowed to|authori[sz]ation to|"
+                           # and "May you work in the United States without sponsorship?" (Broadcastwell, 2027-01-02)
+                           r"|\b(able to|can you|could you|may you|legal for you to|right to|ability to|allowed to|"
+                           r"authori[sz]ation to|"
                            r"(authori[sz]ed|eligible) \(or (eligible|authori[sz]ed)\) to)\b.{0,40}"
                            r"\bwork\b.{0,80}\bwithout\b.{0,40}\bsponsor"
                            # "If hired, can you produce proof that you are eligible to work in the U.S.? (Ally will not
@@ -1046,6 +1048,13 @@ def is_reference_box(field: str) -> bool:
     """A reference is someone else, so only Vatsal can name one: PURIS's required reference got his own name, email and
     phone (2027-01-01, never sent)."""
     return bool(_REFERENCE_BOX_RE.search(field or ""))
+
+
+# a form's own question whether a person is applying, such as Broadcastwell's required box "I am a human." (2027-01-02)
+_HUMAN_CHECK_RE = re.compile(
+    r"(?i)^\W*(?:(?:please )?(?:confirm|verify|prove) (?:that )?)?(?:i(?: am|['\u2019]?m)|you(?: are|['\u2019]?re)|are you)"
+    r" (?:an? )?(?:real )?(?:human(?!\s+(?:resources?|capital|factors|rights|services))|(?<=real )person"
+    r"|(?:not (?:an? )?)?(?:ro)?bot)\b")
 
 
 def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
@@ -2672,6 +2681,9 @@ def plan_answers(questions: list[FormQuestion], ctx: AnswerContext) -> AnswerPla
                     searchable=q.searchable)
         if is_reference_box(q.field_name):
             answers.append(PlannedAnswer(**base, kind="skip", note="a reference is someone else: yours to name"))
+            continue
+        if _HUMAN_CHECK_RE.search(q.label or ""):  # never helper's or Claude's to claim
+            answers.append(PlannedAnswer(**base, kind="skip", note="asks whether a person is applying: yours to answer (rule 6)"))
             continue
         if q.type == "file" and key is None and q.required and _OTHER_DOCUMENT_RE.search(q.label or ""):
             # a required "Writing Sample" got the resume (Illinois Policy, 2026-12-23): a document only he has

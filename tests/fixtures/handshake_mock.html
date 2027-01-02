@@ -46,7 +46,7 @@ function open(job) {
   const w = el(`<div role="dialog" tabindex="-1" aria-labelledby="apply-modal-title-${id}"><h2 id="apply-modal-title-${id}">
     ${two ? 'Step 1: Submit Documents on Handshake' : `Apply to ${job.employer.name}`}</h2>
     <button type="button" aria-label="Cancel application" data-hook="apply-modal-close-button"></button>
-    <div data-hook="apply-modal-content"><form>${M.mismatch ? '<div>Your school year does not match what is requested for this job.</div>' : ''}
+    <div data-hook="apply-modal-content"><form>${M.mismatch ? `<div>${M.mismatch}</div>` : ''}
     <div class="docs"></div><div class="asks"></div><button type="button" class="send">${two ? 'Step 2: External Application' : 'Submit Application'}</button></form></div></div>`);
   (M.documents || []).forEach((kind, i) => w.querySelector('.docs').append(box(kind, i, M.earlier && M.earlier[kind])));
   (M.questions || []).forEach((q, i) => w.querySelector('.asks').append(el(`<fieldset><legend>${q}</legend><div role="radiogroup" id="g${i}">

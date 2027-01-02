@@ -3204,11 +3204,29 @@ def test_where_his_past_jobs_were_is_looked_up_not_assumed() -> None:
     ("Are you a U.S. citizen, permanent resident, or otherwise authorized to work in the United States?", "Yes"),
     ("Are you legally authorized to work in the United States?", "Yes"),
     ("Can you work in the U.S. without sponsorship now and in the future?", "Yes"),
+    ("May you work in the United States without sponsorship? Choose an answer Yes No", "Yes"),  # Broadcastwell, 2027-01-02
+    ("Is it legal for you to work in the U.S. without sponsorship?", "Yes"),
+    ("May you need our sponsorship to work in the United States at any time?", "No"),
     ("Are you authorized (or eligible) to work lawfully in the country where this position is based, without requiring "
      "sponsorship or other immigration-related legal support from your employer, now and in the future?", "Yes"),
 ])
 def test_the_right_to_work_is_read_the_way_it_is_asked(label: str, expected: Optional[str]) -> None:
     assert asked(label) == expected
+
+
+@pytest.mark.parametrize("label", ["I am a human.", "I'm not a robot", "I\u2019m human", "Are you a human?", "Are you a robot?",
+                                   "Please confirm you are a real person", "Please verify that you are not a bot *"])
+def test_whether_a_person_is_applying_is_his_to_say(label: str) -> None:  # Broadcastwell's required box, 2027-01-02
+    for question in (q(label, "boolean", [label], True), q(label, "select", ["Yes", "No"], True)):
+        plan = plan_answers([question], ctx())
+        assert plan.answers[0].kind == "skip" and plan.answers[0].value is None and "rule 6" in (plan.answers[0].note or "")
+        assert not plan.open_items()  # so Claude is never asked
+
+
+@pytest.mark.parametrize("label", ["I am a person with a disability", "Are you a human resources professional?",
+                                   "Are you a person with a disability?", "Are you a robotics engineer?"])
+def test_a_question_about_him_isnt_a_human_check(label: str) -> None:
+    assert "rule 6" not in (plan_answers([q(label, "select", ["Yes", "No"], True)], ctx()).answers[0].note or "")
 
 
 @pytest.mark.parametrize("options,expected", [

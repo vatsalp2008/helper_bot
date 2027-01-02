@@ -856,7 +856,8 @@ def _fill_window(page: Any, ctx: Any, out: FlowResult, ref: HandshakeRef, guard:
             + (f" The employer also wants an application on its own site: {link}" if link else ""))
 
 
-_MISMATCH_RE = re.compile(r"(?i)[^.\n]*\b(?:does not|doesn.t) match what is requested[^.\n]*\.")
+# about one thing, or about several: "Your school year and major do not match what are requested for this job."
+_MISMATCH_RE = re.compile(r"(?i)[^.\n]*\b(?:do(?:es)? not|do(?:es)?n.t) match what (?:is|are) requested[^.\n]*\.")
 
 
 def _mismatch(window: Any) -> str:
